@@ -43,6 +43,7 @@ sub("Makefile.common", "$(CORE_DIR)/libretro.cpp",
 #include <stdio.h>
 #include <string.h>
 #include <sys/stat.h>
+#include <alport.h>
 #include "zc_exports.h"
 
 extern char *system_path;
