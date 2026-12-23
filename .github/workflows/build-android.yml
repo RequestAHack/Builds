@@ -60,16 +60,13 @@ jobs:
           cp -r src san
       - name: Play the quest with the memory checker
         run: |
-          F="-fsanitize=address,undefined -fsigned-char -fno-omit-frame-pointer -g -O1"
+          F="-fsanitize=address,undefined -fsanitize-recover=all -fsigned-char -fno-omit-frame-pointer -g -O1"
           make -C src platform=unix -j4 CC="gcc $F" CXX="g++ $F" > /dev/null 2>&1
           gcc -g -O1 -o harness android/harness.c -ldl -lpthread
           mkdir -p sys save; ulimit -s 1000
-          export ASAN_OPTIONS=detect_leaks=0:halt_on_error=1:max_malloc_fill_size=100000000
+          export ASAN_OPTIONS=detect_leaks=0:halt_on_error=0:max_malloc_fill_size=100000000
           LD_PRELOAD="$(gcc -print-file-name=libasan.so) $(gcc -print-file-name=libubsan.so)" \
-            ./harness src/zc210_libretro.so android/ZIslands.qst sys save 6000 2>&1 | sort | uniq -c | sort -k1nr > r.txt || true
-          grep -vE "^ +[0-9]+ *$" r.txt | cut -c1-260 | head -5
-          LD_PRELOAD="$(gcc -print-file-name=libasan.so) $(gcc -print-file-name=libubsan.so)" \
-            ./harness src/zc210_libretro.so android/ZIslands.qst sys save 6000 > r2.txt 2>&1; echo "exit $?"
+            timeout 900 ./harness src/zc210_libretro.so android/ZIslands.qst sys save 6000 > r2.txt 2>&1; echo "exit $?"
           cut -c1-260 r2.txt | awk '!s[$0]++' | head -120
   android-phone:
     runs-on: ubuntu-latest
@@ -103,7 +100,7 @@ jobs:
           timeout 400 adb shell 'while [ "$(getprop sys.boot_completed)" != 1 ]; do sleep 2; done'
           D=/data/local/tmp
           adb push core.so harness android/ZIslands.qst $D/ > /dev/null
-          adb shell "cd $D && chmod 755 harness && mkdir -p sys save && ./harness $D/core.so $D/ZIslands.qst $D/sys $D/save 6000; echo exit \$?" | cut -c1-240
+          adb shell "cd $D && chmod 755 harness && mkdir -p sys save && timeout 420 ./harness $D/core.so $D/ZIslands.qst $D/sys $D/save 6000; echo exit \$?" | cut -c1-240
           sleep 4
           adb logcat -d -b crash | cut -c1-240 | head -60
           adb logcat -d | grep -iE "FORTIFY|scudo|Abort message" | head

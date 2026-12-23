@@ -36,6 +36,12 @@ sub("zc/qst.cpp", "   replace_filename(tpath, qstpath, TMP007);\n",
     "      if (probe)\n         fclose(probe);\n"
     "      else\n         sprintf(tpath, \"%s/%s\", save_path, TMP007);\n   }\n")
 
+# 4. A tile is 128 bytes (32 words), but this read 4 x 32 words and ran past the
+#    end of the tile buffer. Android puts a guard page there, so it crashed.
+sub("zc/tiles.cpp",
+    "   for (int i = 0; i < 4; ++i)\n   {\n      for (int j = 0; j < 32; ++j, ++di)",
+    "   {\n      for (int j = 0; j < 32; ++j, ++di)")
+
 sub("Makefile.common", "$(CORE_DIR)/libretro.cpp",
     "$(CORE_DIR)/zc/embedded.cpp \\\n\t\t\t\t $(CORE_DIR)/libretro.cpp")
 
