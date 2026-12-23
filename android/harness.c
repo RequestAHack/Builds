@@ -59,7 +59,7 @@ static int16_t state(unsigned p, unsigned dev, unsigned idx, unsigned id) {
    int f = frame;
 #define AT(n) (f >= (n) && f < (n) + 5)
    if (f < 500)                       /* title, type a name, start the game */
-      return (id == 3 && (AT(100) || AT(200) || AT(300) || AT(400))) || (id == 8 && (AT(240) || AT(260)));
+      return (id == 3 && (AT(100) || AT(200) || AT(300))) || (id == 8 && (AT(140) || AT(160)));
    int t = f % 400;
    if (id == 3) return (t >= 300 && t < 305) || (t >= 370 && t < 375);  /* inventory */
    if (t >= 300) return 0;
