@@ -64,7 +64,9 @@ jobs:
           make -C src platform=unix -j4 CC="gcc $F" CXX="g++ $F" > /dev/null 2>&1
           gcc -g -O1 -o harness android/harness.c -ldl -lpthread
           mkdir -p sys save; ulimit -s 1000
-          export ASAN_OPTIONS=detect_leaks=0:halt_on_error=0:max_malloc_fill_size=100000000
+          export CHEATS=1 ASAN_OPTIONS=detect_leaks=0:halt_on_error=0:max_malloc_fill_size=100000000
           LD_PRELOAD="$(gcc -print-file-name=libasan.so) $(gcc -print-file-name=libubsan.so)" \
-            timeout 780 ./harness src/zc210_libretro.so android/ZIslands.qst sys save 4000 > r2.txt 2>&1 || echo "exit $?"
-          cut -c1-260 r2.txt | awk '!s[$0]++' | head -120
+            timeout 780 ./harness src/zc210_libretro.so android/ZIslands.qst sys save 8000 > r2.txt 2>&1 || echo "exit $?"
+          cut -c1-260 r2.txt | awk '!s[$0]++' | head -160
+          python3 android/show_shots.py
+          if grep -q "AddressSanitizer" r2.txt || ! grep -q "ALL DONE" r2.txt; then echo "PROBLEM FOUND"; exit 1; fi

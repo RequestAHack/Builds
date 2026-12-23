@@ -16,6 +16,7 @@ static struct { const char *k; char v[64]; } opt[32];
 static int nopt, frame, changes, sounding, total;
 static const char *sysd, *saved, *core, *quest;
 static uint32_t last;
+static uint16_t shot[256 * 224];
 static bool env(unsigned cmd, void *d) {
    cmd &= 0xffff;
    if (cmd == 9)  { *(const char **)d = sysd;  return true; }
@@ -43,6 +44,7 @@ static void video(const void *d, unsigned w, unsigned h, size_t pitch) {
    if (!d) return;
    for (unsigned y = 0; y < h; y++)
       for (unsigned x = 0; x < w * 2; x++) s = s * 33 + ((const uint8_t *)d)[y * pitch + x];
+   for (unsigned y = 0; y < h && y < 224; y++) memcpy(shot + y * 256, (const uint8_t *)d + y * pitch, 512);
    if (s != last) changes++;
    last = s;
 }
@@ -54,13 +56,22 @@ static size_t batch(const int16_t *d, size_t n) {
 static void poll(void) {}
 static int16_t state(unsigned p, unsigned dev, unsigned idx, unsigned id) {
    (void)idx; (void)dev; if (p) return 0;
-   int t = frame % 240;
-   if (id == 3) return t >= 100 && t < 106;                 /* Start */
-   if (id == 8) return t >= 20 && t < 26;                   /* A */
-   if (id == 0) return frame > 1500 && t >= 60 && t < 66;   /* B */
-   if (id >= 4 && id <= 7) return frame > 1500 && (frame / 50) % 4 == (int)id - 4;
+   int f = frame;
+#define AT(n) (f >= (n) && f < (n) + 5)
+   if (f < 500)                       /* title, type a name, start the game */
+      return (id == 3 && (AT(100) || AT(200) || AT(300) || AT(400))) || (id == 8 && (AT(240) || AT(260)));
+   int t = f % 400;
+   if (id == 3) return (t >= 300 && t < 305) || (t >= 370 && t < 375);  /* inventory */
+   if (t >= 300) return 0;
+   if (id == 8) return t % 40 < 5;
+   if (id == 0) return t % 90 >= 60 && t % 90 < 65;
+   if (id == 10) return t >= 150 && t < 154;
+   if (id >= 4 && id <= 7) return (f / 70 * 7 % 11) % 4 == (int)id - 4;
    return 0;
 }
+static uint8_t *mem;
+static int rd(int o) { int16_t v; memcpy(&v, mem + o, 2); return v; }
+#define BOMB 27 /* itype_bomb */
 #define S(r, n, a) r (*n) a = (r (*) a)dlsym(L, "retro_" #n); if (!n) { printf("missing %s\n", #n); exit(3); }
 static void *run(void *arg) {
    (void)arg;
@@ -71,18 +82,30 @@ static void *run(void *arg) {
       S(void, set_audio_sample, (void *)) S(void, set_audio_sample_batch, (void *))
       S(void, set_input_poll, (void *)) S(void, set_input_state, (void *))
       S(void, init, (void)) S(bool, load_game, (const struct game *)) S(void, run, (void))
+      S(void *, get_memory_data, (unsigned)) S(size_t, get_memory_size, (unsigned))
       S(void, unload_game, (void)) S(void, deinit, (void))
       nopt = 0;
       set_environment(env); set_video_refresh(video); set_audio_sample(audio);
       set_audio_sample_batch(batch); set_input_poll(poll); set_input_state(state);
       init();
       struct game g = { quest, 0, 0, 0 };
+      const char *on = getenv("CHEATS");
+      for (int i = 0; on && round == 1 && i < nopt; i++)
+         if (!strncmp(opt[i].k, "zc_inf_", 7)) strcpy(opt[i].v, "true");
       bool ok = load_game(&g);
+      mem = get_memory_data(2);
+      if (round == 0) printf("shared memory: %zu bytes\n", get_memory_size(2));
       printf("round %d LOAD RESULT: %d\n", round, ok);
       if (!ok) exit(1);
       for (frame = 0; frame < total; frame++) {
          run();
-         if (frame % 500 == 0) printf("frame %d, picture changes %d, frames with sound %d\n", frame, changes, sounding);
+         if (frame == 1000 && round == 0) { int16_t v = 77; memcpy(mem + 16, &v, 2); }
+         if (frame % 500 == 0 || frame == 1002 || frame == total - 1) {
+            printf("round %d frame %d changes %d sound %d | name '%.8s' life %d/%d rupees %d keys %d magic %d/%d bombs %d/%d\n",
+                   round, frame, changes, sounding, mem, rd(10), rd(12), rd(16), mem[20], rd(622), rd(620), mem[24 + BOMB], mem[21]);
+            char fn[64]; snprintf(fn, sizeof fn, "shot_%d_%d.raw", round, frame);
+            FILE *o = fopen(fn, "wb"); if (o) { fwrite(shot, 2, 256 * 224, o); fclose(o); }
+         }
       }
       unload_game(); deinit(); dlclose(L);
       printf("round %d closed cleanly\n", round);

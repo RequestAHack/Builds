@@ -42,8 +42,92 @@ sub("zc/tiles.cpp",
     "   for (int i = 0; i < 4; ++i)\n   {\n      for (int j = 0; j < 32; ++j, ++di)",
     "   {\n      for (int j = 0; j < 32; ++j, ++di)")
 
+# 5. Startup could freeze: if the first frame was requested before the game thread
+#    was waiting, the wake-up was lost and both sides waited forever. Keep track of
+#    whose turn it is instead.
+sub("libretro.cpp", "scond_t *cond;\n", "scond_t *cond;\nvolatile bool zc_game_turn;\n")
+sub("zc/zc_exports.h", "extern int zc_state;\n",
+    "extern int zc_state;\nextern volatile bool zc_game_turn;\n")
+sub("libretro.cpp", "   scond_signal(cond);\n   scond_wait(cond, mutex);\n",
+    "   zc_apply_cheats();\n"
+    "   zc_game_turn = true;\n   scond_signal(cond);\n"
+    "   while (zc_game_turn)\n      scond_wait(cond, mutex);\n")
+sub("libretro.cpp", "   zc_state = ZC_RUN;\n", "   zc_state = ZC_RUN;\n   zc_game_turn = false;\n")
+sub("libretro.cpp", "   zc_state = ZC_EXIT;\n   scond_signal(cond);\n",
+    "   slock_lock(mutex);\n   zc_state = ZC_EXIT;\n   zc_game_turn = true;\n"
+    "   scond_signal(cond);\n   slock_unlock(mutex);\n")
+sub("zc/zc_sys.cpp", "   scond_signal(cond);\n   scond_wait(cond, mutex);\n",
+    "   zc_game_turn = false;\n   scond_signal(cond);\n"
+    "   while (!zc_game_turn)\n      scond_wait(cond, mutex);\n")
+sub("zc/zelda.cpp", "   scond_wait(cond, mutex);\n",
+    "   while (!zc_game_turn)\n      scond_wait(cond, mutex);\n")
+sub("zc/zelda.cpp", "         kill_sfx();\n         music_stop();\n      }\n   }\n}\n",
+    "         kill_sfx();\n         music_stop();\n      }\n   }\n"
+    "   zc_game_turn = false;\n   slock_unlock(mutex);\n}\n")
+
+# 6. Cheats: on/off switches, and game memory for RetroArch's cheat search
+CHEATS = [("zc_inf_hearts", "hearts", "Cheat: Infinite Hearts"),
+          ("zc_inf_magic", "magic", "Cheat: Infinite Magic"),
+          ("zc_inf_rupees", "rupees", "Cheat: Infinite Rupees"),
+          ("zc_inf_bombs", "bombs", "Cheat: Infinite Bombs"),
+          ("zc_inf_keys", "keys", "Cheat: Always Have 9 Keys")]
+sub("zc/zc_exports.h", "/* Libretro methods */",
+    "extern bool " + ", ".join("cheat_" + c[1] for c in CHEATS) + ";\n"
+    "void zc_apply_cheats(void);\nvoid *zc_memory(void);\nsize_t zc_memory_size(void);\n\n"
+    "/* Libretro methods */")
+sub("libretro.cpp", "      { NULL, NULL },\n",
+    "".join(f'      {{ "{k}", "{t}; false|true" }},\n' for k, _, t in CHEATS) + "      { NULL, NULL },\n")
+sub("libretro.cpp", "   if (startup)\n",
+    "".join(f'   var.key = "{k}";\n'
+            "   if (environ_cb(RETRO_ENVIRONMENT_GET_VARIABLE, &var) && var.value)\n"
+            f'      cheat_{v} = !strcmp(var.value, "true");\n' for k, v, _ in CHEATS) + "\n   if (startup)\n")
+sub("libretro.cpp", "   (void)id;\n   return NULL;\n",
+    "   return (id == RETRO_MEMORY_SYSTEM_RAM) ? zc_memory() : NULL;\n")
+sub("libretro.cpp", "   (void)id;\n   return 0;\n",
+    "   return (id == RETRO_MEMORY_SYSTEM_RAM) ? zc_memory_size() : 0;\n")
+(src / "zc/cheats.cpp").write_text(r"""
+#include "zdefs.h"
+#include "zelda.h"
+#include "zc_sys.h"
+
+bool cheat_hearts, cheat_magic, cheat_rupees, cheat_bombs, cheat_keys;
+
+void *zc_memory(void)       { return &game; }
+size_t zc_memory_size(void) { return sizeof(game); }
+
+/* Runs between frames, while the game thread is waiting */
+void zc_apply_cheats(void)
+{
+   if (!is_playing || zc_state)
+      return;
+   if (!(cheat_hearts || cheat_magic || cheat_rupees || cheat_bombs || cheat_keys))
+      return;
+
+   if (cheat_hearts && game.life > 0)
+      game.life = game.maxlife;
+   if (cheat_magic)
+      game.magic = game.maxmagic;
+   if (cheat_rupees)
+   {
+      int wallet = current_item(itype_wallet, true);
+      int top = (wallet == 1) ? 500 : 255;
+      if (get_bit(quest_rules, qr_999R) || wallet == 2)
+         top = 999;
+      game.rupies = top;
+   }
+   if (cheat_bombs)
+      game.items[itype_bomb] = game.maxbombs;
+   if (cheat_keys && game.keys < 9)
+      game.keys = 9;
+
+   /* same mark as the built-in cheats */
+   if (!cheat)
+      cheat = 1;
+}
+""")
+
 sub("Makefile.common", "$(CORE_DIR)/libretro.cpp",
-    "$(CORE_DIR)/zc/embedded.cpp \\\n\t\t\t\t $(CORE_DIR)/libretro.cpp")
+    "$(CORE_DIR)/zc/embedded.cpp \\\n\t\t\t\t $(CORE_DIR)/zc/cheats.cpp \\\n\t\t\t\t $(CORE_DIR)/libretro.cpp")
 
 (src / "zc/embedded.cpp").write_text(r'''
 #include <stdio.h>
