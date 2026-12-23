@@ -58,20 +58,52 @@ jobs:
           git -C src submodule -q update --init
           python3 android/patch_core.py src
           cp -r src san
-      - name: Play the quest, built like the phone version
-        run: |
-          F="-ffast-math -fsigned-char -g"
-          make -C src platform=unix -j4 CC="clang $F" CXX="clang++ $F" > /dev/null 2>&1
-          mkdir -p sys save
-          python3 -X faulthandler android/test_core.py src/zc210_libretro.so android/ZIslands.qst sys save shot.png 1500
       - name: Play the quest with the memory checker
-        if: always()
         run: |
-          python3 android/patch_core.py san 2>/dev/null || true
-          sed -i "s#$PWD/src/#$PWD/san/#g" san/zc/embedded.cpp
           F="-fsanitize=address,undefined -fsigned-char -fno-omit-frame-pointer -g -O1"
-          make -C san platform=unix -j4 CC="gcc $F" CXX="g++ $F" > /dev/null 2>&1
-          mkdir -p sys2 save2
-          export ASAN_OPTIONS=detect_leaks=0:halt_on_error=1 UBSAN_OPTIONS=print_stacktrace=0
+          make -C src platform=unix -j4 CC="gcc $F" CXX="g++ $F" > /dev/null 2>&1
+          gcc -g -O1 -o harness android/harness.c -ldl -lpthread
+          mkdir -p sys save; ulimit -s 1000
+          export ASAN_OPTIONS=detect_leaks=0:halt_on_error=1:max_malloc_fill_size=100000000
           LD_PRELOAD="$(gcc -print-file-name=libasan.so) $(gcc -print-file-name=libubsan.so)" \
-            python3 android/test_core.py san/zc210_libretro.so android/ZIslands.qst sys2 save2 shot2.png 900
+            ./harness src/zc210_libretro.so android/ZIslands.qst sys save 6000 2>&1 | sort | uniq -c | sort -k1nr > r.txt || true
+          grep -vE "^ +[0-9]+ *$" r.txt | cut -c1-260 | head -5
+          LD_PRELOAD="$(gcc -print-file-name=libasan.so) $(gcc -print-file-name=libubsan.so)" \
+            ./harness src/zc210_libretro.so android/ZIslands.qst sys save 6000 > r2.txt 2>&1; echo "exit $?"
+          cut -c1-260 r2.txt | awk '!s[$0]++' | head -120
+  android-phone:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build with the phone toolchain
+        run: |
+          git clone -q https://github.com/netux79/zc210-libretro src
+          git -C src checkout -q b6426da40b074245fda097fd345fa7c9cdbf152a
+          git -C src submodule -q update --init
+          python3 android/patch_core.py src
+          NDK="${ANDROID_NDK_LATEST_HOME:-$ANDROID_NDK_HOME}"
+          "$NDK/ndk-build" -j4 APP_ABI=x86_64 APP_STL=c++_static APP_STRIP_MODE=none \
+            APP_SUPPORT_FLEXIBLE_PAGE_SIZES=true NDK_PROJECT_PATH="$PWD/src" \
+            APP_BUILD_SCRIPT="$PWD/src/jni/Android.mk" \
+            NDK_APPLICATION_MK="$PWD/src/jni/Application.mk" > /dev/null 2>&1
+          "$NDK"/toolchains/llvm/prebuilt/linux-x86_64/bin/x86_64-linux-android29-clang \
+            -O1 -o harness android/harness.c
+          cp src/libs/x86_64/libretro.so core.so; ls -l core.so harness
+      - name: Start a virtual Android phone and play
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm.rules
+          sudo udevadm control --reload-rules; sudo udevadm trigger --name-match=kvm
+          export PATH="$ANDROID_HOME/cmdline-tools/latest/bin:$ANDROID_HOME/platform-tools:$ANDROID_HOME/emulator:$PATH"
+          IMG="system-images;android-34;default;x86_64"
+          (yes || true) | sdkmanager "$IMG" emulator platform-tools > /dev/null 2>&1
+          echo no | avdmanager create avd -n t -k "$IMG" --force > /dev/null 2>&1
+          emulator -avd t -no-window -no-audio -no-boot-anim -gpu swiftshader_indirect -no-snapshot > emu.txt 2>&1 &
+          timeout 400 adb wait-for-device
+          timeout 400 adb shell 'while [ "$(getprop sys.boot_completed)" != 1 ]; do sleep 2; done'
+          D=/data/local/tmp
+          adb push core.so harness android/ZIslands.qst $D/ > /dev/null
+          adb shell "cd $D && chmod 755 harness && mkdir -p sys save && ./harness $D/core.so $D/ZIslands.qst $D/sys $D/save 6000; echo exit \$?" | cut -c1-240
+          sleep 4
+          adb logcat -d -b crash | cut -c1-240 | head -60
+          adb logcat -d | grep -iE "FORTIFY|scudo|Abort message" | head

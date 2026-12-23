@@ -122,7 +122,8 @@ bool zc_prepare_files(const char *qpath)
    for (unsigned i = 0; i < 3; i++)
       if (complete(look[i]))
       {
-         snprintf(chosen, sizeof(chosen), "%s", look[i]);
+         if (look[i] != chosen)
+            snprintf(chosen, sizeof(chosen), "%s", look[i]);
          system_path = chosen;
          return true;
       }
@@ -131,7 +132,8 @@ bool zc_prepare_files(const char *qpath)
    for (unsigned i = 0; i < 3; i++)
       if (unpack(write[i]))
       {
-         snprintf(chosen, sizeof(chosen), "%s", write[i]);
+         if (write[i] != chosen)
+            snprintf(chosen, sizeof(chosen), "%s", write[i]);
          system_path = chosen;
          strcpy(sf2_file, "default");
          return true;
