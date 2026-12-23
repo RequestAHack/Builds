@@ -42,26 +42,36 @@ jobs:
           name: zc210-android-core
           path: out
           if-no-files-found: error
-      - name: Test-play the same code on this machine
+  play-test:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, ubuntu-24.04-arm]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - name: Get the player source (fixed version)
         run: |
-          make -C src platform=unix -j4 > /dev/null
-          mkdir -p t/sys t/empty t/save1 t/save2 t/ro
-          cp -r src/datfile t/sys/zc210
-          Z=https://raw.githubusercontent.com/ZQuestClassic/ZQuestClassic/5a074511756ee35628cfb2174281068148762473
-          curl -fsSL -o t/a.qst "$Z/resources/assets/190_tiles.qst" || true
-          curl -fsSL -o t/b.qst "$Z/tests/replays/classic_1st/classic_1st.qst" || true
-          for u in "page=download&section=Quests&id=505" "page=quests&id=505&download=1"; do
-            curl -sSL -m 60 -o t/q.zip "https://www.purezc.net/index.php?$u" || true
-            file t/q.zip
-            if unzip -o -q t/q.zip ZIslands.qst -d t 2>/dev/null; then break; fi
-          done
-          ls -l t
-          for q in t/ZIslands.qst t/a.qst t/b.qst; do
-            [ -f "$q" ] || continue
-            echo "=== $q, files installed"
-            timeout 300 python3 android/test_core.py src/zc210_libretro.so "$q" t/sys t/save1 t/1.png || echo "exit $?"
-            echo "=== $q, nothing installed, read-only quest folder"
-            cp "$q" t/ro/game.qst; chmod 555 t/ro; chmod 555 t/empty
-            timeout 300 python3 android/test_core.py src/zc210_libretro.so t/ro/game.qst t/empty t/save2 t/2.png || echo "exit $?"
-            chmod 755 t/ro
-          done
+          git clone -q https://github.com/netux79/zc210-libretro src
+          git -C src checkout -q b6426da40b074245fda097fd345fa7c9cdbf152a
+          git -C src submodule -q update --init
+          python3 android/patch_core.py src
+          cp -r src san
+      - name: Play the quest, built like the phone version
+        run: |
+          F="-ffast-math -fsigned-char -g"
+          make -C src platform=unix -j4 CC="clang $F" CXX="clang++ $F" > /dev/null 2>&1
+          mkdir -p sys save
+          python3 -X faulthandler android/test_core.py src/zc210_libretro.so android/ZIslands.qst sys save shot.png 1500
+      - name: Play the quest with the memory checker
+        if: always()
+        run: |
+          python3 android/patch_core.py san 2>/dev/null || true
+          sed -i "s#$PWD/src/#$PWD/san/#g" san/zc/embedded.cpp
+          F="-fsanitize=address,undefined -fsigned-char -fno-omit-frame-pointer -g -O1"
+          make -C san platform=unix -j4 CC="gcc $F" CXX="g++ $F" > /dev/null 2>&1
+          mkdir -p sys2 save2
+          export ASAN_OPTIONS=detect_leaks=0:halt_on_error=1 UBSAN_OPTIONS=print_stacktrace=0
+          LD_PRELOAD="$(gcc -print-file-name=libasan.so) $(gcc -print-file-name=libubsan.so)" \
+            python3 android/test_core.py san/zc210_libretro.so android/ZIslands.qst sys2 save2 shot2.png 900
