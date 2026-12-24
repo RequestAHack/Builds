@@ -1,0 +1,97 @@
+name: hakuX Cheats (Android)
+on:
+  workflow_dispatch:
+  push:
+    paths: ['hakux/**', '.github/workflows/hakux.yml']
+permissions:
+  contents: read
+concurrency:
+  group: hakux-${{ github.ref }}
+  cancel-in-progress: true
+env:
+  HAKUX_COMMIT: a90f01ee4629977b36a76175cbd781d383056293
+  NDK: 29.0.14206865
+jobs:
+  tests:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with: { path: builds }
+      - name: The source, with the changes
+        run: |
+          git clone https://github.com/rfandango/hakuX src
+          cd src
+          git checkout "$HAKUX_COMMIT"
+          git apply --whitespace=nowarn ../builds/hakux/cheats-overlay.patch
+      - name: The search's and the cheats' tests
+        working-directory: src
+        run: |
+          for t in "test_cheats native/core/cheats.c" "test_search native/core/search.c native/core/usercheats.c"; do
+            set -- $t; name=$1; shift
+            gcc -std=gnu11 -g -fsanitize=address,undefined -Wall -Wextra -Werror -Wno-unused-parameter \
+              -Wno-unused-function -I. -Itests/hle "$@" "tests/hle/$name.c" -lm -lpthread -o "/tmp/$name"
+            "/tmp/$name"
+          done
+  apk:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+        with: { path: builds }
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: '21' }
+      - name: The source, with the changes
+        run: |
+          git clone https://github.com/rfandango/hakuX src
+          cd src
+          git checkout "$HAKUX_COMMIT"
+          git submodule update --init external/fex
+          git -C external/fex submodule update --init External/fmt External/range-v3 \
+            External/rpmalloc External/unordered_dense External/xxhash Source/Common/cpp-optparse
+          git apply --whitespace=nowarn ../builds/hakux/cheats-overlay.patch
+      - name: The core's third-party sources
+        run: |
+          mkdir -p deps/root/subprojects && cd deps
+          get() { git clone -q --depth 1 --branch "$2" "$1" "$3"; }
+          get https://github.com/zeux/volk 1.4.304 volk
+          get https://github.com/KhronosGroup/glslang 16.1.0 glslang
+          get https://github.com/KhronosGroup/SPIRV-Reflect vulkan-sdk-1.4.328.0 spirv_reflect
+          get https://github.com/GPUOpen-LibrariesAndSDKs/VulkanMemoryAllocator v3.3.0 vma
+          get https://github.com/libsdl-org/SDL release-3.4.18 SDL3
+          get https://gitlab.freedesktop.org/slirp/libslirp.git v4.7.0 libslirp
+          git clone -q https://github.com/xemu-project/nv2a_vsh_cpu root/subprojects/nv2a_vsh_cpu
+          git -C root/subprojects/nv2a_vsh_cpu checkout -q 561fe80
+          git clone -q https://github.com/bylaws/libadrenotools adrenotools
+          git -C adrenotools checkout -q 8fae8ce
+          git -C adrenotools submodule update --init --recursive
+          git -C adrenotools apply "$GITHUB_WORKSPACE/src/tools/native/adrenotools-kgsl-context-priority.patch"
+      - name: The Android tools
+        run: |
+          sudo apt-get -q update && sudo apt-get -q install -y ninja-build
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install \
+            "ndk;$NDK" "platforms;android-36" "build-tools;36.1.0" > /dev/null
+      - name: The core
+        working-directory: src
+        run: |
+          export ANDROID_NDK="$ANDROID_HOME/ndk/$NDK"
+          cmake -S native -B build/native/core -G Ninja \
+            -DCMAKE_TOOLCHAIN_FILE="$ANDROID_NDK/build/cmake/android.toolchain.cmake" \
+            -DANDROID_ABI=arm64-v8a -DANDROID_PLATFORM=android-28 -DCMAKE_BUILD_TYPE=Release \
+            -DNC_DEPS="$GITHUB_WORKSPACE/deps"
+          ninja -k 0 -C build/native/core hakuxcore
+          bash tools/native/app-libs.sh
+      - name: The app
+        working-directory: src/android
+        run: |
+          key="$GITHUB_WORKSPACE/builds/hakux/build-key.jks"
+          printf 'storeFile=%s\nstorePassword=hakuxcheats\nkeyAlias=cheats\nkeyPassword=hakuxcheats\n' "$key" > key.properties
+          sed -i '/^org.gradle.java.home=/d' gradle.properties
+          bash gradlew --no-daemon testReleaseUnitTest assembleRelease
+          mkdir -p "$GITHUB_WORKSPACE/out"
+          cp app/build/outputs/apk/release/app-release.apk "$GITHUB_WORKSPACE/out/hakuX-1.3.0-cheats.apk"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: hakuX-1.3.0-cheats
+          path: out/*.apk
+          if-no-files-found: error

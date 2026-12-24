@@ -1,0 +1,3968 @@
+diff --git a/CHANGELOG.md b/CHANGELOG.md
+index c3867ea..aef1d72 100644
+--- a/CHANGELOG.md
++++ b/CHANGELOG.md
+@@ -1,5 +1,12 @@
+ # Changelog
+ 
++## v1.3.0-cheats (unofficial build)
++
++- **Cheats** — the in-game menu's Cheats works as RetroArch's: a cheat search over the console's memory (1 to 32 bits, and floats), a list of your own cheats for each game with RetroArch's options, `.cht` files loaded and saved
++- **Memory editor** — the console's memory in hexadecimal, changed in place
++- **On-screen overlay** — the retropad-fast-forward preset, after RetroArch's, beside the Duke's; menu → On-Screen Overlay
++- **Fast-forward** — the overlay's button (tap or hold), 1.5x to 4x
++
+ ## v1.3.0
+ 
+ Xbox Live through Insignia, and game fixes.
+diff --git a/android/app/build.gradle.kts b/android/app/build.gradle.kts
+index 6d3022c..07cc49a 100644
+--- a/android/app/build.gradle.kts
++++ b/android/app/build.gradle.kts
+@@ -74,7 +74,10 @@ android {
+       )
+     }
+     release {
+-      resValue("string", "app_name", "hakuX")
++      // an unofficial build: beside hakuX's own app, not in its place
++      applicationIdSuffix = ".cheats"
++      versionNameSuffix = "-cheats"
++      resValue("string", "app_name", "hakuX Cheats")
+       isMinifyEnabled = true
+       proguardFiles(
+         getDefaultProguardFile("proguard-android-optimize.txt"),
+diff --git a/android/app/src/main/java/com/rfandango/haku_x/NativeCoreActivity.kt b/android/app/src/main/java/com/rfandango/haku_x/NativeCoreActivity.kt
+index 93fc02f..67dbc70 100644
+--- a/android/app/src/main/java/com/rfandango/haku_x/NativeCoreActivity.kt
++++ b/android/app/src/main/java/com/rfandango/haku_x/NativeCoreActivity.kt
+@@ -1,6 +1,7 @@
+ package com.rfandango.haku_x
+ 
+ import android.app.AlertDialog
++import android.content.ActivityNotFoundException
+ import android.content.Context
+ import android.content.Intent
+ import android.graphics.Bitmap
+@@ -31,6 +32,12 @@ import android.widget.TextView
+ import android.widget.Toast
+ import android.window.OnBackInvokedDispatcher
+ import androidx.documentfile.provider.DocumentFile
++import com.rfandango.haku_x.cheats.CheatCore
++import com.rfandango.haku_x.cheats.CheatMenu
++import com.rfandango.haku_x.cheats.CheatSession
++import com.rfandango.haku_x.cheats.MenuPage
++import com.rfandango.haku_x.cheats.MenuRow
++import com.rfandango.haku_x.cheats.RetroMenu
+ import com.rfandango.haku_x.data.AppPrefs
+ import com.rfandango.haku_x.data.CheatInfo
+ import com.rfandango.haku_x.data.Controllers
+@@ -47,6 +54,7 @@ import com.rfandango.haku_x.data.XboxDisc
+ import com.rfandango.haku_x.data.hdd.Dashboard
+ import com.rfandango.haku_x.input.PadRouter
+ import com.rfandango.haku_x.overlay.OverlayEditorBar
++import com.rfandango.haku_x.overlay.OverlayPreset
+ import com.rfandango.haku_x.ui.theme.AppTheme
+ import java.io.File
+ import java.util.TimeZone
+@@ -285,6 +293,8 @@ class NativeCoreActivity : SDLActivity(), InputManager.InputDeviceListener {
+     /* The game's mods (their files and XBE patches) and cheats (mods/):
+      * the manifest the core reads as the disc opens. */
+     modsArg()?.let { args += it }
++    /* The player's own cheats for the game (the menu's Cheats). */
++    cheatSession.start(gameKey())
+     /* The players with a controller plugged in at boot: player 1 and those a
+      * connected controller plays as (later ones: syncPads). */
+     plugged = Controllers.load(this).padMask(Controllers.connected())
+@@ -363,6 +373,104 @@ class NativeCoreActivity : SDLActivity(), InputManager.InputDeviceListener {
+     return b.show()
+   }
+ 
++  /** The player's cheats for this game, and the fast-forward's settings. */
++  private val cheatSession by lazy { CheatSession(this) }
++  private val cheatMenu by lazy {
++    CheatMenu(cheatSession, gameName(), ::pickFile, if (runCheats.isEmpty()) null else ::showCheats)
++  }
++
++  /** A full-screen menu over the game, which stops while it is open (showMenuDialog's count). */
++  private fun showRetroMenu(root: (RetroMenu) -> MenuPage) {
++    val menu = RetroMenu(this, root)
++    menuDialogs++
++    syncPause()
++    menu.setOnDismissListener {
++      menuDialogs--
++      syncPause()
++    }
++    menu.show()
++  }
++
++  private fun showCheatMenu() = showRetroMenu(cheatMenu::root)
++
++  /** The menu's On-Screen Overlay: the preset, fast-forward, and the layout editor. */
++  private fun showOverlayMenu() = showRetroMenu { menu ->
++    MenuPage("On-Screen Overlay") {
++      val overlay = onScreenController
++      val presets = OverlayPreset.entries
++      val preset = overlay?.preset ?: OverlayPreset.RETROPAD
++      fun set(p: OverlayPreset) {
++        overlay?.setPreset(p)
++        placeFpsLine()
++        menu.refresh()
++      }
++      fun flip(change: () -> Unit) {
++        change()
++        if (fastForward) setFastForward(true) /* at the new speed or sound */
++        menu.refresh()
++      }
++      val rates = CheatSession.RATES
++      val rate = cheatSession.rate
++      fun rateName(r: Int) = if (r % 100 == 0) "${r / 100}.0x" else "${r / 100f}x"
++      listOf(
++        MenuRow("Overlay Preset", "The on-screen controls' look and arrangement.", preset.title, step = {
++          set(presets[Math.floorMod(preset.ordinal + it, presets.size)])
++        }) { menu.choose("Overlay Preset", presets.map { it.title }, preset.ordinal) { set(presets[it]) } },
++        MenuRow(getString(R.string.overlay_menu_edit), "Move, resize, hide and fade each control.") {
++          menu.dismiss()
++          editControls()
++        },
++        MenuRow("Fast-Forward", "The overlay's button: tap to turn it on and off, or hold it.", if (fastForward) "ON" else "OFF", step = {
++          flip { setFastForward(!fastForward) }
++        }) { flip { setFastForward(!fastForward) } },
++        MenuRow("Fast-Forward Rate", "The fastest the game will run, as far as the phone keeps up.", rateName(rate), step = {
++          flip { cheatSession.rate = rates[(rates.indexOf(rate) + it).coerceIn(rates.indices)] }
++        }) {
++          menu.choose("Fast-Forward Rate", rates.map(::rateName), rates.indexOf(rate)) { flip { cheatSession.rate = rates[it] } }
++        },
++        MenuRow("Fast-Forward Audio Mute", "Off, the sound speeds up with the game.", if (cheatSession.muted) "ON" else "OFF", step = {
++          flip { cheatSession.muted = !cheatSession.muted }
++        }) { flip { cheatSession.muted = !cheatSession.muted } },
++      )
++    }
++  }
++
++  private var fastForward = false
++
++  private fun setFastForward(on: Boolean) {
++    fastForward = on
++    CheatCore.setFastForward(if (on) cheatSession.rate else 100, cheatSession.muted)
++    onScreenController?.fastForward = on
++  }
++
++  /** A document chosen for the Cheats menu: what to do with it. */
++  private var picked: ((Uri) -> Unit)? = null
++
++  private fun pickFile(save: Boolean, name: String, done: (Uri) -> Unit) {
++    picked = done
++    val ask = Intent(if (save) Intent.ACTION_CREATE_DOCUMENT else Intent.ACTION_OPEN_DOCUMENT)
++      .addCategory(Intent.CATEGORY_OPENABLE)
++      .setType(if (save) "application/octet-stream" else "*/*") /* .cht has no type of its own */
++    if (save) ask.putExtra(Intent.EXTRA_TITLE, name)
++    try {
++      @Suppress("DEPRECATION")
++      startActivityForResult(ask, PICK_CHEAT_FILE)
++    } catch (e: ActivityNotFoundException) {
++      Toast.makeText(this, "This device has no file picker.", Toast.LENGTH_LONG).show()
++    }
++  }
++
++  @Deprecated("SDL's activity is a framework one.")
++  override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
++    @Suppress("DEPRECATION")
++    super.onActivityResult(requestCode, resultCode, data)
++    if (requestCode == PICK_CHEAT_FILE) {
++      val done = picked
++      picked = null
++      if (resultCode == RESULT_OK) data?.data?.let { done?.invoke(it) }
++    }
++  }
++
+   /** Savestates (push-buffer mode): the menu's Save state and Load state. */
+   private val saveStates by lazy {
+     SaveStates(
+@@ -573,6 +681,7 @@ class NativeCoreActivity : SDLActivity(), InputManager.InputDeviceListener {
+     }
+     mLayout?.addView(fps, params)
+     fpsView = fps
++    placeFpsLine()
+ 
+     if (!BuildConfig.DEBUG) {
+       return
+@@ -694,6 +803,7 @@ class NativeCoreActivity : SDLActivity(), InputManager.InputDeviceListener {
+     }
+     overlay.setControllerListener(OverlayBridge())
+     overlay.onMenuButtonTapped = { showMenu() }
++    overlay.onFastForward = ::setFastForward
+     overlay.drawGate = overlayPacer::mayDraw
+     mLayout?.addView(overlay)
+     overlayPacer.attach(overlay)
+@@ -712,6 +822,17 @@ class NativeCoreActivity : SDLActivity(), InputManager.InputDeviceListener {
+     val shown = controlsShown ?: !hasPad
+     onScreenController?.minimal = !shown
+     onScreenController?.jewelHidden = hasPad && !shown
++    placeFpsLine()
++  }
++
++  /** The FPS line clear of the fast-forward button in the overlay's top left corner. */
++  private fun placeFpsLine() {
++    val overlay = onScreenController ?: return
++    val beside = !overlay.minimal && overlay.preset == OverlayPreset.RETROPAD
++    val height = minOf(resources.displayMetrics.heightPixels, resources.displayMetrics.widthPixels)
++    val x = if (beside) height * 0.12f else 0f
++    fpsView?.translationX = x
++    hitchView?.translationX = x
+   }
+ 
+   private fun hasGamepad() = Controllers.connected().isNotEmpty()
+@@ -751,9 +872,8 @@ class NativeCoreActivity : SDLActivity(), InputManager.InputDeviceListener {
+       items += getString(R.string.overlay_menu_save_state) to { saveStates.showSlots(save = true) }
+       items += getString(R.string.overlay_menu_load_state) to { saveStates.showSlots(save = false) }
+     }
+-    if (runCheats.isNotEmpty()) {
+-      items += getString(R.string.overlay_menu_cheats) to ::showCheats
+-    }
++    items += getString(R.string.overlay_menu_cheats) to ::showCheatMenu
++    items += getString(R.string.overlay_menu_overlay) to ::showOverlayMenu
+     val exit = if (launchedExternally) R.string.overlay_menu_exit_frontend else R.string.overlay_menu_exit
+     items += getString(exit) to ::exitGame
+     showMenuDialog(
+@@ -981,6 +1101,7 @@ class NativeCoreActivity : SDLActivity(), InputManager.InputDeviceListener {
+ 
+   private fun closeEditor() {
+     onScreenController?.editing = false
++    onScreenController?.fastForward = fastForward
+     editorBar?.let { mLayout?.removeView(it) }
+     editorBar = null
+     updateControllerVisibility()
+@@ -1129,6 +1250,7 @@ class NativeCoreActivity : SDLActivity(), InputManager.InputDeviceListener {
+     private const val PAD_LTHUMB = 0x40
+     private const val PAD_RTHUMB = 0x80
+ 
++    private const val PICK_CHEAT_FILE = 0x4348
+     private const val FPS_INTERVAL_MS = 500L
+     /** The FPS and stutter lines' update held back (OverlayPacer): tried again this soon. */
+     private const val LINES_RETRY_MS = 50L
+diff --git a/android/app/src/main/java/com/rfandango/haku_x/OnScreenController.kt b/android/app/src/main/java/com/rfandango/haku_x/OnScreenController.kt
+index c017abd..c30a063 100644
+--- a/android/app/src/main/java/com/rfandango/haku_x/OnScreenController.kt
++++ b/android/app/src/main/java/com/rfandango/haku_x/OnScreenController.kt
+@@ -20,6 +20,7 @@ import com.rfandango.haku_x.overlay.ControlKind
+ import com.rfandango.haku_x.overlay.ControlPainter
+ import com.rfandango.haku_x.overlay.ControlSpec
+ import com.rfandango.haku_x.overlay.OverlayLayout
++import com.rfandango.haku_x.overlay.OverlayPreset
+ import com.rfandango.haku_x.overlay.OverlayStore
+ import kotlin.math.abs
+ import kotlin.math.atan2
+@@ -64,6 +65,16 @@ class OnScreenController @JvmOverloads constructor(
+ 
+   /** The jewel was tapped, or the swipe up from the lower screen. */
+   var onMenuButtonTapped: (() -> Unit)? = null
++  /** The fast-forward button: tapped, on or off; held, on till let go. */
++  var onFastForward: ((Boolean) -> Unit)? = null
++  /** Fast-forward is on: its button is lit. */
++  var fastForward = false
++    set(value) {
++      if (field != value) {
++        field = value
++        invalidate()
++      }
++    }
+   /** Editing: the selected control changed (null: none). */
+   var onSelectionChanged: ((ControlId?) -> Unit)? = null
+   /** Editing: a size, visibility or the opacity changed. */
+@@ -109,7 +120,39 @@ class OnScreenController @JvmOverloads constructor(
+     }
+ 
+   /** Not drawn and not touchable while playing. */
+-  private fun off(s: ControlSpec) = !s.visible || (minimal && (s.id != ControlId.MENU || jewelHidden))
++  private fun off(s: ControlSpec) = !s.visible || (minimal && (s.id != ControlId.MENU || jewelHidden)) ||
++    (tucked && s.id != ControlId.HIDE)
++
++  /** The overlay's own hide button was tapped: only it shows, to bring the rest back. */
++  private var tucked = false
++    set(value) {
++      if (field != value) {
++        field = value
++        resetAllInputs()
++      }
++    }
++
++  /** The controls go and only the hide button stays (retropad-fast-forward; without the button, nothing). */
++  private fun tuck() {
++    tucked = !tucked && layout?.controls?.get(ControlId.HIDE)?.visible == true && !minimal
++  }
++
++  /** The overlay's preset: its look and its controls' places. */
++  val preset: OverlayPreset get() = layout?.preset ?: OverlayStore.preset(context)
++
++  /** Another preset, with the layout kept for it; editing, the edits of the one before are kept too. */
++  fun setPreset(p: OverlayPreset) {
++    if (p == preset) return
++    if (editing) saveLayout()
++    OverlayStore.setPreset(context, p)
++    tucked = false
++    resetAllInputs()
++    looks.clear()
++    if (width > 0 && height > 0) defaults = OverlayStore.defaults(width.toFloat(), height.toFloat(), p)
++    reloadLayout()
++  }
++
++  fun nextPreset() = setPreset(OverlayPreset.entries[(preset.ordinal + 1) % OverlayPreset.entries.size])
+ 
+   private val touchSlop = ViewConfiguration.get(context).scaledTouchSlop.toFloat()
+   private val swipeUp = SwipeUpGestureRecognizer(
+@@ -129,6 +172,7 @@ class OnScreenController @JvmOverloads constructor(
+     set(value) {
+       if (field == value) return
+       field = value
++      tucked = false
+       resetAllInputs()
+       select(null)
+       invalidate()
+@@ -170,7 +214,7 @@ class OnScreenController @JvmOverloads constructor(
+         s.radius *= sy
+       }
+     }
+-    defaults = OverlayStore.defaults(w.toFloat(), h.toFloat())
++    defaults = OverlayStore.defaults(w.toFloat(), h.toFloat(), preset)
+   }
+ 
+   // =========================================================== drawing
+@@ -239,6 +283,8 @@ class OnScreenController @JvmOverloads constructor(
+     }
+     ControlKind.DPAD -> Look(s.cx, s.cy, s.radius, dpadBits != 0, 0f, 0f, dpadBits)
+     ControlKind.MENU -> Look(s.cx, s.cy, s.radius, menuPressed, 0f, 0f, 0)
++    ControlKind.FAST -> Look(s.cx, s.cy, s.radius, fastForward, 0f, 0f, 0)
++    ControlKind.HIDE -> Look(s.cx, s.cy, s.radius, tucked, 0f, 0f, 0)
+     else -> Look(s.cx, s.cy, s.radius, s.id in held, 0f, 0f, 0)
+   }
+ 
+@@ -275,14 +321,17 @@ class OnScreenController @JvmOverloads constructor(
+   }
+ 
+   private fun drawControl(canvas: Canvas, s: ControlSpec) {
++    val p = preset
+     when (s.id.kind) {
+       ControlKind.STICK -> {
+         val i = stickIndex(s.id)
+-        painter.draw(canvas, s, stickPointer[i] != -1, stickPos[i].x, stickPos[i].y)
++        painter.draw(canvas, s, stickPointer[i] != -1, stickPos[i].x, stickPos[i].y, preset = p)
+       }
+-      ControlKind.DPAD -> painter.draw(canvas, s, dpadBits != 0, dpad = dpadBits)
+-      ControlKind.MENU -> painter.draw(canvas, s, menuPressed)
+-      else -> painter.draw(canvas, s, s.id in held)
++      ControlKind.DPAD -> painter.draw(canvas, s, dpadBits != 0, dpad = dpadBits, preset = p)
++      ControlKind.MENU -> painter.draw(canvas, s, menuPressed, preset = p)
++      ControlKind.FAST -> painter.draw(canvas, s, fastForward, preset = p)
++      ControlKind.HIDE -> painter.draw(canvas, s, tucked, preset = p)
++      else -> painter.draw(canvas, s, s.id in held, preset = p)
+     }
+   }
+ 
+@@ -446,10 +495,54 @@ class OnScreenController @JvmOverloads constructor(
+         dpadPointer = pointer
+         moveDpad(x, y)
+       }
++      ControlKind.FAST -> if (fastPointer == -1) {
++        fastPointer = pointer
++        fastSince = SystemClock.uptimeMillis()
++        fastWas = fastForward
++        onFastForward?.invoke(true)
++      }
++      ControlKind.HIDE -> tuck()
++      ControlKind.FACE -> pressFaces(pointer, facesAt(x, y).ifEmpty { listOf(id) })
+       else -> if (id !in held) press(id, pointer)
+     }
+   }
+ 
++  /* The fast-forward button: the finger on it, since when, and how it was. */
++  private var fastPointer = -1
++  private var fastSince = 0L
++  private var fastWas = false
++
++  private fun fastUp() {
++    fastPointer = -1
++    if (fastWas || SystemClock.uptimeMillis() - fastSince > FAST_HOLD_MS) onFastForward?.invoke(false)
++  }
++
++  /**
++   * The face buttons under a touch: one, or in retropad-fast-forward two
++   * where the finger lies between neighbours (its a|b, x|y ... spots).
++   */
++  private fun facesAt(x: Float, y: Float): List<ControlId> {
++    val l = layout ?: return emptyList()
++    val near = l.controls.values.filter { it.id.kind == ControlKind.FACE && !off(it) }
++      .map { it.id to hypot(x - it.cx, y - it.cy) / it.radius }
++      .sortedBy { it.second }
++    val first = near.firstOrNull() ?: return emptyList()
++    val second = near.getOrNull(1)
++    val both = l.preset == OverlayPreset.RETROPAD && second != null &&
++      second.second < FACES_REACH && second.second - first.second < FACES_SHARED
++    return when {
++      both -> listOf(first.first, second!!.first)
++      first.second <= ControlPainter.reach(ControlKind.FACE) -> listOf(first.first)
++      else -> emptyList()
++    }
++  }
++
++  /** The finger's face buttons are these now: the others it held let go. */
++  private fun pressFaces(pointer: Int, ids: List<ControlId>) {
++    held.entries.filter { it.value == pointer && it.key !in ids }.map { it.key }.forEach(::release)
++    for (id in ids) if (id !in held) press(id, pointer)
++  }
++
+   private fun move(x: Float, y: Float, pointer: Int) {
+     val l = layout ?: return
+     if (pointer == menuPointer) {
+@@ -468,6 +561,16 @@ class OnScreenController @JvmOverloads constructor(
+       return
+     }
+     val id = held.entries.firstOrNull { it.value == pointer }?.key ?: return
++    if (id.kind == ControlKind.FACE && l.preset == OverlayPreset.RETROPAD) {
++      val ids = facesAt(x, y)
++      if (ids.isNotEmpty()) {
++        pressFaces(pointer, ids)
++        return
++      }
++      /* off them all: as RetroArch's, a finger down on one keeps it a while further */
++      if (held.any { (k, p) -> p == pointer && hypot(x - l[k].cx, y - l[k].cy) <= l[k].radius * FACES_KEEP }) return
++      held.entries.filter { it.value == pointer && it.key != id }.map { it.key }.forEach(::release)
++    }
+     val s = l[id]
+     if (hypot(x - s.cx, y - s.cy) <= s.radius * ControlPainter.reach(id.kind)) {
+       return
+@@ -476,7 +579,7 @@ class OnScreenController @JvmOverloads constructor(
+     release(id)
+     val next = hit(x, y) ?: return
+     if (next.kind != ControlKind.STICK && next.kind != ControlKind.DPAD && next.kind != ControlKind.MENU &&
+-      next !in held
++      next.kind != ControlKind.FAST && next.kind != ControlKind.HIDE && next !in held
+     ) {
+       press(next, pointer)
+     }
+@@ -499,6 +602,7 @@ class OnScreenController @JvmOverloads constructor(
+       dpadPointer = -1
+       setDpad(0)
+     }
++    if (pointer == fastPointer) fastUp()
+     held.entries.filter { it.value == pointer }.map { it.key }.forEach(::release)
+   }
+ 
+@@ -511,6 +615,7 @@ class OnScreenController @JvmOverloads constructor(
+     }
+     dpadPointer = -1
+     setDpad(0)
++    if (fastPointer != -1) fastUp()
+     held.keys.toList().forEach(::release)
+   }
+ 
+@@ -799,7 +904,7 @@ class OnScreenController @JvmOverloads constructor(
+   /** The default layout (kept once saved). */
+   fun resetLayout() {
+     if (width == 0 || height == 0) return
+-    layout = OverlayStore.defaults(width.toFloat(), height.toFloat())
++    layout = OverlayStore.defaults(width.toFloat(), height.toFloat(), preset)
+     select(null)
+     onLayoutChanged?.invoke()
+     invalidate()
+@@ -816,6 +921,12 @@ class OnScreenController @JvmOverloads constructor(
+ 
+   private companion object {
+     const val STICK_DEAD_ZONE = 0.15f
++    /** Longer on the fast-forward button: it was held, not tapped. */
++    const val FAST_HOLD_MS = 400L
++    /** Two face buttons at once: the farther one's distance (in radii), and how evenly the finger lies. */
++    const val FACES_REACH = 1.5f
++    const val FACES_SHARED = 0.3f
++    const val FACES_KEEP = 1.7f
+     val ACCENT = 0xFF8BC34A.toInt()
+     val DPAD_BUTTONS = listOf(
+       ControlPainter.DPAD_UP to Button.DPAD_UP,
+diff --git a/android/app/src/main/java/com/rfandango/haku_x/cheats/Cheat.kt b/android/app/src/main/java/com/rfandango/haku_x/cheats/Cheat.kt
+new file mode 100644
+index 0000000..7679151
+--- /dev/null
++++ b/android/app/src/main/java/com/rfandango/haku_x/cheats/Cheat.kt
+@@ -0,0 +1,202 @@
++package com.rfandango.haku_x.cheats
++
++import java.util.Locale
++
++/** What a cheat or a search looks at (native/core/search.h NC_ITEM_*; RetroArch's numbers but for the float). */
++enum class ItemSize(val title: String, val bits: Int, val max: Long) {
++  BIT1("1-Bit, Maximum Value = 0x01", 1, 0x1),
++  BIT2("2-Bit, Maximum Value = 0x03", 2, 0x3),
++  BIT4("4-Bit, Maximum Value = 0x0F", 4, 0xF),
++  BIT8("8-Bit, Maximum Value = 0xFF", 8, 0xFF),
++  BIT16("16-Bit, Maximum Value = 0xFFFF", 16, 0xFFFF),
++  BIT32("32-Bit, Maximum Value = 0xFFFFFFFF", 32, 0xFFFFFFFF),
++  FLOAT("32-Bit Float", 32, 0xFFFFFFFF);
++
++  /** Bytes from one address to the next. */
++  val bytes get() = maxOf(1, bits / 8)
++
++  /** The value kept in an Int's bits (a float's own), as RetroArch shows it: decimal and hexadecimal. */
++  fun show(bits: Int): String =
++    if (this == FLOAT) number(Float.fromBits(bits)) else "%s (%X)".format(Locale.ROOT, Integer.toUnsignedString(bits), bits)
++
++  /** The value alone, to edit. */
++  fun plain(bits: Int): String =
++    if (this == FLOAT) number(Float.fromBits(bits)) else Integer.toUnsignedString(bits)
++
++  /** Typed text to the value's bits: decimal, 0x hexadecimal, a negative number; null when it doesn't fit. */
++  fun parse(text: String): Int? {
++    val t = text.trim()
++    val hex = t.startsWith("0x", ignoreCase = true)
++    if (this == FLOAT && !hex) {
++      return t.replace(',', '.').toFloatOrNull()?.takeIf { it.isFinite() }?.toRawBits()
++    }
++    val v = (if (hex) t.drop(2).toLongOrNull(16) else t.toLongOrNull()) ?: return null
++    return when {
++      v in 0..max -> v.toInt()
++      v < 0 && !hex && v >= -(max / 2 + 1) -> (v and max).toInt()
++      else -> null
++    }
++  }
++
++  /** The value a step up or down, round at the ends. */
++  fun step(bits: Int, by: Int): Int =
++    if (this == FLOAT) (Float.fromBits(bits) + by).toRawBits() else ((bits.toLong() and 0xFFFFFFFF) + by and max).toInt()
++
++  /** The value as the bytes in memory (sizes under 8 bits: one byte). */
++  fun toBytes(value: Int, bigEndian: Boolean): ByteArray =
++    ByteArray(bytes) { i -> (value ushr 8 * if (bigEndian) bytes - 1 - i else i).toByte() }
++
++  /** The other way; null where a byte has no memory (-1). */
++  fun ofBytes(b: List<Int>, bigEndian: Boolean): Int? {
++    if (b.size < bytes || b.take(bytes).any { it < 0 }) return null
++    var v = 0
++    for (i in 0 until bytes) v = v or (b[i] shl 8 * if (bigEndian) bytes - 1 - i else i)
++    return v
++  }
++
++  private fun number(f: Float) = if (f == Math.rint(f.toDouble()).toFloat() && Math.abs(f) < 1e7f) f.toLong().toString() else f.toString()
++}
++
++/** The search's passes (native/core/search.h NC_SEARCH_*), RetroArch's. */
++enum class SearchOp { EXACT, LT, LTE, GT, GTE, EQ, NEQ, EQPLUS, EQMINUS }
++
++/** cheat_type, in RetroArch's order. */
++val CHEAT_TYPES = listOf(
++  "<Disabled>", "Set to Value", "Increase by Value", "Decrease by Value",
++  "Run Next Cheat If Value = Memory", "Run Next Cheat If Value != Memory",
++  "Run Next Cheat If Value < Memory", "Run Next Cheat If Value > Memory",
++)
++
++/** rumble_type, in RetroArch's order. */
++val RUMBLE_TYPES = listOf(
++  "<Disabled>", "Changes", "Does Not Change", "Increases", "Decreases",
++  "= Rumble Value", "!= Rumble Value", "< Rumble Value", "> Rumble Value",
++  "Increases by Rumble Value", "Decreases by Rumble Value",
++)
++
++/** A cheat as RetroArch has them. Values are in the bits of an Int, a float's its own. */
++data class Cheat(
++  var desc: String = "",
++  var enabled: Boolean = false,
++  var size: ItemSize = ItemSize.BIT8,
++  var type: Int = 1,
++  var value: Int = 0,
++  var address: Int = 0,
++  /** Sizes under 8 bits: which of the byte's bits. */
++  var mask: Int = 0xFF,
++  var bigEndian: Boolean = false,
++  var repeat: Int = 1,
++  var addAddress: Int = 1,
++  var addValue: Int = 0,
++  var rumbleType: Int = 0,
++  var rumbleValue: Int = 0,
++  var rumblePort: Int = 0,
++  var rumbleStrength1: Int = 0,
++  var rumbleMs1: Int = 0,
++  var rumbleStrength2: Int = 0,
++  var rumbleMs2: Int = 0,
++  /** A code for the emulator core itself (handler 0: Game Genie and the like): kept in the file, not run here. */
++  var code: String = "",
++  var emulatorCode: Boolean = false,
++) {
++  /** Its line in the list: what it is called, else what it does. */
++  fun title(): String = desc.ifEmpty { if (emulatorCode) code else "%08X".format(address) }
++
++  /** Its part of CheatCore.setCheats (native/core/usercheats.h NcUserCheat); off, it does nothing but keeps its place. */
++  fun words(): IntArray {
++    val on = enabled && !emulatorCode
++    return intArrayOf(
++      size.ordinal, if (on) type else 0, if (bigEndian) 1 else 0, if (size.bits < 8) mask else 0xFF,
++      address, value, repeat, addAddress, addValue,
++      if (on) rumbleType else 0, rumbleValue, rumblePort, rumbleStrength1, rumbleMs1, rumbleStrength2, rumbleMs2,
++    )
++  }
++}
++
++/** RetroArch's cheat files (.cht), read and written. */
++object CheatFile {
++  /** RetroArch has no float: a 32-bit value with the float's bits for it, and this key for hakuX. */
++  private const val FLOAT_KEY = "hakux_float"
++
++  fun write(cheats: List<Cheat>): String = buildString {
++    append("cheats = \"${cheats.size}\"\n")
++    cheats.forEachIndexed { i, c ->
++      append('\n')
++      fun put(key: String, v: Any) {
++        append("cheat${i}_$key = \"${v.toString().replace('"', '\'').replace('\n', ' ')}\"\n")
++      }
++      fun num(key: String, v: Int) = put(key, Integer.toUnsignedString(v))
++      put("desc", c.desc.ifEmpty { c.code })
++      put("code", c.code)
++      put("enable", c.enabled)
++      put("big_endian", c.bigEndian)
++      num("handler", if (c.emulatorCode) 0 else 1)
++      num("memory_search_size", if (c.size == ItemSize.FLOAT) ItemSize.BIT32.ordinal else c.size.ordinal)
++      if (c.size == ItemSize.FLOAT) put(FLOAT_KEY, true)
++      num("cheat_type", c.type)
++      num("value", c.value)
++      num("address", c.address)
++      num("address_bit_position", c.mask)
++      num("rumble_type", c.rumbleType)
++      num("rumble_value", c.rumbleValue)
++      num("rumble_port", c.rumblePort)
++      num("rumble_primary_strength", c.rumbleStrength1)
++      num("rumble_primary_duration", c.rumbleMs1)
++      num("rumble_secondary_strength", c.rumbleStrength2)
++      num("rumble_secondary_duration", c.rumbleMs2)
++      num("repeat_count", c.repeat)
++      num("repeat_add_to_value", c.addValue)
++      num("repeat_add_to_address", c.addAddress)
++    }
++  }
++
++  /** Null: not a cheat file. */
++  fun read(text: String): MutableList<Cheat>? {
++    val keys = HashMap<String, String>()
++    for (raw in text.lines()) {
++      val line = raw.trim()
++      val eq = line.indexOf('=')
++      if (eq <= 0 || line.startsWith("#")) continue
++      val v = line.substring(eq + 1).trim()
++      keys[line.substring(0, eq).trim()] =
++        if (v.startsWith("\"")) v.drop(1).substringBefore('"') else v.substringBefore('#').trim()
++    }
++    val n = keys["cheats"]?.toIntOrNull() ?: return null
++    if (n < 0) return null
++    return MutableList(minOf(n, MAX)) { i ->
++      fun s(key: String) = keys["cheat${i}_$key"].orEmpty()
++      fun num(key: String, default: Int): Int {
++        val t = s(key)
++        val v = if (t.startsWith("0x", true)) t.drop(2).toLongOrNull(16) else t.toLongOrNull()
++        return v?.toInt() ?: default
++      }
++      fun yes(key: String) = s(key).equals("true", true) || s(key) == "1"
++      val stored = ItemSize.entries.getOrElse(num("memory_search_size", 3)) { ItemSize.BIT8 }
++      Cheat(
++        desc = s("desc"),
++        enabled = yes("enable"),
++        size = if (stored == ItemSize.FLOAT || (stored == ItemSize.BIT32 && yes(FLOAT_KEY))) ItemSize.FLOAT else stored,
++        type = num("cheat_type", 1).coerceIn(CHEAT_TYPES.indices),
++        value = num("value", 0),
++        address = num("address", 0),
++        mask = num("address_bit_position", 0xFF) and 0xFF,
++        bigEndian = yes("big_endian"),
++        repeat = maxOf(1, num("repeat_count", 1)),
++        addAddress = num("repeat_add_to_address", 1),
++        addValue = num("repeat_add_to_value", 0),
++        rumbleType = num("rumble_type", 0).coerceIn(RUMBLE_TYPES.indices),
++        rumbleValue = num("rumble_value", 0),
++        rumblePort = num("rumble_port", 0),
++        rumbleStrength1 = num("rumble_primary_strength", 0),
++        rumbleMs1 = num("rumble_primary_duration", 0),
++        rumbleStrength2 = num("rumble_secondary_strength", 0),
++        rumbleMs2 = num("rumble_secondary_duration", 0),
++        code = s("code"),
++        emulatorCode = num("handler", 0) == 0,
++      )
++    }
++  }
++
++  /** The core's table (native/core/usercheats.h NC_UCHEATS_MAX). */
++  const val MAX = 1000
++}
+diff --git a/android/app/src/main/java/com/rfandango/haku_x/cheats/CheatCore.kt b/android/app/src/main/java/com/rfandango/haku_x/cheats/CheatCore.kt
+new file mode 100644
+index 0000000..14a0538
+--- /dev/null
++++ b/android/app/src/main/java/com/rfandango/haku_x/cheats/CheatCore.kt
+@@ -0,0 +1,37 @@
++package com.rfandango.haku_x.cheats
++
++/**
++ * The core's side of the in-game menu's Cheats (native/app/cheats_jni.c):
++ * the search over the console's RAM, the memory editor, the player's cheats
++ * and fast-forward. Only in the game's process, once its library is loaded.
++ */
++object CheatCore {
++  /** A game's memory is there. */
++  @JvmStatic external fun ready(): Boolean
++
++  /** A new search (item: ItemSize's number): how many items it starts with, -1 when it can't. */
++  @JvmStatic external fun searchStart(item: Int, bigEndian: Boolean): Long
++
++  /** A pass (op: SearchOp's number), the matches left. */
++  @JvmStatic external fun searchRun(op: Int, value: Int): Long
++
++  /** {1 while there is a search, its item, big endian, its matches}. */
++  @JvmStatic external fun searchState(): LongArray
++
++  /** Up to 128 matches from the first-th on: {number, address, mask, before, now} each. */
++  @JvmStatic external fun searchPage(first: Int, max: Int): IntArray
++
++  @JvmStatic external fun searchDelete(number: Int)
++
++  /** Bytes from an address (up to 4096), -1 where there is no memory. */
++  @JvmStatic external fun peek(address: Int, length: Int): IntArray
++
++  /** Bytes written as the game goes on; false: no memory there. */
++  @JvmStatic external fun poke(address: Int, bytes: ByteArray): Boolean
++
++  /** The whole table of cheats (Cheat.words). */
++  @JvmStatic external fun setCheats(words: IntArray)
++
++  /** 100: the normal speed; up to 400. */
++  @JvmStatic external fun setFastForward(percent: Int, muted: Boolean)
++}
+diff --git a/android/app/src/main/java/com/rfandango/haku_x/cheats/CheatMenu.kt b/android/app/src/main/java/com/rfandango/haku_x/cheats/CheatMenu.kt
+new file mode 100644
+index 0000000..c1f0c33
+--- /dev/null
++++ b/android/app/src/main/java/com/rfandango/haku_x/cheats/CheatMenu.kt
+@@ -0,0 +1,400 @@
++package com.rfandango.haku_x.cheats
++
++import android.net.Uri
++
++/**
++ * The in-game menu's Cheats, laid out and named as RetroArch's Quick Menu >
++ * Cheats: the search, the list, each cheat's details, cheat files; and the
++ * memory editor.
++ *
++ * pickFile: a document to read (save false) or to make (its name), then its
++ * address. shipped: the cheats hakuX has for this game (null: none).
++ */
++class CheatMenu(
++  private val session: CheatSession,
++  private val gameName: String,
++  private val pickFile: (save: Boolean, name: String, done: (Uri) -> Unit) -> Unit,
++  private val shipped: (() -> Unit)?,
++) {
++  private lateinit var menu: RetroMenu
++  private val cheats get() = session.cheats
++
++  /* the search's settings, kept while the game runs */
++  private var size = ItemSize.BIT8
++  private var bigEndian = false
++  private var exact = 0
++  private var plus = 0
++  private var minus = 0
++
++  /** Its first screen, in the menu m. */
++  fun root(m: RetroMenu): MenuPage {
++    menu = m
++    return cheatsPage()
++  }
++
++  private fun onOff(v: Boolean) = if (v) "ON" else "OFF"
++
++  /** The list changed: kept, and to the game now unless Apply Changes is to. */
++  private fun changed(toggle: Boolean = false) {
++    session.save()
++    if (toggle && session.applyAfterToggle) session.apply()
++    menu.refresh()
++  }
++
++  // ---------------------------------------------------------------- Cheats
++
++  private fun cheatsPage() = MenuPage("Cheats") {
++    val rows = mutableListOf(
++      MenuRow("Start or Continue Cheat Search", "Scan memory to create new cheats.") { menu.open(search) },
++      MenuRow("Memory Editor", "View and change the game's memory.") { menu.open(memory(0x00010000, ItemSize.BIT8)) },
++      MenuRow("Load Cheat File (Replace)", "Load a cheat file and replace existing cheats.") { load(true) },
++      MenuRow("Load Cheat File (Append)", "Load a cheat file and append to existing cheats.") { load(false) },
++      MenuRow("Reload Game Specific Cheats", "Reload all existing cheats.") {
++        session.reload()
++        session.apply()
++        menu.refresh()
++      },
++      MenuRow("Save Cheat File As", "Save current cheats as a cheat file.") { saveAs() },
++      MenuRow("Add New Cheat to Top", "Prepend a cheat to the list.") { add(0, Cheat()) },
++      MenuRow("Add New Cheat to Bottom", "Append a cheat to the list.") { add(cheats.size, Cheat()) },
++      MenuRow("Delete All Cheats", "Clear the cheat list.") {
++        if (cheats.isNotEmpty()) menu.confirm("Delete all ${cheats.size} cheats?") {
++          cheats.clear()
++          session.apply()
++          changed()
++        }
++      },
++      toggle("Auto-Apply Cheats During Game Load", "Auto-apply cheats when game loads.", session.autoApply) {
++        session.autoApply = it
++      },
++      toggle("Apply After Toggle", "Apply cheat immediately after toggling.", session.applyAfterToggle) {
++        session.applyAfterToggle = it
++      },
++      MenuRow("Apply Changes", "Cheat changes will take effect immediately.") {
++        session.apply()
++        menu.say("Cheats applied.")
++      },
++    )
++    shipped?.let { rows += MenuRow("hakuX Cheats for This Game", "The ones that come with the app.", tap = it) }
++    cheats.forEachIndexed { i, c ->
++      rows += MenuRow(
++        "Cheat #$i: ${c.title()}",
++        if (c.emulatorCode) "A code for another emulator: it can't run here." else null,
++        onOff(c.enabled),
++        step = {
++          c.enabled = !c.enabled
++          changed(toggle = true)
++        },
++      ) { menu.open(details(c)) }
++    }
++    rows
++  }
++
++  private fun toggle(label: String, sub: String?, now: Boolean, set: (Boolean) -> Unit): MenuRow {
++    val flip = {
++      set(!now)
++      menu.refresh()
++    }
++    return MenuRow(label, sub, onOff(now), step = { flip() }, tap = flip)
++  }
++
++  private fun add(at: Int, c: Cheat) {
++    if (cheats.size >= CheatFile.MAX) {
++      menu.say("The list is full.")
++      return
++    }
++    cheats.add(at, c)
++    changed()
++  }
++
++  private fun load(replace: Boolean) = pickFile(false, "") { uri ->
++    menu.work("Loading…", {
++      val text = menu.activity.contentResolver.openInputStream(uri)?.use { s ->
++        val b = s.readNBytesCompat(FILE_MAX)
++        String(b, Charsets.UTF_8)
++      }
++      text?.let(CheatFile::read)
++    }) { read ->
++      if (read == null) {
++        menu.say("That isn't a RetroArch cheat file (.cht).")
++        return@work
++      }
++      if (replace) cheats.clear()
++      cheats += read.take(CheatFile.MAX - cheats.size)
++      changed(toggle = true)
++      menu.say("${read.size} cheats loaded.")
++    }
++  }
++
++  private fun java.io.InputStream.readNBytesCompat(max: Int): ByteArray {
++    val out = java.io.ByteArrayOutputStream()
++    val buf = ByteArray(16384)
++    while (out.size() < max) {
++      val n = read(buf)
++      if (n < 0) break
++      out.write(buf, 0, n)
++    }
++    return out.toByteArray()
++  }
++
++  private fun saveAs() = pickFile(true, "$gameName.cht") { uri ->
++    val text = CheatFile.write(cheats)
++    menu.work("Saving…", {
++      val s = menu.activity.contentResolver.openOutputStream(uri, "wt") ?: error("The file can't be written.")
++      s.use { it.write(text.toByteArray()) }
++    }) { menu.say("Cheat file saved.") }
++  }
++
++  // ---------------------------------------------------------------- search
++
++  private val search = MenuPage("Start or Continue Cheat Search") {
++    val (running, item, be, left) = CheatCore.searchState().toList()
++    val active = running != 0L
++    val rows = mutableListOf(
++      MenuRow(
++        "Start or Restart Cheat Search",
++        if (active) "Tap to start over. The arrows change the bit-size of the next search."
++        else "Tap to start. The arrows change the bit-size.",
++        size.title,
++        step = { by ->
++          val to = ItemSize.entries[Math.floorMod(size.ordinal + by, ItemSize.entries.size)]
++          if ((size == ItemSize.FLOAT) != (to == ItemSize.FLOAT)) {
++            exact = 0
++            plus = 0
++            minus = 0
++          }
++          size = to
++          menu.refresh()
++        },
++      ) { start() },
++      toggle("Big Endian", "Big Endian: 258 = 0x0102, Little Endian: 258 = 0x0201", bigEndian) { bigEndian = it },
++    )
++    if (!active) return@MenuPage rows
++
++    val now = ItemSize.entries[item.toInt()]
++    // values typed for another size are cut to this one's
++    fun fit(v: Int) = if (now.bits < 32) v and now.max.toInt() else v
++    fun pass(label: String, op: SearchOp) =
++      MenuRow("Search Memory for Values", label) { run(op, 0) }
++    fun passBy(label: String, op: SearchOp, v: Int, set: (Int) -> Unit) = MenuRow(
++      "Search Memory for Values", "Tap to search or type a value. The arrows change it.", "$label${now.show(v)}",
++      step = {
++        set(now.step(v, it))
++        menu.refresh()
++      },
++    ) {
++      menu.pick("$label${now.show(v)}", listOf(
++        "Search" to { run(op, v) },
++        "Type the value" to {
++          menu.askValue("Value", now, v) { typed ->
++            set(typed)
++            menu.refresh()
++          }
++        },
++      ))
++    }
++    rows += MenuRow("$left matches", "${now.title.substringBefore(',')}${if (be != 0L) ", big endian" else ""}. " +
++      "Play until the value changes, then come back and search again.")
++    rows += passBy("Equal to ", SearchOp.EXACT, fit(exact)) { exact = it }
++    rows += pass("Less Than Before", SearchOp.LT)
++    rows += pass("Less Than or Equal to Before", SearchOp.LTE)
++    rows += pass("Greater Than Before", SearchOp.GT)
++    rows += pass("Greater Than or Equal to Before", SearchOp.GTE)
++    rows += pass("Equal to Before", SearchOp.EQ)
++    rows += pass("Not Equal to Before", SearchOp.NEQ)
++    rows += passBy("Equal to Before +", SearchOp.EQPLUS, fit(plus)) { plus = it }
++    rows += passBy("Equal to Before -", SearchOp.EQMINUS, fit(minus)) { minus = it }
++    rows += MenuRow("Add $left Matches to the List") { addMatches(now, be != 0L, left) }
++
++    val page = CheatCore.searchPage(0, SHOWN)
++    for (i in 0 until page.size / 5) {
++      val (number, address, mask, before, cur) = page.slice(i * 5 until i * 5 + 5)
++      rows += MenuRow(
++        "Match Address: %08X".format(address) + if (now.bits < 8) " Mask: %02X".format(mask) else "",
++        null,
++        if (before == cur) now.show(cur) else "${now.show(before)} → ${now.show(cur)}",
++      ) {
++        menu.pick("%08X".format(address), listOf(
++          "Create Code Match #$i" to {
++            add(cheats.size, match(now, be != 0L, address, mask, cur))
++            menu.say("Cheat #${cheats.lastIndex} added.")
++          },
++          "Browse Address: %08X".format(address) to { menu.open(memory(address, now)) },
++          "Delete Match #$i" to {
++            CheatCore.searchDelete(number)
++            menu.refresh()
++          },
++        ))
++      }
++    }
++    if (left > SHOWN) rows += MenuRow("The first $SHOWN of $left matches are shown.")
++    rows
++  }
++
++  private fun match(size: ItemSize, be: Boolean, address: Int, mask: Int, value: Int) =
++    Cheat(size = size, bigEndian = be, address = address, mask = mask, value = value)
++
++  private fun start() {
++    val s = size
++    val be = bigEndian
++    menu.work("Reading the game's memory…", { CheatCore.searchStart(s.ordinal, be) }) { n ->
++      if (n < 0) menu.say(if (CheatCore.ready()) "Not enough free memory for a search." else "The game hasn't started yet.")
++      menu.refresh()
++    }
++  }
++
++  private fun run(op: SearchOp, value: Int) =
++    menu.work("Searching…", { CheatCore.searchRun(op.ordinal, value) }) { n ->
++      menu.say("$n matches")
++      menu.refresh()
++    }
++
++  /** All of them, off, as RetroArch: no more than 100 cheats that way. */
++  private fun addMatches(size: ItemSize, be: Boolean, left: Long) {
++    if (left == 0L) return
++    if (left + cheats.size > ADD_MAX) {
++      menu.say("Too many matches: the list takes $ADD_MAX. Search again to narrow them down.")
++      return
++    }
++    val page = CheatCore.searchPage(0, ADD_MAX)
++    for (i in 0 until page.size / 5) {
++      cheats += match(size, be, page[i * 5 + 1], page[i * 5 + 2], page[i * 5 + 4])
++    }
++    changed()
++    menu.say("${page.size / 5} cheats added.")
++  }
++
++  // --------------------------------------------------------------- details
++
++  private fun details(c: Cheat): MenuPage = MenuPage({ "Cheat Details" }) {
++    val rows = mutableListOf<MenuRow>()
++    fun number(label: String, sub: String?, v: Int, size: ItemSize = ItemSize.BIT32, shown: String = size.show(v), set: (Int) -> Unit) {
++      rows += MenuRow(label, sub, shown, step = {
++        set(size.step(v, it))
++        changed()
++      }) {
++        menu.askValue(label, size, v) {
++          set(it)
++          changed()
++        }
++      }
++    }
++    fun list(label: String, sub: String?, options: List<String>, v: Int, set: (Int) -> Unit) {
++      rows += MenuRow(label, sub, options.getOrElse(v) { "$v" }, step = {
++        set(Math.floorMod(v + it, options.size))
++        changed()
++      }) {
++        menu.choose(label, options, v) {
++          set(it)
++          changed()
++        }
++      }
++    }
++    val at = cheats.indexOfFirst { it === c }
++    rows += MenuRow("Index", "Cheat position in list.", "$at", step = { by ->
++      val to = at + by
++      if (to in cheats.indices) {
++        cheats.add(to, cheats.removeAt(at))
++        changed()
++      }
++    })
++    rows += MenuRow("Enabled", null, onOff(c.enabled), step = {
++      c.enabled = !c.enabled
++      changed(toggle = true)
++    }) {
++      c.enabled = !c.enabled
++      changed(toggle = true)
++    }
++    rows += MenuRow("Description", null, c.desc) {
++      menu.ask("Description", c.desc, false) {
++        c.desc = it.trim()
++        changed()
++        true
++      }
++    }
++    if (c.emulatorCode) {
++      rows += MenuRow("Code", "A code for another emulator: it can't run here.", c.code)
++    } else {
++      list("Memory Search Size", null, ItemSize.entries.map { it.title }, c.size.ordinal) {
++        c.size = ItemSize.entries[it]
++        if (c.size.bits < 32) c.value = c.value and c.size.max.toInt()
++        // sizes under 8 bits: the byte's lowest ones, to be moved with the mask
++        c.mask = if (c.size.bits < 8) c.size.max.toInt() else 0xFF
++      }
++      list("Type", null, CHEAT_TYPES, c.type) { c.type = it }
++      number("Value", null, c.value, c.size) { c.value = it }
++      rows += MenuRow("Memory Address", null, "%08X".format(c.address), step = {
++        c.address += it * c.size.bytes
++        changed()
++      }) {
++        menu.askAddress(c.address) {
++          c.address = it
++          changed()
++        }
++      }
++      rows += MenuRow("Browse Address: %08X".format(c.address)) { menu.open(memory(c.address, c.size)) }
++      if (c.size.bits < 8) {
++        number("Memory Address Mask", "Address bitmask when Memory Search Size < 8-bit.", c.mask, ItemSize.BIT8) { c.mask = it }
++      }
++      rows += toggle("Big Endian", "Big Endian: 258 = 0x0102, Little Endian: 258 = 0x0201", c.bigEndian) {
++        c.bigEndian = it
++        session.save()
++      }
++      number(
++        "Number of Iterations",
++        "The number of times the cheat will be applied. Use with the other two 'Iteration' options to affect large areas of memory.",
++        c.repeat, shown = "${c.repeat}",
++      ) { c.repeat = it.coerceIn(1, 65536) }
++      number(
++        "Address Increase Each Iteration",
++        "After each iteration the 'Memory Address' will be increased by this number times the 'Memory Search Size'.",
++        c.addAddress, shown = Integer.toUnsignedString(c.addAddress),
++      ) { c.addAddress = it }
++      number(
++        "Value Increase Each Iteration", "After each iteration the 'Value' will be increased by this amount.",
++        c.addValue, c.size,
++      ) { c.addValue = it }
++      list("Rumble When Memory", "On a connected controller.", RUMBLE_TYPES, c.rumbleType) { c.rumbleType = it }
++      if (c.rumbleType != 0) {
++        number("Rumble Value", null, c.rumbleValue, c.size) { c.rumbleValue = it }
++        list("Rumble Port", null, listOf("1", "2", "3", "4", "All"), c.rumblePort.coerceIn(0, 4)) { c.rumblePort = it }
++        number("Rumble Primary Strength", null, c.rumbleStrength1, ItemSize.BIT16) { c.rumbleStrength1 = it }
++        number("Rumble Primary Duration (ms)", null, c.rumbleMs1, shown = "${c.rumbleMs1}") { c.rumbleMs1 = it.coerceIn(0, 5000) }
++        number("Rumble Secondary Strength", null, c.rumbleStrength2, ItemSize.BIT16) { c.rumbleStrength2 = it }
++        number("Rumble Secondary Duration (ms)", null, c.rumbleMs2, shown = "${c.rumbleMs2}") { c.rumbleMs2 = it.coerceIn(0, 5000) }
++      }
++    }
++    rows += MenuRow("Add New Cheat After This") { addSaying(at + 1, Cheat()) }
++    rows += MenuRow("Add New Cheat Before This") { addSaying(at, Cheat()) }
++    rows += MenuRow("Copy This Cheat After") { addSaying(at + 1, c.copy()) }
++    rows += MenuRow("Copy This Cheat Before") { addSaying(at, c.copy()) }
++    rows += MenuRow("Remove This Cheat") {
++      cheats.removeAt(at)
++      menu.back()
++      changed(toggle = true)
++    }
++    rows += MenuRow("Apply Changes", "Cheat changes will take effect immediately.") {
++      session.apply()
++      menu.say("Cheats applied.")
++    }
++    rows
++  }
++
++  private fun addSaying(at: Int, c: Cheat) {
++    add(at, c)
++    menu.say("Cheat #$at added.")
++  }
++
++  // ---------------------------------------------------------------- memory
++
++  private fun memory(address: Int, size: ItemSize) = MemoryPage(address, size) { at, s, v ->
++    add(cheats.size, Cheat(size = s, address = at, value = v))
++    menu.say("Cheat #${cheats.lastIndex} added.")
++  }
++
++  private companion object {
++    const val SHOWN = 100
++    const val ADD_MAX = 100
++    const val FILE_MAX = 4 shl 20
++  }
++}
+diff --git a/android/app/src/main/java/com/rfandango/haku_x/cheats/CheatSession.kt b/android/app/src/main/java/com/rfandango/haku_x/cheats/CheatSession.kt
+new file mode 100644
+index 0000000..e5616d6
+--- /dev/null
++++ b/android/app/src/main/java/com/rfandango/haku_x/cheats/CheatSession.kt
+@@ -0,0 +1,72 @@
++package com.rfandango.haku_x.cheats
++
++import android.content.Context
++import android.util.Log
++import java.io.File
++
++/**
++ * The running game's own list of cheats, kept as a RetroArch cheat file in
++ * the app's storage (cheats/<game key>.cht), and the Cheats and fast-forward
++ * menus' settings (cheat_menu, only this process's).
++ */
++class CheatSession(private val context: Context) {
++  val cheats = mutableListOf<Cheat>()
++  private var file: File? = null
++  private val prefs by lazy { context.getSharedPreferences("cheat_menu", Context.MODE_PRIVATE) }
++
++  /**
++   * On as it comes: loading a savestate starts the core again, and the
++   * cheats that were on would stop.
++   */
++  var autoApply: Boolean
++    get() = prefs.getBoolean("apply_after_load", true)
++    set(v) = prefs.edit().putBoolean("apply_after_load", v).apply()
++  var applyAfterToggle: Boolean
++    get() = prefs.getBoolean("apply_after_toggle", true)
++    set(v) = prefs.edit().putBoolean("apply_after_toggle", v).apply()
++
++  /** Fast-forward's speed in percent, and its sound: off, or as fast as the game. */
++  var rate: Int
++    get() = prefs.getInt("fast_forward_rate", 200).coerceIn(RATES.first(), RATES.last())
++    set(v) = prefs.edit().putInt("fast_forward_rate", v).apply()
++  var muted: Boolean
++    get() = prefs.getBoolean("fast_forward_mute", false)
++    set(v) = prefs.edit().putBoolean("fast_forward_mute", v).apply()
++
++  /** The game starts: its list, applied if it is to be. */
++  fun start(gameKey: String) {
++    file = File(context.filesDir, "cheats/${gameKey.replace(Regex("[^A-Za-z0-9._-]"), "_")}.cht")
++    reload()
++    if (autoApply) apply()
++  }
++
++  /** The list as last saved. */
++  fun reload() {
++    cheats.clear()
++    file?.takeIf { it.isFile }?.let { f ->
++      runCatching { CheatFile.read(f.readText()) }.getOrNull()?.let { cheats += it }
++    }
++  }
++
++  fun save() {
++    val f = file ?: return
++    runCatching {
++      f.parentFile?.mkdirs()
++      val tmp = File(f.path + ".tmp")
++      tmp.writeText(CheatFile.write(cheats))
++      if (!tmp.renameTo(f)) error("rename")
++    }.onFailure { Log.e("hakuX-cheats", "not saved: ${it.message}") }
++  }
++
++  /** The list to the core, from the next frame on. */
++  fun apply() {
++    val words = IntArray(cheats.size * WORDS)
++    cheats.forEachIndexed { i, c -> c.words().copyInto(words, i * WORDS) }
++    CheatCore.setCheats(words)
++  }
++
++  companion object {
++    private const val WORDS = 16
++    val RATES = listOf(150, 200, 300, 400)
++  }
++}
+diff --git a/android/app/src/main/java/com/rfandango/haku_x/cheats/MemoryView.kt b/android/app/src/main/java/com/rfandango/haku_x/cheats/MemoryView.kt
+new file mode 100644
+index 0000000..e8f40b2
+--- /dev/null
++++ b/android/app/src/main/java/com/rfandango/haku_x/cheats/MemoryView.kt
+@@ -0,0 +1,246 @@
++package com.rfandango.haku_x.cheats
++
++import android.content.Context
++import android.graphics.Canvas
++import android.graphics.Color
++import android.graphics.Paint
++import android.graphics.Typeface
++import android.util.TypedValue
++import android.view.GestureDetector
++import android.view.Gravity
++import android.view.KeyEvent
++import android.view.MotionEvent
++import android.view.View
++import android.view.ViewGroup
++import android.widget.LinearLayout
++import android.widget.TextView
++import kotlin.math.roundToInt
++
++/**
++ * The console's memory in hexadecimal and text: dragged up and down, a byte
++ * chosen by a tap (the whole value there, by the size) and edited by another.
++ */
++class MemoryView(context: Context, start: Int, private val onChange: () -> Unit, private val onEdit: () -> Unit) :
++  View(context) {
++  private val sp = resources.displayMetrics.scaledDensity
++  private val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
++    typeface = Typeface.MONOSPACE
++    textSize = 14f * sp
++  }
++  private val charW = paint.measureText("0")
++  private val lineH = 23f * sp
++  private val left = 16f * sp
++  private var cols = 16
++  private var top = 0L                       /* the first line's address */
++  private var drag = 0f
++  private var bytes = IntArray(0)
++
++  var size = ItemSize.BIT8
++    set(v) {
++      field = v
++      moved()
++    }
++  var selected = start.toLong() and MASK
++    private set
++
++  init {
++    isFocusable = true
++    isFocusableInTouchMode = true
++    show(selected)
++  }
++
++  private fun show(address: Long) {
++    top = maxOf(0, address / cols * cols - 4L * cols)
++  }
++
++  fun goTo(address: Int) {
++    selected = address.toLong() and MASK
++    show(selected)
++    moved()
++  }
++
++  /** Memory read again: written to, or another part of it shown. */
++  fun reload() {
++    bytes = CheatCore.peek(top.toInt(), lines() * cols)
++    invalidate()
++  }
++
++  private fun moved() {
++    reload()
++    onChange()
++  }
++
++  private fun lines() = (height / lineH).toInt() + 1
++
++  /** The value chosen, or null where there's no memory. */
++  fun value(): Int? = size.ofBytes(CheatCore.peek(selected.toInt(), size.bytes).toList(), false)
++
++  fun scroll(by: Int) {
++    val last = MASK + 1 - cols * maxOf(1, lines() - 1)
++    val to = (top + by.toLong() * cols).coerceIn(0, last / cols * cols)
++    if (to != top) {
++      top = to
++      reload()
++    }
++  }
++
++  fun page(by: Int) = scroll(by * maxOf(1, lines() - 2))
++
++  private fun select(address: Long) {
++    selected = address.coerceIn(0, MASK)
++    if (selected < top) scroll(((selected - top - cols + 1) / cols).toInt())
++    val end = top + (lines() - 1L) * cols
++    if (selected >= end) scroll(((selected - end) / cols + 1).toInt())
++    moved()
++  }
++
++  override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
++    cols = if (left * 2 + charW * (10 + 16 * 3 + 2 + 16) <= w) 16 else 8
++    goTo(selected.toInt())
++  }
++
++  private fun hexX(c: Int) = left + charW * (10 + c * 3)
++  private fun textX(c: Int) = left + charW * (10 + cols * 3 + 1 + c)
++
++  override fun onDraw(canvas: Canvas) {
++    for (l in 0 until lines()) {
++      val y = l * lineH + lineH * 0.72f
++      paint.color = RetroMenu.ACCENT
++      canvas.drawText("%08X".format(top + l * cols), left, y, paint)
++      for (c in 0 until cols) {
++        val v = bytes.getOrElse(l * cols + c) { -1 }
++        val at = top + l * cols + c
++        if (at in selected until selected + size.bytes) {
++          paint.color = Color.argb(150, 90, 140, 40)
++          canvas.drawRect(hexX(c) - charW * 0.5f, l * lineH, hexX(c) + charW * 2.5f, (l + 1) * lineH, paint)
++          canvas.drawRect(textX(c), l * lineH, textX(c) + charW, (l + 1) * lineH, paint)
++        }
++        paint.color = if (v > 0) Color.WHITE else Color.argb(110, 255, 255, 255)
++        canvas.drawText(if (v < 0) "--" else "%02X".format(v), hexX(c), y, paint)
++        canvas.drawText(if (v in 0x20..0x7E) v.toChar().toString() else "·", textX(c), y, paint)
++      }
++    }
++  }
++
++  private val gestures: GestureDetector = GestureDetector(context, object : GestureDetector.SimpleOnGestureListener() {
++    override fun onDown(e: MotionEvent): Boolean {
++      drag = 0f
++      return true
++    }
++
++    override fun onScroll(e1: MotionEvent?, e2: MotionEvent, dx: Float, dy: Float): Boolean {
++      drag += dy
++      val n = (drag / lineH).toInt()
++      if (n != 0) {
++        drag -= n * lineH
++        scroll(n)
++      }
++      return true
++    }
++
++    override fun onSingleTapUp(e: MotionEvent): Boolean {
++      val l = (e.y / lineH).toInt()
++      val text = e.x >= textX(0)
++      val c = (if (text) (e.x - textX(0)) / charW else (e.x - hexX(0) + charW * 0.5f) / (charW * 3)).toInt()
++      if (c !in 0 until cols || (!text && e.x < hexX(0) - charW)) return true
++      val at = top + l * cols + c
++      if (at in selected until selected + size.bytes) onEdit() else select(at - at % size.bytes)
++      return true
++    }
++  })
++
++  override fun onTouchEvent(e: MotionEvent) = gestures.onTouchEvent(e)
++
++  override fun onKeyDown(key: Int, e: KeyEvent): Boolean {
++    when (key) {
++      KeyEvent.KEYCODE_DPAD_LEFT -> select(selected - size.bytes)
++      KeyEvent.KEYCODE_DPAD_RIGHT -> select(selected + size.bytes)
++      KeyEvent.KEYCODE_DPAD_UP -> if (selected < cols) return false else select(selected - cols)
++      KeyEvent.KEYCODE_DPAD_DOWN -> select(selected + cols)
++      KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER -> onEdit()
++      else -> return super.onKeyDown(key, e)
++    }
++    return true
++  }
++
++  private companion object {
++    const val MASK = 0xFFFFFFFFL
++  }
++}
++
++/** The memory editor: the view, the value chosen, and what can be done with it. */
++class MemoryPage(private val start: Int, private val size: ItemSize, private val addCheat: (Int, ItemSize, Int) -> Unit) :
++  MenuPage({ "Memory Editor" }) {
++
++  override fun view(menu: RetroMenu): View {
++    val context = menu.activity
++    val d = context.resources.displayMetrics.density
++    fun dp(v: Int) = (v * d).roundToInt()
++    val status = TextView(context).apply {
++      setTextColor(Color.WHITE)
++      typeface = Typeface.MONOSPACE
++      setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
++      maxLines = 1
++    }
++    lateinit var mem: MemoryView
++    fun edit() {
++      val now = mem.value()
++      if (now == null) {
++        menu.say("There is no memory at that address.")
++        return
++      }
++      val at = mem.selected.toInt()
++      menu.askValue("%08X".format(at), mem.size, now) { v ->
++        if (!CheatCore.poke(at, mem.size.toBytes(v, false))) menu.say("That address can't be written.")
++        mem.goTo(at)
++      }
++    }
++    fun say() {
++      val v = mem.value()
++      status.text = "%08X  ".format(mem.selected) + when {
++        v == null -> "no memory here"
++        mem.size.bits == 32 -> "${Integer.toUnsignedString(v)}  (${"%X".format(v)})  float ${Float.fromBits(v)}"
++        else -> mem.size.show(v)
++      }
++    }
++    mem = MemoryView(context, start, { say() }, { edit() })
++    mem.size = if (size.bits < 8) ItemSize.BIT8 else size
++
++    fun button(label: String, tap: (TextView) -> Unit) = TextView(context).apply {
++      text = label
++      setTextColor(RetroMenu.ACCENT)
++      setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
++      typeface = Typeface.DEFAULT_BOLD
++      gravity = Gravity.CENTER
++      minimumWidth = dp(48)
++      minimumHeight = dp(46)
++      setPadding(dp(10), 0, dp(10), 0)
++      isFocusable = true
++      setOnClickListener { tap(this) }
++    }
++    val names = mapOf(ItemSize.BIT8 to "8-Bit", ItemSize.BIT16 to "16-Bit", ItemSize.BIT32 to "32-Bit", ItemSize.FLOAT to "Float")
++    val tools = LinearLayout(context).apply {
++      gravity = Gravity.CENTER_VERTICAL
++      setPadding(dp(16), 0, dp(8), 0)
++      addView(status, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
++      addView(button("Go To") { menu.askAddress(mem.selected.toInt()) { mem.goTo(it) } })
++      addView(button(names.getValue(mem.size)) { b ->
++        val sizes = names.keys.toList()
++        mem.size = sizes[(sizes.indexOf(mem.size) + 1) % sizes.size]
++        b.text = names.getValue(mem.size)
++      })
++      addView(button("▲") { mem.page(-1) }.apply { contentDescription = "Page up" })
++      addView(button("▼") { mem.page(1) }.apply { contentDescription = "Page down" })
++      addView(button("Edit") { edit() })
++      addView(button("Add Cheat") {
++        val v = mem.value()
++        if (v == null) menu.say("There is no memory at that address.") else addCheat(mem.selected.toInt(), mem.size, v)
++      })
++    }
++    return LinearLayout(context).apply {
++      orientation = LinearLayout.VERTICAL
++      addView(tools)
++      addView(mem, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
++    }
++  }
++}
+diff --git a/android/app/src/main/java/com/rfandango/haku_x/cheats/RetroMenu.kt b/android/app/src/main/java/com/rfandango/haku_x/cheats/RetroMenu.kt
+new file mode 100644
+index 0000000..723762b
+--- /dev/null
++++ b/android/app/src/main/java/com/rfandango/haku_x/cheats/RetroMenu.kt
+@@ -0,0 +1,353 @@
++package com.rfandango.haku_x.cheats
++
++import android.app.Activity
++import android.app.AlertDialog
++import android.app.Dialog
++import android.graphics.Color
++import android.graphics.drawable.ColorDrawable
++import android.os.Build
++import android.text.InputType
++import android.text.TextUtils
++import android.util.TypedValue
++import android.view.Gravity
++import android.view.KeyEvent
++import android.view.View
++import android.view.ViewGroup
++import android.view.WindowInsets
++import android.view.WindowInsetsController
++import android.view.WindowManager
++import android.view.inputmethod.EditorInfo
++import android.widget.BaseAdapter
++import android.widget.EditText
++import android.widget.FrameLayout
++import android.widget.LinearLayout
++import android.widget.ListView
++import android.widget.TextView
++import android.widget.Toast
++import kotlin.math.roundToInt
++
++/**
++ * A line of the menu: its name and note, its value on the right. tap: chosen;
++ * step: its value one down or up (the arrows, or left and right on a pad).
++ */
++class MenuRow(
++  val label: String,
++  val sub: String? = null,
++  val value: String? = null,
++  val step: ((Int) -> Unit)? = null,
++  val tap: (() -> Unit)? = null,
++)
++
++/** A screen of the menu: its lines, made again each time it is shown, or a view of its own. */
++open class MenuPage(val title: () -> String, val rows: () -> List<MenuRow> = { emptyList() }) {
++  constructor(title: String, rows: () -> List<MenuRow>) : this({ title }, rows)
++
++  open fun view(menu: RetroMenu): View? = null
++  internal var at = 0
++  internal var offset = 0
++}
++
++/**
++ * The in-game Cheats and On-Screen Overlay menus: full screen over the
++ * stopped game, lists that open lists, as RetroArch's touch menu.
++ */
++class RetroMenu(val activity: Activity, root: (RetroMenu) -> MenuPage) :
++  Dialog(activity, android.R.style.Theme_Translucent_NoTitleBar_Fullscreen) {
++  private val density = activity.resources.displayMetrics.density
++  private val stack = ArrayList<MenuPage>()
++  private var rows: List<MenuRow> = emptyList()
++  private val title = TextView(activity)
++  private val body = FrameLayout(activity)
++  private val list = ListView(activity)
++  private val busy = TextView(activity)
++  private var working = false
++
++  init {
++    val back = TextView(activity).apply {
++      text = "←"
++      setTextColor(Color.WHITE)
++      setTextSize(TypedValue.COMPLEX_UNIT_SP, 26f)
++      gravity = Gravity.CENTER
++      contentDescription = "Back"
++      setOnClickListener { back() }
++    }
++    title.setTextColor(Color.WHITE)
++    title.setTextSize(TypedValue.COMPLEX_UNIT_SP, 21f)
++    title.maxLines = 1
++    title.ellipsize = TextUtils.TruncateAt.END
++    val bar = LinearLayout(activity).apply {
++      gravity = Gravity.CENTER_VERTICAL
++      setBackgroundColor(BAR)
++      elevation = dp(4).toFloat()
++      addView(back, LinearLayout.LayoutParams(dp(56), dp(56)))
++      addView(title, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
++    }
++    list.divider = null
++    list.selector = ColorDrawable(Color.argb(60, 255, 255, 255))
++    list.adapter = Rows()
++    list.setOnItemClickListener { _, _, i, _ -> if (!working) rows.getOrNull(i)?.let { r -> r.tap?.invoke() } }
++    list.setOnKeyListener { _, key, e ->
++      val by = when (key) {
++        KeyEvent.KEYCODE_DPAD_LEFT -> -1
++        KeyEvent.KEYCODE_DPAD_RIGHT -> 1
++        else -> 0
++      }
++      val step = rows.getOrNull(list.selectedItemPosition)?.step
++      if (by == 0 || step == null) return@setOnKeyListener false
++      if (e.action == KeyEvent.ACTION_DOWN && !working) step(by)
++      true
++    }
++    busy.setTextColor(Color.WHITE)
++    busy.setTextSize(TypedValue.COMPLEX_UNIT_SP, 16f)
++    busy.gravity = Gravity.CENTER
++    busy.setBackgroundColor(Color.argb(170, 0, 0, 0))
++    busy.isClickable = true
++    busy.visibility = View.GONE
++    val fill = ViewGroup.LayoutParams.MATCH_PARENT
++    val frame = FrameLayout(activity).apply {
++      addView(body, FrameLayout.LayoutParams(fill, fill))
++      addView(busy, FrameLayout.LayoutParams(fill, fill))
++    }
++    setContentView(LinearLayout(activity).apply {
++      orientation = LinearLayout.VERTICAL
++      setBackgroundColor(BACKDROP)
++      addView(bar, LinearLayout.LayoutParams(fill, dp(56)))
++      addView(frame, LinearLayout.LayoutParams(fill, 0, 1f))
++    })
++    setCanceledOnTouchOutside(false)
++    window?.apply {
++      setLayout(fill, fill)
++      attributes = attributes.apply {
++        layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
++      }
++      setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_STATE_HIDDEN)
++    }
++    open(root(this))
++  }
++
++  override fun onWindowFocusChanged(hasFocus: Boolean) {
++    super.onWindowFocusChanged(hasFocus)
++    if (hasFocus) hideBars()
++  }
++
++  private fun hideBars() {
++    val w = window ?: return
++    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
++      w.insetsController?.let {
++        it.hide(WindowInsets.Type.systemBars())
++        it.systemBarsBehavior = WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
++      }
++    } else {
++      @Suppress("DEPRECATION")
++      w.decorView.systemUiVisibility = View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY or
++        View.SYSTEM_UI_FLAG_HIDE_NAVIGATION or View.SYSTEM_UI_FLAG_FULLSCREEN
++    }
++  }
++
++  @Deprecated("The framework still calls it for a dialog.")
++  override fun onBackPressed() = back()
++
++  /** One screen up; the first one: the menu closes. */
++  fun back() {
++    if (working) return
++    if (stack.size <= 1) {
++      dismiss()
++      return
++    }
++    stack.removeAt(stack.lastIndex)
++    showTop()
++  }
++
++  fun open(page: MenuPage) {
++    stack.lastOrNull()?.let {
++      it.at = list.firstVisiblePosition
++      it.offset = list.getChildAt(0)?.top ?: 0
++    }
++    stack += page
++    showTop()
++  }
++
++  /** The screen on top drawn afresh, where it was scrolled to. */
++  fun refresh() {
++    val page = stack.lastOrNull() ?: return
++    title.text = page.title()
++    if (list.parent != null) {
++      rows = page.rows()
++      (list.adapter as BaseAdapter).notifyDataSetChanged()
++    }
++  }
++
++  private fun showTop() {
++    val page = stack.last()
++    title.text = page.title()
++    body.removeAllViews()
++    val own = page.view(this)
++    if (own != null) {
++      body.addView(own)
++      own.requestFocus()
++      return
++    }
++    rows = page.rows()
++    body.addView(list)
++    (list.adapter as BaseAdapter).notifyDataSetChanged()
++    list.setSelectionFromTop(page.at, page.offset)
++    list.requestFocus()
++  }
++
++  /** Work off the UI thread, the menu held meanwhile. */
++  fun <T> work(text: String, job: () -> T, done: (T) -> Unit) {
++    if (working) return
++    working = true
++    busy.text = text
++    busy.visibility = View.VISIBLE
++    Thread {
++      val result = runCatching(job)
++      activity.runOnUiThread {
++        working = false
++        busy.visibility = View.GONE
++        if (isShowing) result.onSuccess(done).onFailure { say(it.message ?: "It didn't work.") }
++      }
++    }.start()
++  }
++
++  fun say(text: String) = Toast.makeText(activity, text, Toast.LENGTH_SHORT).show()
++
++  // ----------------------------------------------------- what the lists ask
++
++  private fun dialog() = AlertDialog.Builder(activity, android.R.style.Theme_Material_Dialog_Alert)
++
++  /** Text typed (accept: false keeps it open). */
++  fun ask(what: String, now: String, number: Boolean, accept: (String) -> Boolean) {
++    val edit = EditText(activity).apply {
++      setTextColor(Color.WHITE)
++      setText(now)
++      setSelectAllOnFocus(true)
++      isSingleLine = true
++      // not a number pad: hexadecimal is typed too
++      inputType = InputType.TYPE_CLASS_TEXT or
++        if (number) InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS or InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD
++        else InputType.TYPE_TEXT_FLAG_CAP_SENTENCES
++      imeOptions = EditorInfo.IME_ACTION_DONE or EditorInfo.IME_FLAG_NO_EXTRACT_UI
++    }
++    val box = FrameLayout(activity).apply {
++      setPadding(dp(20), dp(8), dp(20), 0)
++      addView(edit)
++    }
++    val d = dialog().setTitle(what).setView(box)
++      .setPositiveButton(android.R.string.ok, null)
++      .setNegativeButton(android.R.string.cancel, null)
++      .create()
++    fun done() {
++      if (accept(edit.text.toString())) d.dismiss()
++    }
++    d.window?.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_VISIBLE)
++    d.show()
++    d.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener { done() }
++    edit.setOnEditorActionListener { _, _, _ ->
++      done()
++      true
++    }
++    edit.requestFocus()
++  }
++
++  /** A value of an item's size: decimal, or hexadecimal with 0x. */
++  fun askValue(what: String, size: ItemSize, now: Int, set: (Int) -> Unit) =
++    ask("$what (decimal, or 0x…)", size.plain(now), true) { t ->
++      val v = size.parse(t)
++      if (v == null) say("That isn't a value from ${if (size == ItemSize.FLOAT) "a float" else "0 to ${size.max}"}.") else set(v)
++      v != null
++    }
++
++  /** An address: hexadecimal, with or without 0x. */
++  fun askAddress(now: Int, set: (Int) -> Unit) =
++    ask("Memory Address (hexadecimal)", "%08X".format(now), true) { t ->
++      val v = t.trim().removePrefix("0x").removePrefix("0X").toLongOrNull(16)?.takeIf { it in 0..0xFFFFFFFF }
++      if (v == null) say("That isn't an address.") else set(v.toInt())
++      v != null
++    }
++
++  fun choose(what: String, options: List<String>, now: Int, set: (Int) -> Unit) {
++    dialog().setTitle(what).setSingleChoiceItems(options.toTypedArray(), now) { d, i ->
++      d.dismiss()
++      set(i)
++    }.show()
++  }
++
++  fun pick(what: String, options: List<Pair<String, () -> Unit>>) {
++    dialog().setTitle(what).setItems(options.map { it.first }.toTypedArray()) { _, i -> options[i].second() }.show()
++  }
++
++  fun confirm(what: String, yes: () -> Unit) {
++    dialog().setMessage(what).setPositiveButton(android.R.string.ok) { _, _ -> yes() }
++      .setNegativeButton(android.R.string.cancel, null).show()
++  }
++
++  // ------------------------------------------------------------- the lines
++
++  private class Holder(val label: TextView, val sub: TextView, val value: TextView, val less: TextView, val more: TextView)
++
++  private inner class Rows : BaseAdapter() {
++    override fun getCount() = rows.size
++    override fun getItem(i: Int) = rows[i]
++    override fun getItemId(i: Int) = i.toLong()
++
++    override fun getView(i: Int, old: View?, parent: ViewGroup): View {
++      val v = old ?: line()
++      val h = v.tag as Holder
++      val r = rows[i]
++      h.label.text = r.label
++      h.sub.text = r.sub
++      h.sub.visibility = if (r.sub.isNullOrEmpty()) View.GONE else View.VISIBLE
++      h.value.text = r.value.orEmpty()
++      h.label.setTextColor(if (r.tap == null && r.step == null) DIM else Color.WHITE)
++      for ((arrow, by) in listOf(h.less to -1, h.more to 1)) {
++        arrow.visibility = if (r.step == null) View.GONE else View.VISIBLE
++        arrow.setOnClickListener { if (!working) r.step?.invoke(by) }
++      }
++      return v
++    }
++
++    private fun line(): View {
++      fun text(sp: Float, color: Int) = TextView(activity).apply {
++        setTextColor(color)
++        setTextSize(TypedValue.COMPLEX_UNIT_SP, sp)
++      }
++      fun arrow(t: String, what: String) = text(18f, ACCENT).apply {
++        text = t
++        contentDescription = what
++        gravity = Gravity.CENTER
++        isFocusable = false // the line keeps the focus and the taps
++        minimumWidth = dp(48)
++        minimumHeight = dp(48)
++      }
++      val h = Holder(text(16f, Color.WHITE), text(12f, DIM), text(15f, Color.WHITE), arrow("◀", "Less"), arrow("▶", "More"))
++      h.value.gravity = Gravity.END
++      h.value.maxWidth = dp(330)
++      val names = LinearLayout(activity).apply {
++        orientation = LinearLayout.VERTICAL
++        addView(h.label)
++        addView(h.sub)
++      }
++      return LinearLayout(activity).apply {
++        gravity = Gravity.CENTER_VERTICAL
++        minimumHeight = dp(56)
++        setPadding(dp(20), dp(6), dp(16), dp(6))
++        descendantFocusability = ViewGroup.FOCUS_BLOCK_DESCENDANTS
++        addView(names, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
++        addView(h.less)
++        addView(h.value)
++        addView(h.more)
++        tag = h
++      }
++    }
++  }
++
++  private fun dp(v: Int) = (v * density).roundToInt()
++
++  companion object {
++    private val BAR = 0xFF383838.toInt()
++    private val BACKDROP = 0xE61F1F1F.toInt()
++    private val DIM = 0xFFB0B0B0.toInt()
++    val ACCENT = 0xFF8BC34A.toInt()
++  }
++}
+diff --git a/android/app/src/main/java/com/rfandango/haku_x/overlay/ControlPainter.kt b/android/app/src/main/java/com/rfandango/haku_x/overlay/ControlPainter.kt
+index 3e1a224..f523bd4 100644
+--- a/android/app/src/main/java/com/rfandango/haku_x/overlay/ControlPainter.kt
++++ b/android/app/src/main/java/com/rfandango/haku_x/overlay/ControlPainter.kt
+@@ -24,6 +24,7 @@ class ControlPainter {
+     textAlign = Paint.Align.CENTER
+     typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+   }
++  private val flat = FlatPainter()
+   private val rect = RectF()
+   private val path = Path()
+   private val bar = Path()
+@@ -44,7 +45,14 @@ class ControlPainter {
+    * One control. pressed: held; kx, ky: a stick's deflection (-1..1);
+    * dpad: the D-pad's held directions (DPAD_* bits).
+    */
+-  fun draw(c: Canvas, s: ControlSpec, pressed: Boolean, kx: Float = 0f, ky: Float = 0f, dpad: Int = 0) {
++  fun draw(
++    c: Canvas, s: ControlSpec, pressed: Boolean, kx: Float = 0f, ky: Float = 0f, dpad: Int = 0,
++    preset: OverlayPreset = OverlayPreset.DUKE,
++  ) {
++    if (preset == OverlayPreset.RETROPAD || s.id.kind == ControlKind.FAST || s.id.kind == ControlKind.HIDE) {
++      flat.draw(c, s, pressed, kx, ky, dpad)
++      return
++    }
+     when (s.id.kind) {
+       ControlKind.FACE -> face(c, s, pressed)
+       ControlKind.GEM -> gem(c, s, pressed)
+@@ -54,6 +62,7 @@ class ControlPainter {
+       ControlKind.TRIGGER -> trigger(c, s, pressed)
+       ControlKind.CLICK -> click(c, s, pressed)
+       ControlKind.MENU -> menu(c, s, pressed)
++      ControlKind.FAST, ControlKind.HIDE -> {}
+     }
+   }
+ 
+@@ -391,6 +400,7 @@ class ControlPainter {
+       ControlKind.TRIGGER -> 1.3f
+       ControlKind.CLICK -> 1.3f
+       ControlKind.MENU -> 1.2f
++      ControlKind.FAST, ControlKind.HIDE -> 1.3f
+     }
+   }
+ }
+diff --git a/android/app/src/main/java/com/rfandango/haku_x/overlay/FlatPainter.kt b/android/app/src/main/java/com/rfandango/haku_x/overlay/FlatPainter.kt
+new file mode 100644
+index 0000000..b32765c
+--- /dev/null
++++ b/android/app/src/main/java/com/rfandango/haku_x/overlay/FlatPainter.kt
+@@ -0,0 +1,189 @@
++package com.rfandango.haku_x.overlay
++
++import android.graphics.Canvas
++import android.graphics.Color
++import android.graphics.Paint
++import android.graphics.Path
++import android.graphics.RectF
++import android.graphics.Typeface
++
++/**
++ * The retropad-fast-forward preset's controls: flat see-through shapes with a
++ * white edge, filled lighter while held. Drawn here (none of RetroArch's
++ * pictures are used).
++ */
++internal class FlatPainter {
++  private val p = Paint(Paint.ANTI_ALIAS_FLAG).apply {
++    strokeJoin = Paint.Join.ROUND
++    strokeCap = Paint.Cap.ROUND
++  }
++  private val text = Paint(Paint.ANTI_ALIAS_FLAG).apply {
++    textAlign = Paint.Align.CENTER
++    typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
++  }
++  private val path = Path()
++  private val rect = RectF()
++
++  fun draw(c: Canvas, s: ControlSpec, pressed: Boolean, kx: Float, ky: Float, dpad: Int) {
++    val r = s.radius
++    when (s.id.kind) {
++      ControlKind.FACE -> {
++        disc(c, s.cx, s.cy, r, pressed)
++        word(c, s.id.label, s.cx, s.cy, r * 1.05f, FACES.getValue(s.id))
++      }
++      ControlKind.CLICK -> {
++        disc(c, s.cx, s.cy, r, pressed)
++        word(c, s.id.label, s.cx, s.cy, r * 0.8f, Color.WHITE)
++      }
++      ControlKind.TRIGGER -> plate(c, s, pressed, 1.05f, 0.8f, if (s.id == ControlId.LEFT_TRIGGER) "LT" else "RT", 0.72f)
++      ControlKind.GEM -> plate(c, s, pressed, 1.05f, 0.72f, if (s.id == ControlId.WHITE) "WHITE" else "BLACK", 0.46f)
++      ControlKind.PILL -> plate(c, s, pressed, 1.6f, 0.85f, s.id.label, 0.72f)
++      ControlKind.STICK -> stick(c, s, pressed, kx, ky)
++      ControlKind.DPAD -> arrows(c, s, dpad)
++      ControlKind.MENU -> {
++        disc(c, s.cx, s.cy, r, pressed)
++        line(r * 0.13f)
++        for (i in -1..1) c.drawLine(s.cx - r * 0.42f, s.cy + i * r * 0.32f, s.cx + r * 0.42f, s.cy + i * r * 0.32f, p)
++      }
++      ControlKind.FAST -> fast(c, s, pressed)
++      ControlKind.HIDE -> {
++        disc(c, s.cx, s.cy, r, false)
++        // a chevron: down, the controls go; up, they come back
++        val up = if (pressed) -1f else 1f
++        line(r * 0.15f)
++        path.reset()
++        path.moveTo(s.cx - r * 0.42f, s.cy - r * 0.18f * up)
++        path.lineTo(s.cx, s.cy + r * 0.24f * up)
++        path.lineTo(s.cx + r * 0.42f, s.cy - r * 0.18f * up)
++        c.drawPath(path, p)
++      }
++    }
++  }
++
++  private fun fill(pressed: Boolean) {
++    p.style = Paint.Style.FILL
++    p.color = if (pressed) Color.argb(170, 255, 255, 255) else Color.argb(120, 20, 20, 24)
++  }
++
++  private fun line(width: Float) {
++    p.style = Paint.Style.STROKE
++    p.strokeWidth = width
++    p.color = Color.WHITE
++  }
++
++  private fun disc(c: Canvas, x: Float, y: Float, r: Float, pressed: Boolean) {
++    val edge = r * 0.07f
++    fill(pressed)
++    c.drawCircle(x, y, r - edge, p)
++    line(edge)
++    c.drawCircle(x, y, r - edge, p)
++  }
++
++  /** A word in the middle, with a dark edge that keeps it readable over a held button. */
++  private fun word(c: Canvas, t: String, x: Float, y: Float, size: Float, color: Int) {
++    text.textSize = size
++    val base = y + size * 0.36f
++    text.style = Paint.Style.STROKE
++    text.strokeWidth = size * 0.12f
++    text.color = Color.argb(190, 0, 0, 0)
++    c.drawText(t, x, base, text)
++    text.style = Paint.Style.FILL
++    text.color = color
++    c.drawText(t, x, base, text)
++  }
++
++  private fun plate(c: Canvas, s: ControlSpec, pressed: Boolean, w: Float, h: Float, t: String, size: Float) {
++    val r = s.radius
++    val edge = r * 0.07f
++    rect.set(s.cx - r * w + edge, s.cy - r * h + edge, s.cx + r * w - edge, s.cy + r * h - edge)
++    val round = r * 0.3f
++    fill(pressed)
++    c.drawRoundRect(rect, round, round, p)
++    line(edge)
++    c.drawRoundRect(rect, round, round, p)
++    word(c, t, s.cx, s.cy, r * size, Color.WHITE)
++  }
++
++  private fun stick(c: Canvas, s: ControlSpec, held: Boolean, kx: Float, ky: Float) {
++    val r = s.radius
++    p.style = Paint.Style.FILL
++    p.color = Color.argb(70, 20, 20, 24)
++    c.drawCircle(s.cx, s.cy, r * 0.97f, p)
++    line(r * 0.035f)
++    c.drawCircle(s.cx, s.cy, r * 0.97f, p)
++    val cap = r * 0.5f
++    val x = s.cx + kx * (r - cap * 0.8f)
++    val y = s.cy + ky * (r - cap * 0.8f)
++    fill(held)
++    c.drawCircle(x, y, cap, p)
++    line(r * 0.045f)
++    c.drawCircle(x, y, cap, p)
++    c.drawCircle(x, y, cap * 0.66f, p)
++  }
++
++  /** Four arrows pointing out, as four buttons round an empty middle. */
++  private fun arrows(c: Canvas, s: ControlSpec, bits: Int) {
++    val r = s.radius
++    val half = r * 0.27f // an arm's half width
++    val near = r * 0.14f // its point's distance from the middle
++    for ((i, bit) in ARMS.withIndex()) {
++      c.save()
++      c.rotate(90f * i, s.cx, s.cy)
++      path.reset()
++      path.moveTo(s.cx, s.cy - near)
++      path.lineTo(s.cx + half, s.cy - near - half)
++      path.lineTo(s.cx + half, s.cy - r * 0.95f)
++      path.lineTo(s.cx - half, s.cy - r * 0.95f)
++      path.lineTo(s.cx - half, s.cy - near - half)
++      path.close()
++      fill(bits and bit != 0)
++      c.drawPath(path, p)
++      line(r * 0.045f)
++      c.drawPath(path, p)
++      path.reset()
++      path.moveTo(s.cx, s.cy - r * 0.8f)
++      path.lineTo(s.cx + half * 0.5f, s.cy - r * 0.62f)
++      path.lineTo(s.cx - half * 0.5f, s.cy - r * 0.62f)
++      path.close()
++      p.style = Paint.Style.FILL
++      p.color = Color.WHITE
++      c.drawPath(path, p)
++      c.restore()
++    }
++  }
++
++  /** Two triangles; green while the game runs fast. */
++  private fun fast(c: Canvas, s: ControlSpec, on: Boolean) {
++    val r = s.radius
++    disc(c, s.cx, s.cy, r, false)
++    if (on) {
++      p.style = Paint.Style.FILL
++      p.color = LIT
++      c.drawCircle(s.cx, s.cy, r * 0.9f, p)
++    }
++    p.style = Paint.Style.FILL
++    p.color = Color.WHITE
++    val h = r * 0.42f
++    for (x in floatArrayOf(s.cx - r * 0.5f, s.cx + r * 0.05f)) {
++      path.reset()
++      path.moveTo(x, s.cy - h)
++      path.lineTo(x + r * 0.55f, s.cy)
++      path.lineTo(x, s.cy + h)
++      path.close()
++      c.drawPath(path, p)
++    }
++  }
++
++  private companion object {
++    val LIT = 0xFF5FA82E.toInt()
++    val FACES = mapOf(
++      ControlId.A to 0xFF7BD35F.toInt(),
++      ControlId.B to 0xFFFF6B5E.toInt(),
++      ControlId.X to 0xFF6FB4FF.toInt(),
++      ControlId.Y to 0xFFFFD84A.toInt(),
++    )
++    val ARMS = intArrayOf(
++      ControlPainter.DPAD_UP, ControlPainter.DPAD_RIGHT, ControlPainter.DPAD_DOWN, ControlPainter.DPAD_LEFT,
++    )
++  }
++}
+diff --git a/android/app/src/main/java/com/rfandango/haku_x/overlay/OverlayEditorBar.kt b/android/app/src/main/java/com/rfandango/haku_x/overlay/OverlayEditorBar.kt
+index 4564a48..e3834ad 100644
+--- a/android/app/src/main/java/com/rfandango/haku_x/overlay/OverlayEditorBar.kt
++++ b/android/app/src/main/java/com/rfandango/haku_x/overlay/OverlayEditorBar.kt
+@@ -41,6 +41,7 @@ class OverlayEditorBar(
+   private val larger = action(R.string.overlay_editor_larger) { controller.resize(STEP) }
+   private val hideShow = action(R.string.overlay_editor_hide) { controller.toggleSelectedVisible() }
+   private val opacity = label()
++  private val preset = label()
+ 
+   init {
+     val pad = dp(6)
+@@ -64,6 +65,10 @@ class OverlayEditorBar(
+       addView(opacity, LinearLayout.LayoutParams(dp(112), LinearLayout.LayoutParams.WRAP_CONTENT))
+       addView(action(R.string.overlay_editor_larger) { controller.changeOpacity(0.1f) })
+     })
++    bar.addView(group().apply {
++      addView(action(R.string.overlay_editor_preset) { controller.nextPreset() })
++      addView(preset, LinearLayout.LayoutParams(dp(150), LinearLayout.LayoutParams.WRAP_CONTENT))
++    })
+     bar.addView(group().apply {
+       addView(action(R.string.overlay_editor_reset) { controller.resetLayout() })
+       addView(action(R.string.overlay_editor_cancel) {
+@@ -109,6 +114,7 @@ class OverlayEditorBar(
+ 
+   private fun refresh() {
+     val sel = controller.selectedControl()
++    preset.text = controller.preset.title
+     title.text = sel?.title ?: context.getString(R.string.overlay_editor_pick)
+     // Size and opacity: the selected control's, or with none selected all of them.
+     val scale = controller.scalePercent()
+diff --git a/android/app/src/main/java/com/rfandango/haku_x/overlay/OverlayLayout.kt b/android/app/src/main/java/com/rfandango/haku_x/overlay/OverlayLayout.kt
+index 2f1ba76..563fd8a 100644
+--- a/android/app/src/main/java/com/rfandango/haku_x/overlay/OverlayLayout.kt
++++ b/android/app/src/main/java/com/rfandango/haku_x/overlay/OverlayLayout.kt
+@@ -5,7 +5,17 @@ import org.json.JSONObject
+ import java.io.File
+ 
+ /** How a control is drawn and how it takes touches. */
+-enum class ControlKind { FACE, GEM, PILL, STICK, DPAD, TRIGGER, CLICK, MENU }
++enum class ControlKind { FACE, GEM, PILL, STICK, DPAD, TRIGGER, CLICK, MENU, FAST, HIDE }
++
++/**
++ * The overlay's looks and arrangements, each with a layout of its own:
++ * retropad-fast-forward, after RetroArch's overlay preset of that name, flat,
++ * with its fast-forward and hide buttons; duke, the original Xbox controller.
++ */
++enum class OverlayPreset(val title: String, val file: String) {
++  RETROPAD("retropad-fast-forward", "overlay_layout_retropad.json"),
++  DUKE("duke", "overlay_layout.json"),
++}
+ 
+ /** The on-screen controller's controls, laid out like the original Xbox controller (the "Duke"). */
+ enum class ControlId(val kind: ControlKind, val label: String, val title: String) {
+@@ -25,6 +35,9 @@ enum class ControlId(val kind: ControlKind, val label: String, val title: String
+   RIGHT_STICK_CLICK(ControlKind.CLICK, "RS", "Right stick click"),
+   DPAD(ControlKind.DPAD, "", "D-pad"),
+   MENU(ControlKind.MENU, "", "Menu"),
++  FAST_FORWARD(ControlKind.FAST, "", "Fast-forward"),
++  /** The controls away and back (RetroArch's overlay_next to its hidden overlay). */
++  HIDE(ControlKind.HIDE, "", "Hide controls"),
+ }
+ 
+ /**
+@@ -42,10 +55,10 @@ class ControlSpec(
+   fun copy() = ControlSpec(id, cx, cy, radius, visible, opacity)
+ }
+ 
+-/** All controls. */
+-class OverlayLayout(val controls: MutableMap<ControlId, ControlSpec>) {
++/** All the preset's controls. */
++class OverlayLayout(val controls: MutableMap<ControlId, ControlSpec>, val preset: OverlayPreset) {
+   operator fun get(id: ControlId): ControlSpec = controls.getValue(id)
+-  fun copy() = OverlayLayout(controls.mapValuesTo(LinkedHashMap()) { it.value.copy() })
++  fun copy() = OverlayLayout(controls.mapValuesTo(LinkedHashMap()) { it.value.copy() }, preset)
+ }
+ 
+ /**
+@@ -55,13 +68,23 @@ class OverlayLayout(val controls: MutableMap<ControlId, ControlSpec>) {
+  * fractions of its height. Missing: the defaults for the screen at hand.
+  */
+ object OverlayStore {
+-  private const val FILE = "overlay_layout.json"
++  private const val PRESET_FILE = "overlay_preset"
+   /** Half see-through: the game stays visible under the controls. */
+   const val DEFAULT_OPACITY = 0.5f
+ 
+-  fun load(context: Context, w: Float, h: Float): OverlayLayout {
+-    val layout = defaults(w, h)
+-    val file = File(context.filesDir, FILE)
++  /** The preset chosen (a file, as the layouts: both processes read it). */
++  fun preset(context: Context): OverlayPreset {
++    val name = runCatching { File(context.filesDir, PRESET_FILE).readText().trim() }.getOrNull()
++    return OverlayPreset.entries.firstOrNull { it.title == name } ?: OverlayPreset.RETROPAD
++  }
++
++  fun setPreset(context: Context, preset: OverlayPreset) {
++    File(context.filesDir, PRESET_FILE).writeText(preset.title)
++  }
++
++  fun load(context: Context, w: Float, h: Float, preset: OverlayPreset = preset(context)): OverlayLayout {
++    val layout = defaults(w, h, preset)
++    val file = File(context.filesDir, preset.file)
+     if (!file.isFile) {
+       return layout
+     }
+@@ -70,15 +93,15 @@ object OverlayStore {
+       val controls = root.optJSONObject("controls") ?: return layout
+       for (id in ControlId.entries) {
+         val c = controls.optJSONObject(id.name) ?: continue
+-        val spec = layout[id]
++        val spec = layout.controls[id] ?: continue
+         spec.cx = (c.optDouble("x", (spec.cx / w).toDouble()).toFloat() * w).coerceIn(0f, w)
+         spec.cy = (c.optDouble("y", (spec.cy / h).toDouble()).toFloat() * h).coerceIn(0f, h)
+         spec.radius = (c.optDouble("r", (spec.radius / h).toDouble()).toFloat() * h).coerceIn(minRadius(h), maxRadius(h))
+         spec.visible = id == ControlId.MENU || c.optBoolean("v", true)
+-        spec.opacity = c.optDouble("o", DEFAULT_OPACITY.toDouble()).toFloat().coerceIn(MIN_OPACITY, 1f)
++        spec.opacity = c.optDouble("o", spec.opacity.toDouble()).toFloat().coerceIn(MIN_OPACITY, 1f)
+       }
+     } catch (_: Exception) {
+-      return defaults(w, h)
++      return defaults(w, h, preset)
+     }
+     return layout
+   }
+@@ -98,21 +121,63 @@ object OverlayStore {
+       put("version", 2)
+       put("controls", controls)
+     }
+-    val file = File(context.filesDir, FILE)
+-    val tmp = File(context.filesDir, "$FILE.tmp")
++    val file = File(context.filesDir, layout.preset.file)
++    val tmp = File(context.filesDir, "${layout.preset.file}.tmp")
+     tmp.writeText(root.toString())
+     tmp.renameTo(file)
+   }
+ 
+-  /** Back to the defaults (the file goes). */
+-  fun reset(context: Context) {
+-    File(context.filesDir, FILE).delete()
+-  }
+-
+   const val MIN_OPACITY = 0.1f
+   fun minRadius(h: Float) = h * 0.025f
+   fun maxRadius(h: Float) = h * 0.35f
+ 
++  fun defaults(w: Float, h: Float, preset: OverlayPreset): OverlayLayout = when (preset) {
++    OverlayPreset.DUKE -> duke(w, h)
++    OverlayPreset.RETROPAD -> retropad(w, h)
++  }
++
++  /**
++   * RetroArch's flat retropad-fast-forward, its landscape overlay with the
++   * left stick: that one's places, given for a 16:9 screen, measured from
++   * the near edge so that a longer screen only widens the middle. Its L2 and
++   * R2 are the triggers, L and R white and black, and the D-pad and the right
++   * stick, which it has no room for or no need of, stand inside the stick
++   * and the face buttons.
++   */
++  private fun retropad(w: Float, h: Float): OverlayLayout {
++    val c = LinkedHashMap<ControlId, ControlSpec>()
++    val wide = minOf(w, h * 16f / 9f)
++    fun put(id: ControlId, x: Float, y: Float, r: Float) {
++      val cx = when {
++        x < 0.4f -> x * wide
++        x > 0.6f -> w - (1f - x) * wide
++        else -> w / 2f + (x - 0.5f) * wide
++      }
++      c[id] = ControlSpec(id, cx, y * h, r * h, opacity = 0.7f)
++    }
++    val face = 0.0889f
++    put(ControlId.A, 0.85f, 0.9f, face)
++    put(ControlId.B, 0.925f, 0.77f, face)
++    put(ControlId.X, 0.775f, 0.77f, face)
++    put(ControlId.Y, 0.85f, 0.64f, face)
++    put(ControlId.LEFT_STICK, 0.125f, 0.77f, 0.152f)
++    put(ControlId.DPAD, 0.335f, 0.78f, 0.125f)
++    put(ControlId.RIGHT_STICK, 0.652f, 0.77f, 0.115f)
++    put(ControlId.BACK, 0.45f, 0.95f, 0.042f)
++    put(ControlId.START, 0.55f, 0.95f, 0.042f)
++    put(ControlId.LEFT_TRIGGER, 0.055f, 0.2f, 0.082f)
++    put(ControlId.RIGHT_TRIGGER, 0.945f, 0.2f, 0.082f)
++    put(ControlId.WHITE, 0.055f, 0.4f, 0.082f)
++    put(ControlId.BLACK, 0.945f, 0.4f, 0.082f)
++    put(ControlId.LEFT_STICK_CLICK, 0.235f, 0.93f, 0.045f)
++    put(ControlId.RIGHT_STICK_CLICK, 0.747f, 0.945f, 0.045f)
++    val small = 0.0463f
++    put(ControlId.FAST_FORWARD, 0.03f, 0.055f, small)
++    put(ControlId.MENU, 0.9f, 0.055f, small)
++    put(ControlId.HIDE, 0.97f, 0.055f, small)
++    return OverlayLayout(c, OverlayPreset.RETROPAD)
++  }
++
+   /**
+    * The Duke's arrangement on a landscape screen: left stick up and left with
+    * the D-pad below and inside it; the face buttons in two offset columns
+@@ -120,7 +185,7 @@ object OverlayStore {
+    * black above them; the right stick below and inside them; back, the jewel
+    * (the menu) and start at the bottom centre; the triggers in the top corners.
+    */
+-  fun defaults(w: Float, h: Float): OverlayLayout {
++  private fun duke(w: Float, h: Float): OverlayLayout {
+     val c = LinkedHashMap<ControlId, ControlSpec>()
+     fun put(id: ControlId, x: Float, y: Float, r: Float) {
+       c[id] = ControlSpec(id, x, y, r)
+@@ -151,6 +216,9 @@ object OverlayStore {
+ 
+     put(ControlId.LEFT_TRIGGER, h * 0.12f, h * 0.12f, h * 0.075f)
+     put(ControlId.RIGHT_TRIGGER, w - h * 0.12f, h * 0.12f, h * 0.075f)
+-    return OverlayLayout(c)
++    /* off until the editor shows it: this one is the real controller's look */
++    put(ControlId.FAST_FORWARD, w * 0.62f, h * 0.06f, h * 0.045f)
++    c.getValue(ControlId.FAST_FORWARD).visible = false
++    return OverlayLayout(c, OverlayPreset.DUKE)
+   }
+ }
+diff --git a/android/app/src/main/res/values/strings.xml b/android/app/src/main/res/values/strings.xml
+index 10732ad..a6cc9d2 100644
+--- a/android/app/src/main/res/values/strings.xml
++++ b/android/app/src/main/res/values/strings.xml
+@@ -286,6 +286,7 @@
+   <string name="overlay_editor_opacity_all">All: opacity %1$d%%</string>
+   <string name="overlay_editor_opacity_mixed">All: opacity</string>
+   <string name="overlay_editor_reset">Reset</string>
++  <string name="overlay_editor_preset">Preset</string>
+   <string name="overlay_editor_cancel">Cancel</string>
+   <string name="overlay_editor_done">Done</string>
+   <string name="overlay_editor_fold">▲</string>
+@@ -319,6 +320,7 @@
+   <string name="mods_section_cheats">Cheats</string>
+   <string name="mods_cheats_desc">Cheats can also be turned on and off from the in-game menu.</string>
+   <string name="overlay_menu_cheats">Cheats</string>
++  <string name="overlay_menu_overlay">On-Screen Overlay</string>
+   <string name="migrate_title">hakuX has a new core</string>
+   <string name="migrate_subtitle">Games now run on hakuX\'s own core instead of xemu\'s. What the previous version kept comes along.</string>
+   <string name="migrate_hdd_title">Xbox hard disk</string>
+diff --git a/android/app/src/test/java/com/rfandango/haku_x/cheats/CheatTest.kt b/android/app/src/test/java/com/rfandango/haku_x/cheats/CheatTest.kt
+new file mode 100644
+index 0000000..f5a036d
+--- /dev/null
++++ b/android/app/src/test/java/com/rfandango/haku_x/cheats/CheatTest.kt
+@@ -0,0 +1,85 @@
++package com.rfandango.haku_x.cheats
++
++import org.junit.Assert.assertArrayEquals
++import org.junit.Assert.assertEquals
++import org.junit.Assert.assertNull
++import org.junit.Test
++
++class CheatTest {
++  @Test fun valuesTyped() {
++    assertEquals(255, ItemSize.BIT8.parse("255"))
++    assertEquals(255, ItemSize.BIT8.parse("0xff"))
++    assertEquals(0xFE, ItemSize.BIT8.parse("-2"))
++    assertNull(ItemSize.BIT8.parse("256"))
++    assertNull(ItemSize.BIT8.parse("-129"))
++    assertNull(ItemSize.BIT8.parse("lives"))
++    assertEquals(-1, ItemSize.BIT32.parse("4294967295"))
++    assertEquals(100f.toRawBits(), ItemSize.FLOAT.parse("100"))
++    assertEquals(0x42C80000, ItemSize.FLOAT.parse("0x42C80000"))
++    assertNull(ItemSize.FLOAT.parse("nan"))
++  }
++
++  @Test fun valuesShown() {
++    assertEquals("255 (FF)", ItemSize.BIT8.show(255))
++    assertEquals("4294967295 (FFFFFFFF)", ItemSize.BIT32.show(-1))
++    assertEquals("87.5", ItemSize.FLOAT.show(87.5f.toRawBits()))
++    assertEquals("100", ItemSize.FLOAT.show(100f.toRawBits()))
++  }
++
++  @Test fun stepsWrap() {
++    assertEquals(0, ItemSize.BIT8.step(255, 1))
++    assertEquals(255, ItemSize.BIT8.step(0, -1))
++    assertEquals(-1, ItemSize.BIT32.step(0, -1))
++  }
++
++  @Test fun bytes() {
++    assertArrayEquals(byteArrayOf(2, 1), ItemSize.BIT16.toBytes(258, false))
++    assertArrayEquals(byteArrayOf(1, 2), ItemSize.BIT16.toBytes(258, true))
++    assertEquals(258, ItemSize.BIT16.ofBytes(listOf(2, 1), false))
++    assertEquals(-1, ItemSize.BIT32.ofBytes(listOf(255, 255, 255, 255), true))
++    assertNull(ItemSize.BIT16.ofBytes(listOf(2, -1), false))
++  }
++
++  @Test fun fileRoundTrip() {
++    val cheats = listOf(
++      Cheat("Infinite lives", true, ItemSize.BIT32, 1, 99, 0x0034A5C8),
++      Cheat("Health", true, ItemSize.FLOAT, 1, 100f.toRawBits(), 0x80123450.toInt()),
++      Cheat("Flags", false, ItemSize.BIT2, 4, 3, 0x10, mask = 0x0C, bigEndian = true, repeat = 4, addAddress = 2, addValue = 5),
++      Cheat("Rumble", true, rumbleType = 4, rumblePort = 2, rumbleStrength1 = 65535, rumbleMs1 = 200),
++    )
++    assertEquals(cheats, CheatFile.read(CheatFile.write(cheats)))
++  }
++
++  /** As RetroArch writes one, and a database file with codes alone. */
++  @Test fun retroArchFiles() {
++    val saved = CheatFile.read(
++      """
++      cheat0_address = "3448264"
++      cheat0_address_bit_position = "255"
++      cheat0_big_endian = "false"
++      cheat0_cheat_type = "1"
++      cheat0_code = ""
++      cheat0_desc = "Lives = 99"
++      cheat0_enable = "true"
++      cheat0_handler = "1"
++      cheat0_memory_search_size = "4"
++      cheat0_repeat_add_to_address = "1"
++      cheat0_repeat_count = "1"
++      cheat0_value = "99"
++      cheats = "1"
++      """.trimIndent()
++    )!!
++    assertEquals(listOf(Cheat("Lives = 99", true, ItemSize.BIT16, 1, 99, 3448264)), saved)
++    val codes = CheatFile.read("cheats = 1\n\ncheat0_desc = \"Moon jump\"\ncheat0_code = \"AAAA-BBBB\"\ncheat0_enable = false\n")!!
++    assertEquals(true, codes[0].emulatorCode)
++    assertEquals(0, codes[0].words()[1])
++    assertNull(CheatFile.read("<html>"))
++  }
++
++  @Test fun offKeepsItsPlace() {
++    val c = Cheat(enabled = false, type = 4, rumbleType = 2)
++    assertEquals(16, c.words().size)
++    assertEquals(0, c.words()[1])
++    assertEquals(0, c.words()[9])
++  }
++}
+diff --git a/mods/README.md b/mods/README.md
+index 7e542cf..1068743 100644
+--- a/mods/README.md
++++ b/mods/README.md
+@@ -23,6 +23,10 @@ savestates. Dead or Alive Ultimate's two discs are 54430006.5 and
+ Text files are UTF-8. A line whose first non-blank character is `#` is a
+ comment. Numbers are hexadecimal with `0x`, else decimal.
+ 
++Cheats a player finds with the in-game menu's **Cheats** (the search, the
++memory editor, RetroArch's `.cht` files) aren't here: they are the app's own
++list for each game (`cheats/CheatSession.kt`, `native/core/usercheats.h`).
++
+ ## Mods (`mod.txt`, `files/`)
+ 
+ ```
+diff --git a/native/CMakeLists.txt b/native/CMakeLists.txt
+index 99fbd3e..bfc5e30 100644
+--- a/native/CMakeLists.txt
++++ b/native/CMakeLists.txt
+@@ -63,6 +63,10 @@ add_library(hakux_native STATIC
+   core/options.c
+   core/cheats.c
+   core/memscan.c
++  core/search.c
++  core/usercheats.c
++  core/memedit.c
++  core/ffwd.c
+   core/core.c
+   core/mmio.c
+   core/irq.c
+diff --git a/native/app/app_main.c b/native/app/app_main.c
+index c6f88cb..dadfba1 100644
+--- a/native/app/app_main.c
++++ b/native/app/app_main.c
+@@ -23,6 +23,7 @@
+ #include "native/core/core.h"
+ #include "native/core/mods.h"
+ #include "native/core/options.h"
++#include "native/core/usercheats.h"
+ #include "native/dev/usb.h"
+ #include "native/kernel/kernel.h"
+ #include "native/net/net.h"
+@@ -233,6 +234,10 @@ EXPORT JNIEXPORT jint JNICALL Java_com_rfandango_haku_1x_NativeCoreActivity_nati
+     uint16_t l = 0, r = 0;
+     if (player >= 0 && player < 4) {
+         nc_pad_rumble((unsigned)player, &l, &r);
++        /* the cheats' "Rumble When Memory" */
++        const uint32_t c = nc_ucheats_rumble((unsigned)player, nc_ke_now_ns() / 1000000);
++        l = l > c >> 16 ? l : (uint16_t)(c >> 16);
++        r = r > (c & 0xFFFF) ? r : (uint16_t)c;
+     }
+     return (jint)((uint32_t)l << 16 | r);
+ }
+diff --git a/native/app/cheats_jni.c b/native/app/cheats_jni.c
+new file mode 100644
+index 0000000..320add8
+--- /dev/null
++++ b/native/app/cheats_jni.c
+@@ -0,0 +1,125 @@
++/*
++ * hakuX native core, app front end — the in-game menu's Cheats, memory
++ * editor and fast-forward (com.rfandango.haku_x.cheats.CheatCore).
++ */
++#include "native/core/ffwd.h"
++#include "native/core/memedit.h"
++#include "native/core/search.h"
++#include "native/core/usercheats.h"
++
++#include <jni.h>
++#include <stdlib.h>
++
++#define FN(ret, name) \
++    __attribute__((visibility("default"))) JNIEXPORT ret JNICALL Java_com_rfandango_haku_1x_cheats_CheatCore_##name
++
++FN(jboolean, ready)(JNIEnv *env, jclass cls)
++{
++    return nc_memedit_vm() != NULL;
++}
++
++/* A new search over the RAM in use: its items, or -1. */
++FN(jlong, searchStart)(JNIEnv *env, jclass cls, jint item, jboolean big_endian)
++{
++    const NcVm *vm = nc_memedit_vm();
++    if (!vm || !nc_search_start(vm->phys, vm->ram_size, vm->page_used, item, big_endian)) {
++        return -1;
++    }
++    int it;
++    bool be;
++    uint32_t n;
++    nc_search_active(&it, &be, &n);
++    return n;
++}
++
++FN(jlong, searchRun)(JNIEnv *env, jclass cls, jint op, jint value)
++{
++    const NcVm *vm = nc_memedit_vm();
++    return vm ? nc_search_run(vm->phys, op, (uint32_t)value) : 0;
++}
++
++/* {running, item, big endian, matches} */
++FN(jlongArray, searchState)(JNIEnv *env, jclass cls)
++{
++    int item;
++    bool be;
++    uint32_t n;
++    const bool on = nc_search_active(&item, &be, &n);
++    const jlong v[4] = {on, item, be, n};
++    jlongArray a = (*env)->NewLongArray(env, 4);
++    if (a) {
++        (*env)->SetLongArrayRegion(env, a, 0, 4, v);
++    }
++    return a;
++}
++
++/* Matches from the first-th on: {item number, address, mask, before, now} each. */
++FN(jintArray, searchPage)(JNIEnv *env, jclass cls, jint first, jint max)
++{
++    const NcVm *vm = nc_memedit_vm();
++    NcMatch m[128];
++    jint v[128 * 5];
++    const unsigned want = max < 0 ? 0 : max > 128 ? 128 : (unsigned)max;
++    const unsigned n = vm ? nc_search_page(vm->phys, (uint32_t)first, m, want) : 0;
++    for (unsigned i = 0; i < n; i++) {
++        v[i * 5] = (jint)m[i].unit;
++        v[i * 5 + 1] = (jint)nc_memedit_va(vm, m[i].pa);
++        v[i * 5 + 2] = m[i].mask;
++        v[i * 5 + 3] = (jint)m[i].prev;
++        v[i * 5 + 4] = (jint)m[i].cur;
++    }
++    jintArray a = (*env)->NewIntArray(env, (jsize)n * 5);
++    if (a) {
++        (*env)->SetIntArrayRegion(env, a, 0, (jsize)n * 5, v);
++    }
++    return a;
++}
++
++FN(void, searchDelete)(JNIEnv *env, jclass cls, jint unit)
++{
++    nc_search_delete((uint32_t)unit);
++}
++
++/* len bytes from va, each 0-255 or -1 where nothing is mapped. */
++FN(jintArray, peek)(JNIEnv *env, jclass cls, jint va, jint len)
++{
++    len = len < 0 ? 0 : len > 4096 ? 4096 : len;
++    jint v[4096];
++    for (jint i = 0; i < len; i++) {
++        v[i] = nc_memedit_peek((uint32_t)va + (uint32_t)i);
++    }
++    jintArray a = (*env)->NewIntArray(env, len);
++    if (a) {
++        (*env)->SetIntArrayRegion(env, a, 0, len, v);
++    }
++    return a;
++}
++
++FN(jboolean, poke)(JNIEnv *env, jclass cls, jint va, jbyteArray bytes)
++{
++    uint8_t b[64];
++    const jsize n = (*env)->GetArrayLength(env, bytes);
++    if (n <= 0 || n > (jsize)sizeof(b)) {
++        return JNI_FALSE;
++    }
++    (*env)->GetByteArrayRegion(env, bytes, 0, n, (jbyte *)b);
++    return nc_memedit_poke((uint32_t)va, b, (unsigned)n);
++}
++
++/* The cheats that are on, in order: NcUserCheat's words, one after the other. */
++FN(void, setCheats)(JNIEnv *env, jclass cls, jintArray words)
++{
++    const jsize n = (*env)->GetArrayLength(env, words) / (jsize)NC_UCHEAT_WORDS;
++    NcUserCheat *c = calloc((size_t)n + 1, sizeof(*c));
++    if (!c) {
++        return;
++    }
++    (*env)->GetIntArrayRegion(env, words, 0, n * (jsize)NC_UCHEAT_WORDS, (jint *)c);
++    nc_ucheats_set(c, (unsigned)n);
++    free(c);
++}
++
++FN(void, setFastForward)(JNIEnv *env, jclass cls, jint percent, jboolean muted)
++{
++    nc_ffwd_set(percent < 0 ? 100 : (unsigned)percent, muted);
++}
+diff --git a/native/cmake/app.cmake b/native/cmake/app.cmake
+index 35877b3..0156276 100644
+--- a/native/cmake/app.cmake
++++ b/native/cmake/app.cmake
+@@ -33,6 +33,7 @@ add_subdirectory("${NC_SDL3}" sdl3 EXCLUDE_FROM_ALL)
+ 
+ add_library(hakuxcore SHARED
+   "${CMAKE_CURRENT_SOURCE_DIR}/app/app_main.c"
++  "${CMAKE_CURRENT_SOURCE_DIR}/app/cheats_jni.c"
+   "${CMAKE_CURRENT_SOURCE_DIR}/app/present.c"
+   "${CMAKE_CURRENT_SOURCE_DIR}/app/vsync.c"
+   "${CMAKE_CURRENT_SOURCE_DIR}/app/vklayer.c"
+diff --git a/native/core/ffwd.c b/native/core/ffwd.c
+new file mode 100644
+index 0000000..38b9e8b
+--- /dev/null
++++ b/native/core/ffwd.c
+@@ -0,0 +1,60 @@
++/*
++ * hakuX native core — fast-forward (ffwd.h).
++ *
++ * The guest's clocks follow the host's; at each vblank they skip ahead by
++ * what the speed adds to the guest time since the last one (pauses aren't in
++ * it). The steps are one fast vblank long and only ever forward.
++ */
++#include "native/core/ffwd.h"
++
++#include "native/core/nc.h"
++#include "native/cpu/cpu.h"
++#include "native/dev/dev.h"
++#include "native/kernel/kernel.h"
++
++/* A longer time between two looks (a savestate loaded): not multiplied. */
++#define GAP_MAX_NS 250000000ull
++
++static uint32_t g_want = 100, g_now = 100;
++static bool g_muted;
++
++void nc_ffwd_set(unsigned percent, bool muted)
++{
++    __atomic_store_n(&g_muted, muted, __ATOMIC_RELAXED);
++    __atomic_store_n(&g_want, percent < 100 ? 100 : percent > 400 ? 400 : percent, __ATOMIC_RELEASE);
++}
++
++uint32_t nc_ffwd_percent(void)
++{
++    return __atomic_load_n(&g_now, __ATOMIC_RELAXED);
++}
++
++bool nc_ffwd_muted(void)
++{
++    return __atomic_load_n(&g_muted, __ATOMIC_RELAXED);
++}
++
++void nc_ffwd_poll(struct NcCpu *cpu)
++{
++    static uint64_t last_ns, last_cycles;       /* the guest's, after the last skip */
++    const uint32_t want = __atomic_load_n(&g_want, __ATOMIC_ACQUIRE), pct = nc_ffwd_percent();
++    if (want == 100 && pct == 100) {
++        return;
++    }
++    if (pct > 100) {
++        nc_ke_time_stale();
++        const uint64_t ns = nc_ke_now_ns() - last_ns, cycles = nc_cpu_guest_cycles(cpu) - last_cycles;
++        if (ns <= GAP_MAX_NS) {
++            nc_ke_time_skip(ns * (pct - 100) / 100);
++            nc_cpu_cycle_offset_add(cpu, 0 - cycles * (pct - 100) / 100);
++        }
++    }
++    if (want != pct) {
++        __atomic_store_n(&g_now, want, __ATOMIC_RELEASE);
++        nc_dev_nv2a_speed_changed();
++        nc_log("hakuX-native", "fast-forward: %u%%", want);
++    }
++    nc_ke_time_stale();
++    last_ns = nc_ke_now_ns();
++    last_cycles = nc_cpu_guest_cycles(cpu);
++}
+diff --git a/native/core/ffwd.h b/native/core/ffwd.h
+new file mode 100644
+index 0000000..1b39aa8
+--- /dev/null
++++ b/native/core/ffwd.h
+@@ -0,0 +1,34 @@
++/*
++ * hakuX native core — fast-forward (the on-screen overlay's button).
++ *
++ * The console's vblank comes that much more often, its clocks (the kernel's
++ * time, RDTSC) go that much faster, and its sound is made and taken that much
++ * faster: games that count vblanks and games that read a clock both speed
++ * up, as far as the device keeps up.
++ */
++#ifndef NATIVE_CORE_FFWD_H
++#define NATIVE_CORE_FFWD_H
++
++#include <stdbool.h>
++#include <stdint.h>
++
++#ifdef __cplusplus
++extern "C" {
++#endif
++
++struct NcCpu;
++
++/* The speed in percent (100: normal, up to 400), from the next vblank on;
++ * any thread. muted: no sound while it is fast. */
++void nc_ffwd_set(unsigned percent, bool muted);
++/* The speed the console runs at now, in percent: 100 to 400. */
++uint32_t nc_ffwd_percent(void);
++bool nc_ffwd_muted(void);
++/* The guest CPU's thread, once a vblank: its clocks moved ahead. */
++void nc_ffwd_poll(struct NcCpu *cpu);
++
++#ifdef __cplusplus
++}
++#endif
++
++#endif
+diff --git a/native/core/memedit.c b/native/core/memedit.c
+new file mode 100644
+index 0000000..34371d2
+--- /dev/null
++++ b/native/core/memedit.c
+@@ -0,0 +1,85 @@
++/*
++ * hakuX native core — the memory editor (memedit.h).
++ */
++#include "native/core/memedit.h"
++
++#include <pthread.h>
++
++#define WAITING_MAX 4096
++
++static const NcVm *g_vm;
++static pthread_mutex_t g_mu = PTHREAD_MUTEX_INITIALIZER;
++static struct { uint32_t va; uint8_t v; } g_w[WAITING_MAX];     /* in the order asked */
++static unsigned g_n;
++
++void nc_memedit_bind(const NcVm *vm)
++{
++    __atomic_store_n(&g_vm, vm, __ATOMIC_RELEASE);
++}
++
++const NcVm *nc_memedit_vm(void)
++{
++    return __atomic_load_n(&g_vm, __ATOMIC_ACQUIRE);
++}
++
++uint32_t nc_memedit_va(const NcVm *vm, uint32_t pa)
++{
++    const uint32_t v = vm->rmap[pa / NC_PAGE];
++    return v ? (v & ~(NC_PAGE - 1)) | (pa & (NC_PAGE - 1)) : NC_CONTIG_WINDOW | pa;
++}
++
++static uint32_t phys(const NcVm *vm, uint32_t va)
++{
++    const uint32_t pa = vm ? nc_vm_phys(vm, va) : UINT32_MAX;
++    return pa < (vm ? vm->ram_size : 0) ? pa : UINT32_MAX;
++}
++
++int nc_memedit_peek(uint32_t va)
++{
++    const NcVm *vm = nc_memedit_vm();
++    const uint32_t pa = phys(vm, va);
++    if (pa == UINT32_MAX) {
++        return -1;
++    }
++    int v = vm->phys[pa];
++    pthread_mutex_lock(&g_mu);
++    for (unsigned i = g_n; i-- > 0;) {
++        if (g_w[i].va == va) {
++            v = g_w[i].v;
++            break;
++        }
++    }
++    pthread_mutex_unlock(&g_mu);
++    return v;
++}
++
++bool nc_memedit_poke(uint32_t va, const uint8_t *b, unsigned n)
++{
++    const NcVm *vm = nc_memedit_vm();
++    for (unsigned i = 0; i < n; i++) {
++        if (phys(vm, va + i) == UINT32_MAX) {
++            return false;
++        }
++    }
++    pthread_mutex_lock(&g_mu);
++    const bool ok = g_n + n <= WAITING_MAX;
++    for (unsigned i = 0; ok && i < n; i++) {
++        g_w[g_n].va = va + i;
++        g_w[g_n++].v = b[i];
++    }
++    pthread_mutex_unlock(&g_mu);
++    return ok;
++}
++
++void nc_memedit_poll(const NcCheatMem *m)
++{
++    if (!__atomic_load_n(&g_n, __ATOMIC_RELAXED)) {
++        return;
++    }
++    pthread_mutex_lock(&g_mu);
++    for (unsigned i = 0; i < g_n; i++) {
++        m->write(m->opaque, g_w[i].va, &g_w[i].v, 1);
++    }
++    g_n = 0;
++    pthread_mutex_unlock(&g_mu);
++}
+diff --git a/native/core/memedit.h b/native/core/memedit.h
+new file mode 100644
+index 0000000..66e7c61
+--- /dev/null
++++ b/native/core/memedit.h
+@@ -0,0 +1,35 @@
++/*
++ * hakuX native core — the guest's memory for the in-game menu's Cheats: the
++ * memory editor's reads and writes, and RAM for the search. The menu's
++ * thread calls these while the emulation is paused; a write waits for the
++ * guest CPU's next vblank (its code translations and the GPU's view of the
++ * memory are its to update), and reads show it meanwhile.
++ */
++#ifndef NATIVE_CORE_MEMEDIT_H
++#define NATIVE_CORE_MEMEDIT_H
++
++#include "native/core/cheats.h"
++#include "native/core/vm.h"
++
++#ifdef __cplusplus
++extern "C" {
++#endif
++
++void nc_memedit_bind(const NcVm *vm);
++/* The guest's memory, NULL before a game runs. */
++const NcVm *nc_memedit_vm(void);
++/* A physical address's virtual one: the title's mapping, else its place in
++ * the contiguous window. */
++uint32_t nc_memedit_va(const NcVm *vm, uint32_t pa);
++/* The byte at va, writes still waiting included; -1: nothing there. */
++int nc_memedit_peek(uint32_t va);
++/* n bytes to va; false: not mapped, or too many writes waiting. */
++bool nc_memedit_poke(uint32_t va, const uint8_t *b, unsigned n);
++/* The guest CPU's thread, once a vblank. */
++void nc_memedit_poll(const NcCheatMem *m);
++
++#ifdef __cplusplus
++}
++#endif
++
++#endif
+diff --git a/native/core/mods.c b/native/core/mods.c
+index b9ef80c..b00dde6 100644
+--- a/native/core/mods.c
++++ b/native/core/mods.c
+@@ -4,7 +4,10 @@
+ #include "native/core/mods.h"
+ 
+ #include "native/core/cheats.h"
++#include "native/core/ffwd.h"
++#include "native/core/memedit.h"
+ #include "native/core/memscan.h"
++#include "native/core/usercheats.h"
+ #include "native/cpu/cpu.h"
+ #include "native/dev/dev.h"
+ #include "native/kernel/kernel.h"
+@@ -600,6 +603,7 @@ void nc_mods_bind(NcVm *vm, NcCpu *cpu, const HleXbeInfo *xbe)
+ {
+     g_vm = vm;
+     g_cpu = cpu;
++    nc_memedit_bind(vm);
+     g_base = xbe->base;
+     g_nexec = 0;
+     for (unsigned i = 0; i < xbe->nsections && i < HLE_XBE_MAX_SECTIONS; i++) {
+@@ -621,11 +625,14 @@ void nc_mods_poll(void)
+         return;
+     }
+     g_vblank = v;
++    nc_ffwd_poll(g_cpu);
+     nc_memscan_poll(g_vm);              /* debug.hakux.memscan */
++    static const NcCheatMem mem = {NULL, mem_read, mem_write};
++    nc_memedit_poll(&mem);              /* the memory editor's writes */
++    nc_ucheats_run(&mem, nc_ke_now_ns() / 1000000);
+     if (!nc_cheat_count()) {
+         return;
+     }
+-    static const NcCheatMem mem = {NULL, mem_read, mem_write};
+     nc_cheats_run(&mem);
+     for (unsigned i = 0; i < nc_cheat_count(); i++) {
+         if (!g_logged[i] && nc_cheat_misses((int)i)) {
+diff --git a/native/core/search.c b/native/core/search.c
+new file mode 100644
+index 0000000..c0ef4f9
+--- /dev/null
++++ b/native/core/search.c
+@@ -0,0 +1,228 @@
++/*
++ * hakuX native core — the cheat search (search.h).
++ *
++ * A bit per item says it is still a match. A pass goes through the bitmap a
++ * word at a time, so later ones touch little of RAM.
++ */
++#include "native/core/search.h"
++
++#include <math.h>
++#include <stdlib.h>
++#include <string.h>
++
++#define PAGE 4096u
++
++static struct {
++    uint8_t *prev;              /* RAM at the last pass */
++    uint64_t *left;             /* a bit per item */
++    uint32_t size, units, count;
++    int item;
++    bool be;
++} g;
++
++static const uint8_t k_bits[NC_ITEMS] = {1, 2, 4, 8, 16, 32, 32};
++
++unsigned nc_item_bits(int item)
++{
++    return item >= 0 && item < NC_ITEMS ? k_bits[item] : 0;
++}
++
++uint32_t nc_item_load(const uint8_t *p, int item, bool be, uint8_t mask)
++{
++    switch (item) {
++    case NC_ITEM_16:
++        return be ? (uint32_t)p[0] << 8 | p[1] : (uint32_t)p[1] << 8 | p[0];
++    case NC_ITEM_32:
++    case NC_ITEM_F32: {
++        uint32_t v;
++        memcpy(&v, p, 4);               /* the hosts are little-endian, as the Xbox */
++        return be ? __builtin_bswap32(v) : v;
++    }
++    case NC_ITEM_8:
++        return p[0];
++    default:
++        return mask ? (uint32_t)(p[0] & mask) >> __builtin_ctz(mask) : 0;
++    }
++}
++
++/* Item u: its first byte and its bits there. */
++static uint32_t locate(uint32_t u, uint8_t *mask)
++{
++    const unsigned bits = k_bits[g.item];
++    if (bits >= 8) {
++        *mask = 0xFF;
++        return u * (bits / 8);
++    }
++    const unsigned per = 8 / bits;
++    *mask = (uint8_t)(((1u << bits) - 1) << (u % per * bits));
++    return u / per;
++}
++
++void nc_search_end(void)
++{
++    free(g.prev);
++    free(g.left);
++    memset(&g, 0, sizeof(g));
++}
++
++bool nc_search_start(const uint8_t *ram, uint32_t size, const uint8_t *pages, int item, bool be)
++{
++    nc_search_end();
++    if (item < 0 || item >= NC_ITEMS || !size || size % PAGE) {
++        return false;
++    }
++    const uint32_t units = (uint32_t)((uint64_t)size * 8 / k_bits[item]);
++    g.prev = malloc(size);
++    g.left = calloc((units + 63) / 64, sizeof(*g.left));
++    if (!g.prev || !g.left) {
++        nc_search_end();
++        return false;
++    }
++    memcpy(g.prev, ram, size);
++    g.size = size;
++    g.units = units;
++    g.item = item;
++    g.be = be;
++    /* a page's items fill whole words at every size */
++    const uint32_t words = PAGE * 8 / k_bits[item] / 64, per = PAGE * 8 / k_bits[item];
++    for (uint32_t p = 0; p < size / PAGE; p++) {
++        if (!pages || pages[p]) {
++            memset(g.left + (size_t)p * words, 0xFF, words * sizeof(*g.left));
++            g.count += per;
++        }
++    }
++    return true;
++}
++
++static float as_float(uint32_t v)
++{
++    float f;
++    memcpy(&f, &v, 4);
++    return f;
++}
++
++/* Equal enough for a value typed in decimal, or a sum of floats. */
++static bool near(float a, float b)
++{
++    return fabsf(a - b) <= 0.001f + fabsf(b) * 1e-5f;
++}
++
++static inline bool keep_float(int op, uint32_t c, uint32_t p, uint32_t v)
++{
++    const float cur = as_float(c), prev = as_float(p), x = as_float(v);
++    if (!isfinite(cur) || !isfinite(prev)) {
++        return false;                   /* not a float the game counts with */
++    }
++    switch (op) {
++    case NC_SEARCH_EXACT: return near(cur, x);
++    case NC_SEARCH_LT: return cur < prev;
++    case NC_SEARCH_LTE: return cur <= prev;
++    case NC_SEARCH_GT: return cur > prev;
++    case NC_SEARCH_GTE: return cur >= prev;
++    case NC_SEARCH_EQ: return cur == prev;
++    case NC_SEARCH_NEQ: return cur != prev;
++    case NC_SEARCH_EQPLUS: return near(cur, prev + x);
++    default: return near(cur, prev - x);
++    }
++}
++
++static inline bool keep_int(int op, uint32_t cur, uint32_t prev, uint32_t v, uint32_t max)
++{
++    switch (op) {
++    case NC_SEARCH_EXACT: return cur == v;
++    case NC_SEARCH_LT: return cur < prev;
++    case NC_SEARCH_LTE: return cur <= prev;
++    case NC_SEARCH_GT: return cur > prev;
++    case NC_SEARCH_GTE: return cur >= prev;
++    case NC_SEARCH_EQ: return cur == prev;
++    case NC_SEARCH_NEQ: return cur != prev;
++    case NC_SEARCH_EQPLUS: return cur == ((prev + v) & max);
++    default: return cur == ((prev - v) & max);
++    }
++}
++
++uint32_t nc_search_run(const uint8_t *ram, int op, uint32_t value)
++{
++    if (!g.left || op < 0 || op >= NC_SEARCH_OPS) {
++        return 0;
++    }
++    const unsigned bits = k_bits[g.item];
++    const uint32_t max = bits == 32 ? 0xFFFFFFFFu : (1u << bits) - 1;
++    const bool f = g.item == NC_ITEM_F32;
++    uint32_t count = 0;
++    for (uint32_t w = 0; w < (g.units + 63) / 64; w++) {
++        uint64_t in = g.left[w], out = 0;
++        if (!in) {
++            continue;
++        }
++        /* most of RAM hasn't changed since: its words in one go */
++        const uint32_t bytes = 64 * bits / 8;
++        if (op != NC_SEARCH_EXACT && !memcmp(ram + (size_t)w * bytes, g.prev + (size_t)w * bytes, bytes)) {
++            if (op == NC_SEARCH_LT || op == NC_SEARCH_GT || op == NC_SEARCH_NEQ) {
++                g.left[w] = 0;
++                continue;
++            }
++            if (!f && (op == NC_SEARCH_LTE || op == NC_SEARCH_GTE || op == NC_SEARCH_EQ)) {
++                count += (uint32_t)__builtin_popcountll(in);
++                continue;
++            }
++        }
++        while (in) {
++            const unsigned b = (unsigned)__builtin_ctzll(in);
++            in &= in - 1;
++            uint8_t mask;
++            const uint32_t at = locate(w * 64 + b, &mask);
++            const uint32_t cur = nc_item_load(ram + at, g.item, g.be, mask);
++            const uint32_t prev = nc_item_load(g.prev + at, g.item, g.be, mask);
++            if (f ? keep_float(op, cur, prev, value) : keep_int(op, cur, prev, value, max)) {
++                out |= 1ull << b;
++            }
++        }
++        g.left[w] = out;
++        count += (uint32_t)__builtin_popcountll(out);
++    }
++    memcpy(g.prev, ram, g.size);
++    g.count = count;
++    return count;
++}
++
++bool nc_search_active(int *item, bool *be, uint32_t *count)
++{
++    *item = g.item;
++    *be = g.be;
++    *count = g.count;
++    return g.left != NULL;
++}
++
++unsigned nc_search_page(const uint8_t *ram, uint32_t first, NcMatch *out, unsigned max)
++{
++    unsigned n = 0;
++    uint32_t seen = 0;
++    for (uint32_t w = 0; g.left && w < (g.units + 63) / 64 && n < max; w++) {
++        uint64_t in = g.left[w];
++        const uint32_t have = (uint32_t)__builtin_popcountll(in);
++        if (seen + have <= first) {
++            seen += have;
++            continue;
++        }
++        for (; in && n < max; in &= in - 1) {
++            if (seen++ < first) {
++                continue;
++            }
++            NcMatch *m = &out[n++];
++            m->unit = w * 64 + (unsigned)__builtin_ctzll(in);
++            m->pa = locate(m->unit, &m->mask);
++            m->prev = nc_item_load(g.prev + m->pa, g.item, g.be, m->mask);
++            m->cur = nc_item_load(ram + m->pa, g.item, g.be, m->mask);
++        }
++    }
++    return n;
++}
++
++void nc_search_delete(uint32_t unit)
++{
++    if (g.left && unit < g.units && g.left[unit / 64] >> (unit % 64) & 1) {
++        g.left[unit / 64] &= ~(1ull << (unit % 64));
++        g.count--;
++    }
++}
+diff --git a/native/core/search.h b/native/core/search.h
+new file mode 100644
+index 0000000..f3624c5
+--- /dev/null
++++ b/native/core/search.h
+@@ -0,0 +1,60 @@
++/*
++ * hakuX native core — the cheat search (the in-game menu's Cheats, "Start or
++ * Continue Cheat Search"): RetroArch's, over the guest's physical RAM.
++ *
++ * A search starts with every item of its size (1, 2, 4, 8, 16 or 32 bits, or
++ * a float) and a copy of RAM; each pass keeps the items whose value now
++ * compares as asked, to a value or to the one at the pass before, and takes
++ * a new copy. Pure C (tests/hle/test_search.c); one caller at a time, the
++ * emulation paused (the menu is open).
++ */
++#ifndef NATIVE_CORE_SEARCH_H
++#define NATIVE_CORE_SEARCH_H
++
++#include <stdbool.h>
++#include <stdint.h>
++
++#ifdef __cplusplus
++extern "C" {
++#endif
++
++/* An item's size: RetroArch's cheat_memory_search_size numbers, and a
++ * 32-bit float (Xbox games keep health and timers in floats). */
++enum { NC_ITEM_1, NC_ITEM_2, NC_ITEM_4, NC_ITEM_8, NC_ITEM_16, NC_ITEM_32, NC_ITEM_F32, NC_ITEMS };
++
++enum {
++    NC_SEARCH_EXACT,            /* the value */
++    NC_SEARCH_LT, NC_SEARCH_LTE, NC_SEARCH_GT, NC_SEARCH_GTE, NC_SEARCH_EQ, NC_SEARCH_NEQ, /* than before */
++    NC_SEARCH_EQPLUS,           /* before + the value */
++    NC_SEARCH_EQMINUS,          /* before - the value */
++    NC_SEARCH_OPS
++};
++
++typedef struct NcMatch {
++    uint32_t unit;              /* the item's number: nc_search_delete */
++    uint32_t pa;                /* its first byte in RAM */
++    uint8_t mask;               /* its bits in that byte (sizes under 8 bits), else 0xFF */
++    uint32_t prev, cur;         /* at the last pass, and now (a float's bits) */
++} NcMatch;
++
++/* An item's bits and value: as stored at p (mask: a size under 8 bits). */
++unsigned nc_item_bits(int item);
++uint32_t nc_item_load(const uint8_t *p, int item, bool big_endian, uint8_t mask);
++
++/* Starts again over size bytes of RAM; pages: nonzero for each 4 KiB page to
++ * look in (NULL: all). False without memory for it. */
++bool nc_search_start(const uint8_t *ram, uint32_t size, const uint8_t *pages, int item, bool big_endian);
++/* A pass: the items left. */
++uint32_t nc_search_run(const uint8_t *ram, int op, uint32_t value);
++bool nc_search_active(int *item, bool *big_endian, uint32_t *count);
++/* Up to max matches from the first-th on. */
++unsigned nc_search_page(const uint8_t *ram, uint32_t first, NcMatch *out, unsigned max);
++void nc_search_delete(uint32_t unit);
++/* Its memory given back. */
++void nc_search_end(void);
++
++#ifdef __cplusplus
++}
++#endif
++
++#endif
+diff --git a/native/core/usercheats.c b/native/core/usercheats.c
+new file mode 100644
+index 0000000..401f33c
+--- /dev/null
++++ b/native/core/usercheats.c
+@@ -0,0 +1,212 @@
++/*
++ * hakuX native core — the player's own cheats (usercheats.h).
++ */
++#include "native/core/usercheats.h"
++
++#include "native/core/search.h"
++
++#include <pthread.h>
++#include <string.h>
++
++#define PLAYERS 4
++/* RetroArch's: a game still starting or loading doesn't rumble */
++#define RUMBLE_AFTER 300
++/* a run of writes each vblank, at most */
++#define REPEAT_MAX 65536u
++#define MIN(a, b) ((a) < (b) ? (a) : (b))
++
++static pthread_mutex_t g_mu = PTHREAD_MUTEX_INITIALIZER;
++static NcUserCheat g_c[NC_UCHEATS_MAX];
++static struct { uint32_t prev; unsigned seen; } g_r[NC_UCHEATS_MAX];
++static unsigned g_n;
++static struct { uint16_t l, r; uint64_t l_till, r_till; } g_motor[PLAYERS];
++
++void nc_ucheats_set(const NcUserCheat *c, unsigned n)
++{
++    n = n > NC_UCHEATS_MAX ? NC_UCHEATS_MAX : n;
++    pthread_mutex_lock(&g_mu);
++    if (n) {
++        memcpy(g_c, c, n * sizeof(*c));
++    }
++    memset(g_r, 0, sizeof(g_r));
++    g_n = n;
++    pthread_mutex_unlock(&g_mu);
++}
++
++static bool load(const NcCheatMem *m, const NcUserCheat *c, uint32_t va, uint8_t mask, uint32_t *v)
++{
++    uint8_t b[4];
++    const unsigned bits = nc_item_bits((int)c->item);
++    if (!bits || !m->read(m->opaque, va, b, bits < 8 ? 1 : bits / 8)) {
++        return false;
++    }
++    *v = nc_item_load(b, (int)c->item, c->big_endian != 0, mask);
++    return true;
++}
++
++/* The bytes written (0 too when it holds v already). */
++static unsigned store(const NcCheatMem *m, const NcUserCheat *c, uint32_t va, uint8_t mask, uint32_t v)
++{
++    const unsigned bits = nc_item_bits((int)c->item), n = bits < 8 ? 1 : bits / 8;
++    uint8_t old[4], b[4];
++    if (!m->read(m->opaque, va, old, n)) {
++        return 0;
++    }
++    if (bits < 8) {
++        b[0] = mask ? (uint8_t)((old[0] & ~mask) | ((v << __builtin_ctz(mask)) & mask)) : old[0];
++    } else {
++        for (unsigned i = 0; i < n; i++) {
++            b[i] = (uint8_t)(v >> 8 * (c->big_endian ? n - 1 - i : i));
++        }
++    }
++    return memcmp(old, b, n) && m->write(m->opaque, va, b, n) ? n : 0;
++}
++
++static float as_float(uint32_t v)
++{
++    float f;
++    memcpy(&f, &v, 4);
++    return f;
++}
++
++static uint32_t of_float(float f)
++{
++    uint32_t v;
++    memcpy(&v, &f, 4);
++    return v;
++}
++
++/* a + b or a - b, in the item's kind (integers wrap at its size). */
++static uint32_t sum(const NcUserCheat *c, uint32_t a, uint32_t b, bool minus)
++{
++    if (c->item == NC_ITEM_F32) {
++        return of_float(minus ? as_float(a) - as_float(b) : as_float(a) + as_float(b));
++    }
++    const unsigned bits = nc_item_bits((int)c->item);
++    return (minus ? a - b : a + b) & (bits == 32 ? 0xFFFFFFFFu : (1u << bits) - 1);
++}
++
++/* -1, 0, 1 as a is under, at or over b. */
++static int order(const NcUserCheat *c, uint32_t a, uint32_t b)
++{
++    if (c->item == NC_ITEM_F32) {
++        const float x = as_float(a), y = as_float(b);
++        return x < y ? -1 : x > y;
++    }
++    return a < b ? -1 : a > b;
++}
++
++static void rumble(unsigned i, const NcUserCheat *c, uint32_t cur, uint64_t now)
++{
++    const uint32_t prev = g_r[i].prev;
++    g_r[i].prev = cur;
++    if (g_r[i].seen < RUMBLE_AFTER) {
++        g_r[i].seen++;
++        return;
++    }
++    const int o = order(c, cur, prev), x = order(c, cur, c->rumble_value);
++    bool on = false;
++    switch (c->rumble) {
++    case NC_UR_CHANGES: on = o != 0; break;
++    case NC_UR_SAME: on = o == 0; break;
++    case NC_UR_UP: on = o > 0; break;
++    case NC_UR_DOWN: on = o < 0; break;
++    case NC_UR_EQ: on = x == 0; break;
++    case NC_UR_NEQ: on = x != 0; break;
++    case NC_UR_LT: on = x < 0; break;
++    case NC_UR_GT: on = x > 0; break;
++    case NC_UR_UP_BY: on = cur == sum(c, prev, c->rumble_value, false); break;
++    case NC_UR_DOWN_BY: on = cur == sum(c, prev, c->rumble_value, true); break;
++    default: break;
++    }
++    for (unsigned p = 0; on && p < PLAYERS; p++) {
++        if (c->rumble_port == p || c->rumble_port >= PLAYERS) {
++            g_motor[p].l = (uint16_t)c->strength1;
++            g_motor[p].l_till = now + c->ms1;
++            g_motor[p].r = (uint16_t)c->strength2;
++            g_motor[p].r_till = now + c->ms2;
++        }
++    }
++}
++
++/* The next address: add items further, under 8 bits through the byte's. */
++static void advance(const NcUserCheat *c, uint32_t *va, uint8_t *mask)
++{
++    const unsigned bits = nc_item_bits((int)c->item);
++    if (bits >= 8) {
++        *va += c->add_va * (bits / 8);
++        return;
++    }
++    if (!*mask) {
++        return;
++    }
++    const unsigned at = (unsigned)__builtin_ctz(*mask) / bits, per = 8 / bits;
++    const uint64_t to = (uint64_t)at + c->add_va;
++    *va += (uint32_t)(to / per);
++    *mask = (uint8_t)(((1u << bits) - 1) << (to % per * bits));
++}
++
++unsigned nc_ucheats_run(const NcCheatMem *m, uint64_t now_ms)
++{
++    /* the table being replaced: next vblank */
++    if (!__atomic_load_n(&g_n, __ATOMIC_RELAXED) || pthread_mutex_trylock(&g_mu) != 0) {
++        return 0;
++    }
++    unsigned wrote = 0;
++    bool run = true;
++    for (unsigned i = 0; i < g_n; i++) {
++        const NcUserCheat *c = &g_c[i];
++        uint32_t cur, va = c->va, v = c->value;
++        uint8_t mask = (uint8_t)c->mask;
++        const bool here = load(m, c, va, mask, &cur);
++        if (here && c->rumble) {
++            rumble(i, c, cur, now_ms);
++        }
++        if (!run) {
++            run = true;                 /* the one skipped */
++            continue;
++        }
++        if (!here) {
++            run = c->type < NC_UC_NEXT_EQ;  /* nothing there yet: a comparison doesn't hold */
++            continue;
++        }
++        const int o = order(c, c->value, cur);
++        switch (c->type) {
++        case NC_UC_NEXT_EQ: run = o == 0; break;
++        case NC_UC_NEXT_NEQ: run = o != 0; break;
++        case NC_UC_NEXT_LT: run = o < 0; break;
++        case NC_UC_NEXT_GT: run = o > 0; break;
++        case NC_UC_SET:
++        case NC_UC_ADD:
++        case NC_UC_SUB:
++            for (uint32_t k = 0; k < (c->repeat ? MIN(c->repeat, REPEAT_MAX) : 1); k++) {
++                if (k) {
++                    advance(c, &va, &mask);
++                    v = sum(c, v, c->add_value, false);
++                }
++                if (c->type == NC_UC_SET) {
++                    wrote += store(m, c, va, mask, v);
++                } else if (load(m, c, va, mask, &cur)) {
++                    wrote += store(m, c, va, mask, sum(c, cur, v, c->type == NC_UC_SUB));
++                }
++            }
++            break;
++        default:
++            break;
++        }
++    }
++    pthread_mutex_unlock(&g_mu);
++    return wrote;
++}
++
++uint32_t nc_ucheats_rumble(unsigned player, uint64_t now_ms)
++{
++    if (player >= PLAYERS) {
++        return 0;
++    }
++    pthread_mutex_lock(&g_mu);
++    const uint32_t l = now_ms < g_motor[player].l_till ? g_motor[player].l : 0;
++    const uint32_t r = now_ms < g_motor[player].r_till ? g_motor[player].r : 0;
++    pthread_mutex_unlock(&g_mu);
++    return l << 16 | r;
++}
+diff --git a/native/core/usercheats.h b/native/core/usercheats.h
+new file mode 100644
+index 0000000..4781003
+--- /dev/null
++++ b/native/core/usercheats.h
+@@ -0,0 +1,53 @@
++/*
++ * hakuX native core — the cheats the player makes in the game (the in-game
++ * menu's Cheats), as RetroArch's "RetroArch" handler runs its own: a value
++ * written, raised or lowered at an address every frame, over a run of
++ * addresses if asked, or a comparison that lets the next cheat run; and
++ * rumble when a value changes.
++ *
++ * The table comes whole from any thread (nc_ucheats_set); the guest CPU's
++ * thread runs it once a vblank, beside the shipped cheats (cheats.h). Pure C
++ * (tests/hle/test_search.c).
++ */
++#ifndef NATIVE_CORE_USERCHEATS_H
++#define NATIVE_CORE_USERCHEATS_H
++
++#include "native/core/cheats.h"
++
++#ifdef __cplusplus
++extern "C" {
++#endif
++
++#define NC_UCHEATS_MAX 1000
++
++/* RetroArch's cheat_type and rumble_type numbers. */
++enum { NC_UC_OFF, NC_UC_SET, NC_UC_ADD, NC_UC_SUB, NC_UC_NEXT_EQ, NC_UC_NEXT_NEQ, NC_UC_NEXT_LT, NC_UC_NEXT_GT };
++enum {
++    NC_UR_OFF, NC_UR_CHANGES, NC_UR_SAME, NC_UR_UP, NC_UR_DOWN, NC_UR_EQ, NC_UR_NEQ, NC_UR_LT, NC_UR_GT,
++    NC_UR_UP_BY, NC_UR_DOWN_BY
++};
++
++typedef struct NcUserCheat {
++    uint32_t item;                      /* search.h NC_ITEM_* */
++    uint32_t type;                      /* NC_UC_* */
++    uint32_t big_endian;
++    uint32_t mask;                      /* sizes under 8 bits: the bits in the byte */
++    uint32_t va, value;                 /* the value: a float's bits for NC_ITEM_F32 */
++    uint32_t repeat, add_va, add_value; /* times; items further, value more each time */
++    uint32_t rumble, rumble_value, rumble_port; /* port: player - 1, 4 and up: all */
++    uint32_t strength1, ms1, strength2, ms2;
++} NcUserCheat;
++
++#define NC_UCHEAT_WORDS (sizeof(NcUserCheat) / 4)
++
++void nc_ucheats_set(const NcUserCheat *c, unsigned n);
++/* Runs them: the bytes written. now_ms: a clock for the rumble. */
++unsigned nc_ucheats_run(const NcCheatMem *m, uint64_t now_ms);
++/* What they rumble player (0-3) with now: left << 16 | right. */
++uint32_t nc_ucheats_rumble(unsigned player, uint64_t now_ms);
++
++#ifdef __cplusplus
++}
++#endif
++
++#endif
+diff --git a/native/dev/aci.c b/native/dev/aci.c
+index 040cfcd..3c9ca8a 100644
+--- a/native/dev/aci.c
++++ b/native/dev/aci.c
+@@ -12,6 +12,7 @@
+  * and does not here.
+  */
+ #include "native/dev/dev.h"
++#include "native/core/ffwd.h"
+ #include "native/core/irq.h"
+ #include "native/core/mmio.h"
+ #include "native/core/vm.h"
+@@ -438,7 +439,7 @@ static void *pcm_thread(void *arg)
+             nc_pause_wait();                /* the emulation paused: no samples played */
+             clock_gettime(CLOCK_MONOTONIC, &next);
+         }
+-        next.tv_nsec += 5000000; /* 5 ms: 240 frames */
++        next.tv_nsec += 5000000 * 100 / nc_ffwd_percent(); /* 5 ms: 240 frames */
+         if (next.tv_nsec >= 1000000000) {
+             next.tv_nsec -= 1000000000;
+             next.tv_sec++;
+diff --git a/native/dev/apu/apu.c b/native/dev/apu/apu.c
+index c013db3..a1254b8 100644
+--- a/native/dev/apu/apu.c
++++ b/native/dev/apu/apu.c
+@@ -22,6 +22,7 @@
+  * interrupt line 5, its frame thread, and its settings. */
+ 
+ #include "native/dev/apu/apu_int.h"
++#include "native/core/ffwd.h"
+ #include "native/core/mmio.h"
+ #include "native/core/vm.h"
+ #include "native/dev/dev.h"
+@@ -304,6 +305,14 @@ static void sleep_until(MCPXAPUState *d, int64_t deadline_us)
+ 
+ static void throttle(MCPXAPUState *d)
+ {
++    /* fast-forward: the frames come that much faster, and the output takes
++     * that much more at a time (out.c fill) */
++    const int pct = (int)nc_ffwd_percent();
++    const int low = d->monitor.queued_bytes_low * pct / 100;
++    const int high = MIN(d->monitor.queued_bytes_high * pct / 100,
++                         d->monitor.fifo_capacity_bytes - 2 * (int)sizeof(d->monitor.frame_buf));
++    const int64_t gp_us = GP_FRAME_US * 100 / pct, ep_us = EP_FRAME_US * 100 / pct;
++
+     /* GP frames one at a time, as the hardware runs them. The GP DSP takes
+      * DirectSound's commands once per frame while the CPU spins waiting;
+      * rendered in bursts (a whole output callback, ~43 ms, then a sleep) or
+@@ -313,7 +322,7 @@ static void throttle(MCPXAPUState *d)
+         if (d->pace_gp && d->monitor.fifo_capacity_bytes > 0) {
+             int64_t t0 = apu_host_us();
+             sleep_until(d, d->next_frame_time_us);
+-            d->next_frame_time_us += GP_FRAME_US;
++            d->next_frame_time_us += gp_us;
+             d->sleep_acc_us += apu_host_us() - t0;
+         }
+         return;
+@@ -328,7 +337,7 @@ static void throttle(MCPXAPUState *d)
+     int queued_bytes = apu_out_queued();
+ 
+     while (!apu_ld(&d->exiting) && !nc_paused() &&
+-           queued_bytes >= d->monitor.queued_bytes_high) {
++           queued_bytes >= high) {
+         apu_cond_timedwait_ms(&d->cond, &d->lock, EP_FRAME_US / 1000);
+         if (apu_ld(&d->exiting)) {
+             break;
+@@ -338,20 +347,20 @@ static void throttle(MCPXAPUState *d)
+ 
+     /* Above the low watermark, frames are paced in real time (one GP frame
+      * per GP_FRAME_US). */
+-    if (queued_bytes > d->monitor.queued_bytes_low) {
++    if (queued_bytes > low) {
+         int64_t now_us = apu_host_us();
+         if (d->next_frame_time_us == 0 ||
+-            now_us - d->next_frame_time_us > EP_FRAME_US) {
++            now_us - d->next_frame_time_us > ep_us) {
+             d->next_frame_time_us = now_us;
+         }
+         sleep_until(d, d->next_frame_time_us);
+-        d->next_frame_time_us += EP_FRAME_US - 7 * GP_FRAME_US;
++        d->next_frame_time_us += ep_us - 7 * gp_us;
+         d->pace_gp = true;
+ 
+         /* Nudge frame timing based on queue level to avoid drifting
+          * toward one of the watermarks.
+          */
+-        int mid = (d->monitor.queued_bytes_low + d->monitor.queued_bytes_high) / 2;
++        int mid = (low + high) / 2;
+         d->next_frame_time_us += (queued_bytes > mid) - (queued_bytes < mid);
+     } else {
+         d->next_frame_time_us = start_us;
+diff --git a/native/dev/apu/out.c b/native/dev/apu/out.c
+index a7c29f4..b281109 100644
+--- a/native/dev/apu/out.c
++++ b/native/dev/apu/out.c
+@@ -11,6 +11,7 @@
+  * stream again (reopen_thread).
+  */
+ #include "native/dev/apu/apu_int.h"
++#include "native/core/ffwd.h"
+ 
+ #include <aaudio/AAudio.h>
+ 
+@@ -59,6 +60,23 @@ static int pop(uint8_t *out, int bytes)
+     return n;
+ }
+ 
++/* Fast-forward: that much more of the ring in the same time, every so many
++ * samples heard (RetroArch's Audio Speedup: the pitch goes up with it), or
++ * silence (its Audio Mute). The one consumer calls it. */
++static int pop_fast(uint8_t *out, int bytes)
++{
++    static uint32_t in[4096 * 4];
++    const uint32_t pct = nc_ffwd_percent();
++    const int want = (int)MIN((uint64_t)(bytes / OUT_FRAME_BYTES) * pct / 100, sizeof(in) / sizeof(in[0]));
++    const uint32_t got = (uint32_t)pop((uint8_t *)in, want * OUT_FRAME_BYTES) / OUT_FRAME_BYTES;
++    uint32_t n = 0;
++    for (; (uint64_t)n * pct / 100 < got && n < (uint32_t)bytes / OUT_FRAME_BYTES; n++) {
++        const uint32_t v = nc_ffwd_muted() ? 0 : in[(uint64_t)n * pct / 100];
++        memcpy(out + n * OUT_FRAME_BYTES, &v, OUT_FRAME_BYTES);
++    }
++    return (int)n * OUT_FRAME_BYTES;
++}
++
+ void apu_out_stats(uint32_t *callbacks, uint32_t *short_callbacks)
+ {
+     *callbacks = apu_xchg(&g_out.callbacks, 0);
+@@ -76,7 +94,7 @@ static void fill(uint8_t *stream, int bytes)
+         memset(stream, 0, (size_t)bytes);
+         return;
+     }
+-    const int n = pop(stream, bytes);
++    const int n = nc_ffwd_percent() == 100 ? pop(stream, bytes) : pop_fast(stream, bytes);
+     apu_inc(&g_out.callbacks);
+     if (n < bytes) {
+         apu_inc(&g_out.short_callbacks);
+diff --git a/native/dev/dev.h b/native/dev/dev.h
+index 2c03704..3c3115c 100644
+--- a/native/dev/dev.h
++++ b/native/dev/dev.h
+@@ -21,6 +21,8 @@ void nc_dev_nv2a_refresh(unsigned hz);
+ void nc_dev_nv2a_display_mode(uint32_t pitch, uint32_t xfmt, unsigned hz, uint32_t fb);
+ /* A mod's vblank: n times the video mode's rate (1-4; before the title boots). */
+ void nc_dev_nv2a_vblank_multiply(unsigned n);
++/* The fast-forward's speed changed (native/core/ffwd.h): the vblank follows. */
++void nc_dev_nv2a_speed_changed(void);
+ /* A vsync of the panel the frames are shown on (host monotonic ns, the
+  * Choreographer's frame time): the vblank locks to the panel's. */
+ void nc_dev_nv2a_display_vsync(uint64_t ns);
+diff --git a/native/dev/nv2a.c b/native/dev/nv2a.c
+index a1c3a46..504981d 100644
+--- a/native/dev/nv2a.c
++++ b/native/dev/nv2a.c
+@@ -29,6 +29,7 @@
+ #include "hw/xbox/hle/host.h"
+ #include "hw/xbox/hle/pb/pbdraw.h"
+ #include "hw/xbox/hle/pb/pbmode.h"
++#include "native/core/ffwd.h"
+ #include "native/core/irq.h"
+ #include "native/core/mmio.h"
+ 
+@@ -796,7 +797,7 @@ static unsigned g_mode_hz = 60, g_vblank_mul = 1;
+ void nc_dev_nv2a_refresh(unsigned hz)
+ {
+     g_mode_hz = hz == 50 ? 50 : 60;
+-    const uint64_t f = (hz == 50 ? 20000000ull : FRAME_NS) / g_vblank_mul;
++    const uint64_t f = (hz == 50 ? 20000000ull : FRAME_NS) / g_vblank_mul * 100 / nc_ffwd_percent();
+     if (__atomic_exchange_n(&g_frame_ns, f, __ATOMIC_RELAXED) != f) {
+         nc_log("hakuX-native", "nv2a: vblank at %u Hz (the video mode%s)", g_mode_hz * g_vblank_mul,
+                g_vblank_mul > 1 ? ", a mod's rate" : "");
+@@ -817,6 +818,11 @@ void nc_dev_nv2a_vblank_multiply(unsigned n)
+     nc_dev_nv2a_refresh(g_mode_hz);
+ }
+ 
++void nc_dev_nv2a_speed_changed(void)
++{
++    nc_dev_nv2a_refresh(g_mode_hz);
++}
++
+ uint64_t hle_host_vblank_count(void)
+ {
+     return __atomic_load_n(&g_vblanks, __ATOMIC_RELAXED);
+@@ -958,7 +964,8 @@ static bool pages_get(NcRd *r, uint8_t *base, uint32_t size, uint32_t n)
+ 
+ bool nc_nv2a_state_save(NcBuf *b)
+ {
+-    const NcNv2aState st = {__atomic_load_n(&g_vblanks, __ATOMIC_RELAXED), g_frame_ns,
++    /* at the normal speed: a fast-forwarded 50 Hz frame would load as a 60 Hz one */
++    const NcNv2aState st = {__atomic_load_n(&g_vblanks, __ATOMIC_RELAXED), g_frame_ns * nc_ffwd_percent() / 100,
+                             pages_put(NULL, g_regs, NV2A_SIZE, true)};
+     nc_rec_put(b, &nc_rec_NcNv2aState, &st);
+     pages_put(b, g_regs, NV2A_SIZE, false);
+diff --git a/native/kernel/ke.c b/native/kernel/ke.c
+index 04ea925..b510975 100644
+--- a/native/kernel/ke.c
++++ b/native/kernel/ke.c
+@@ -138,6 +138,17 @@ static uint64_t time_write(bool still, uint64_t keep)
+     return out;
+ }
+ 
++void nc_ke_time_skip(uint64_t ns)
++{
++    if (g_tstill) {
++        return;
++    }
++    __atomic_fetch_add(&g_tseq, 1, __ATOMIC_ACQ_REL);
++    __atomic_store_n(&g_off, g_off - ns, __ATOMIC_RELAXED); /* may go under 0: only its sums count */
++    __atomic_fetch_add(&g_tseq, 1, __ATOMIC_RELEASE);
++    g_entry_ns = 0;
++}
++
+ void nc_ke_pause_begin(void)
+ {
+     time_write(true, 0);
+diff --git a/native/kernel/kernel.h b/native/kernel/kernel.h
+index 68d2c9f..95b4001 100644
+--- a/native/kernel/kernel.h
++++ b/native/kernel/kernel.h
+@@ -471,6 +471,9 @@ void nc_ke_time_stale(void);
+  * time stands still between the two; _end returns how long that was (ns). */
+ void nc_ke_pause_begin(void);
+ uint64_t nc_ke_pause_end(void);
++/* Fast-forward (native/core/ffwd.c), on the guest's CPU thread: the guest's
++ * time goes ns ahead at once. */
++void nc_ke_time_skip(uint64_t ns);
+ /* The guest's CPU held by the host on its own thread (hle_host_guest_hold):
+  * the guest's time goes on for the hold's first 8 ms, then stands still
+  * till its end, as through a pause, the devices going on. _begin: false if
+diff --git a/tests/hle/CMakeLists.txt b/tests/hle/CMakeLists.txt
+index d58451f..0fd50fa 100644
+--- a/tests/hle/CMakeLists.txt
++++ b/tests/hle/CMakeLists.txt
+@@ -29,6 +29,8 @@ set(HLE_PURE_SOURCES
+   ${REPO_ROOT}/hw/xbox/hle/shader/psh.c
+   ${REPO_ROOT}/hw/xbox/hle/pb/pusher.c
+   ${REPO_ROOT}/native/core/cheats.c
++  ${REPO_ROOT}/native/core/search.c
++  ${REPO_ROOT}/native/core/usercheats.c
+   ${NC_DEPS}/root/subprojects/nv2a_vsh_cpu/src/nv2a_vsh_disassembler.c
+ )
+ add_library(hle_pure STATIC ${HLE_PURE_SOURCES})
+@@ -53,6 +55,10 @@ hle_test(test_ffhw)
+ hle_test(test_psh)
+ hle_test(test_apu_hrtf)
+ hle_test(test_cheats)
++hle_test(test_search)
++if(NOT MSVC)
++  target_link_libraries(test_search m pthread)
++endif()
+ hle_test(test_vkcompat)
+ # vk/compat_map.h: the Khronos headers alone (SDL3's copy)
+ target_include_directories(test_vkcompat PRIVATE ${NC_DEPS}/SDL3/src/video/khronos)
+diff --git a/tests/hle/test_search.c b/tests/hle/test_search.c
+new file mode 100644
+index 0000000..4911f5c
+--- /dev/null
++++ b/tests/hle/test_search.c
+@@ -0,0 +1,253 @@
++/*
++ * hakuX native core — the cheat search (native/core/search.c) and the
++ * player's cheats (native/core/usercheats.c) over a fake guest memory.
++ */
++#include "hle_test.h"
++
++#include "native/core/search.h"
++#include "native/core/usercheats.h"
++
++#define SIZE 0x8000u
++#define BASE 0x10000u
++static uint8_t g_mem[SIZE];
++
++static bool rd(void *o, uint32_t va, void *buf, unsigned n)
++{
++    if (va < BASE || va + n > BASE + SIZE) {
++        return false;
++    }
++    memcpy(buf, g_mem + (va - BASE), n);
++    return true;
++}
++
++static bool wr(void *o, uint32_t va, const void *buf, unsigned n)
++{
++    if (va < BASE || va + n > BASE + SIZE) {
++        return false;
++    }
++    memcpy(g_mem + (va - BASE), buf, n);
++    return true;
++}
++
++static const NcCheatMem k_mem = {NULL, rd, wr};
++
++static void put32(uint32_t at, uint32_t v)
++{
++    memcpy(g_mem + at, &v, 4);
++}
++
++static uint32_t at32(uint32_t at)
++{
++    uint32_t v;
++    memcpy(&v, g_mem + at, 4);
++    return v;
++}
++
++static uint32_t fbits(float f)
++{
++    uint32_t v;
++    memcpy(&v, &f, 4);
++    return v;
++}
++
++/* Lives: 3, then 2, then the same, then 5: one address left. */
++static void test_search_narrows(void)
++{
++    memset(g_mem, 0, SIZE);
++    put32(0x100, 3);
++    put32(0x200, 3);
++    put32(0x5000, 3);
++    HT_CHECK(nc_search_start(g_mem, SIZE, NULL, NC_ITEM_32, false));
++    HT_EQ_U32(nc_search_run(g_mem, NC_SEARCH_EXACT, 3), 3);
++    put32(0x100, 2);
++    put32(0x200, 1);
++    HT_EQ_U32(nc_search_run(g_mem, NC_SEARCH_LT, 0), 2);
++    HT_EQ_U32(nc_search_run(g_mem, NC_SEARCH_EQ, 0), 2);
++    HT_EQ_U32(nc_search_run(g_mem, NC_SEARCH_GTE, 0), 2);
++    put32(0x100, 5);
++    put32(0x200, 2);
++    HT_EQ_U32(nc_search_run(g_mem, NC_SEARCH_EQPLUS, 3), 1);
++    NcMatch m[4];
++    HT_EQ_U32(nc_search_page(g_mem, 0, m, 4), 1);
++    HT_EQ_U32(m[0].pa, 0x100);
++    HT_EQ_U32(m[0].cur, 5);
++    nc_search_delete(m[0].unit);
++    HT_EQ_U32(nc_search_page(g_mem, 0, m, 4), 0);
++}
++
++static void test_search_ops(void)
++{
++    static const struct { int op; uint32_t v, now; bool keep; } k[] = {
++        {NC_SEARCH_LT, 0, 9, true}, {NC_SEARCH_LT, 0, 10, false}, {NC_SEARCH_LTE, 0, 10, true},
++        {NC_SEARCH_GT, 0, 11, true}, {NC_SEARCH_GT, 0, 10, false}, {NC_SEARCH_GTE, 0, 9, false},
++        {NC_SEARCH_NEQ, 0, 11, true}, {NC_SEARCH_NEQ, 0, 10, false}, {NC_SEARCH_EQ, 0, 11, false},
++        {NC_SEARCH_EQMINUS, 4, 6, true}, {NC_SEARCH_EQMINUS, 11, 255, true}, {NC_SEARCH_EQPLUS, 0, 10, true},
++        {NC_SEARCH_EQPLUS, 1, 10, false},
++    };
++    for (size_t i = 0; i < sizeof(k) / sizeof(k[0]); i++) {
++        memset(g_mem, 0, SIZE);
++        g_mem[0x321] = 10;
++        HT_CHECK(nc_search_start(g_mem, SIZE, NULL, NC_ITEM_8, false));
++        HT_EQ_U32(nc_search_run(g_mem, NC_SEARCH_EXACT, 10), 1);
++        g_mem[0x321] = (uint8_t)k[i].now;
++        HT_EQ_U32(nc_search_run(g_mem, k[i].op, k[i].v), k[i].keep);
++    }
++}
++
++static void test_search_sizes(void)
++{
++    static const uint32_t per[NC_ITEMS] = {8, 4, 2, 1, 0, 0, 0};
++    uint8_t pages[SIZE / 4096] = {0, 1};
++    for (int item = 0; item < NC_ITEMS; item++) {
++        memset(g_mem, 0, SIZE);
++        HT_CHECK(nc_search_start(g_mem, SIZE, pages, item, false));
++        int it;
++        bool be;
++        uint32_t n;
++        HT_CHECK(nc_search_active(&it, &be, &n));
++        HT_EQ_U32(n, per[item] ? 4096 * per[item] : 4096 / (nc_item_bits(item) / 8));
++    }
++    /* four bits, the high half of a byte */
++    memset(g_mem, 0, SIZE);
++    HT_CHECK(nc_search_start(g_mem, SIZE, pages, NC_ITEM_4, false));
++    g_mem[0x1234] = 0x70;
++    HT_EQ_U32(nc_search_run(g_mem, NC_SEARCH_EXACT, 7), 1);
++    NcMatch m;
++    HT_EQ_U32(nc_search_page(g_mem, 0, &m, 1), 1);
++    HT_EQ_U32(m.pa, 0x1234);
++    HT_EQ_U32(m.mask, 0xF0);
++    /* big endian, 16 bits: 258 is 01 02 */
++    HT_CHECK(nc_search_start(g_mem, SIZE, NULL, NC_ITEM_16, true));
++    g_mem[0x40] = 1;
++    g_mem[0x41] = 2;
++    HT_EQ_U32(nc_search_run(g_mem, NC_SEARCH_EXACT, 258), 1);
++    /* floats: a health bar, and a NaN that never counts */
++    put32(0x80, fbits(100.0f));
++    put32(0x84, 0x7FC00000u);
++    HT_CHECK(nc_search_start(g_mem, SIZE, NULL, NC_ITEM_F32, false));
++    put32(0x80, fbits(87.5f));
++    put32(0x84, 0x7FC00001u);
++    HT_EQ_U32(nc_search_run(g_mem, NC_SEARCH_LT, 0), 1);
++    HT_EQ_U32(nc_search_run(g_mem, NC_SEARCH_EXACT, fbits(87.5f)), 1);
++    nc_search_end();
++}
++
++/* Past the first: the matches a page at a time. */
++static void test_search_pages(void)
++{
++    memset(g_mem, 0, SIZE);
++    for (unsigned i = 0; i < 200; i++) {
++        g_mem[i * 7] = 9;
++    }
++    HT_CHECK(nc_search_start(g_mem, SIZE, NULL, NC_ITEM_8, false));
++    HT_EQ_U32(nc_search_run(g_mem, NC_SEARCH_EXACT, 9), 200);
++    NcMatch m[64];
++    unsigned seen = 0;
++    for (unsigned n; (n = nc_search_page(g_mem, seen, m, 64)) > 0; seen += n) {
++        for (unsigned i = 0; i < n; i++) {
++            HT_EQ_U32(m[i].pa, (seen + i) * 7);
++        }
++    }
++    HT_EQ_U32(seen, 200);
++    nc_search_end();
++}
++
++static void test_cheat_writes(void)
++{
++    memset(g_mem, 0, SIZE);
++    put32(0x10, 1);
++    put32(0x20, 50);
++    put32(0x24, fbits(1.0f));
++    g_mem[0x31] = 0xA5;
++    const NcUserCheat c[] = {
++        {.item = NC_ITEM_32, .type = NC_UC_SET, .va = BASE + 0x10, .value = 99, .repeat = 1},
++        {.item = NC_ITEM_32, .type = NC_UC_SUB, .va = BASE + 0x20, .value = 3, .repeat = 1},
++        {.item = NC_ITEM_F32, .type = NC_UC_ADD, .va = BASE + 0x24, .value = fbits(0.5f), .repeat = 1},
++        {.item = NC_ITEM_4, .type = NC_UC_SET, .mask = 0xF0, .va = BASE + 0x31, .value = 0xC, .repeat = 1},
++        {.item = NC_ITEM_16, .type = NC_UC_SET, .big_endian = 1, .va = BASE + 0x40, .value = 258, .repeat = 1},
++        {.item = NC_ITEM_32, .type = NC_UC_SET, .va = 0x400, .value = 1, .repeat = 1},     /* not mapped */
++        {.item = NC_ITEM_32, .type = NC_UC_OFF, .va = BASE + 0x50, .value = 1, .repeat = 1},
++    };
++    nc_ucheats_set(c, sizeof(c) / sizeof(c[0]));
++    nc_ucheats_run(&k_mem, 0);
++    nc_ucheats_run(&k_mem, 0);
++    HT_EQ_U32(at32(0x10), 99);
++    HT_EQ_U32(at32(0x20), 44);
++    HT_EQ_U32(at32(0x24), fbits(2.0f));
++    HT_EQ_U32(g_mem[0x31], 0xC5);
++    HT_EQ_U32(g_mem[0x40] << 8 | g_mem[0x41], 0x0102);
++    HT_EQ_U32(at32(0x50), 0);
++}
++
++/* The docs' example: 4 times, the value 5 more, the address one item on. */
++static void test_cheat_repeat(void)
++{
++    memset(g_mem, 0, SIZE);
++    const NcUserCheat c[] = {
++        {.item = NC_ITEM_32, .type = NC_UC_SET, .va = BASE, .value = 1, .repeat = 4, .add_va = 1, .add_value = 5},
++        {.item = NC_ITEM_2, .type = NC_UC_SET, .mask = 0x0C, .va = BASE + 0x40, .value = 1, .repeat = 4,
++         .add_va = 1},
++    };
++    nc_ucheats_set(c, 2);
++    nc_ucheats_run(&k_mem, 0);
++    HT_EQ_U32(at32(0), 1);
++    HT_EQ_U32(at32(4), 6);
++    HT_EQ_U32(at32(8), 11);
++    HT_EQ_U32(at32(12), 16);
++    HT_EQ_U32(at32(16), 0);
++    HT_EQ_U32(g_mem[0x40], 0x54);       /* bits 2-7, then the next byte's 0-1 */
++    HT_EQ_U32(g_mem[0x41], 0x01);
++}
++
++static void test_cheat_next_if(void)
++{
++    static const struct { uint32_t type, v; bool run; } k[] = {
++        {NC_UC_NEXT_EQ, 7, true}, {NC_UC_NEXT_EQ, 6, false}, {NC_UC_NEXT_NEQ, 6, true}, {NC_UC_NEXT_NEQ, 7, false},
++        {NC_UC_NEXT_LT, 6, true}, {NC_UC_NEXT_LT, 7, false}, {NC_UC_NEXT_GT, 8, true}, {NC_UC_NEXT_GT, 7, false},
++    };
++    for (size_t i = 0; i < sizeof(k) / sizeof(k[0]); i++) {
++        memset(g_mem, 0, SIZE);
++        g_mem[0] = 7;
++        const NcUserCheat c[] = {
++            {.item = NC_ITEM_8, .type = k[i].type, .va = BASE, .value = k[i].v},
++            {.item = NC_ITEM_8, .type = NC_UC_SET, .va = BASE + 1, .value = 1},
++            {.item = NC_ITEM_8, .type = NC_UC_SET, .va = BASE + 2, .value = 1},
++        };
++        nc_ucheats_set(c, 3);
++        nc_ucheats_run(&k_mem, 0);
++        HT_EQ_U32(g_mem[1], k[i].run);
++        HT_EQ_U32(g_mem[2], 1);
++    }
++}
++
++static void test_cheat_rumble(void)
++{
++    memset(g_mem, 0, SIZE);
++    g_mem[0] = 100;
++    const NcUserCheat c = {.item = NC_ITEM_8, .type = NC_UC_OFF, .va = BASE, .rumble = NC_UR_DOWN, .rumble_port = 1,
++                           .strength1 = 0x8000, .ms1 = 100, .strength2 = 0x4000, .ms2 = 50};
++    nc_ucheats_set(&c, 1);
++    for (unsigned i = 0; i < 301; i++) {
++        nc_ucheats_run(&k_mem, i);
++    }
++    HT_EQ_U32(nc_ucheats_rumble(1, 301), 0);
++    g_mem[0] = 90;                      /* hit */
++    nc_ucheats_run(&k_mem, 1000);
++    HT_EQ_U32(nc_ucheats_rumble(1, 1010), 0x80004000u);
++    HT_EQ_U32(nc_ucheats_rumble(1, 1060), 0x80000000u);
++    HT_EQ_U32(nc_ucheats_rumble(1, 1100), 0);
++    HT_EQ_U32(nc_ucheats_rumble(0, 1010), 0);
++}
++
++int main(void)
++{
++    HT_RUN(test_search_narrows);
++    HT_RUN(test_search_ops);
++    HT_RUN(test_search_sizes);
++    HT_RUN(test_search_pages);
++    HT_RUN(test_cheat_writes);
++    HT_RUN(test_cheat_repeat);
++    HT_RUN(test_cheat_next_if);
++    HT_RUN(test_cheat_rumble);
++    HT_DONE();
++}
+diff --git a/tools/native/app-libs.sh b/tools/native/app-libs.sh
+index c40825a..de9f099 100644
+--- a/tools/native/app-libs.sh
++++ b/tools/native/app-libs.sh
+@@ -10,7 +10,10 @@ set -euo pipefail
+ here=$(cd "$(dirname "$0")/../.." && pwd)
+ build=${1:-$here/build/native/core}
+ ndk=${ANDROID_NDK:-/c/Users/USER/AppData/Local/Android/Sdk/ndk/29.0.14206865}
+-strip="$ndk/toolchains/llvm/prebuilt/windows-x86_64/bin/llvm-strip.exe"
++case "$(uname -s)" in
++  Linux) strip="$ndk/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-strip" ;;
++  *) strip="$ndk/toolchains/llvm/prebuilt/windows-x86_64/bin/llvm-strip.exe" ;;
++esac
+ out="$here/android/app/src/main/jniLibs/arm64-v8a"
+ mkdir -p "$out"
+ "$strip" -o "$out/libhakuxcore.so" "$build/libhakuxcore.so"
