@@ -78,9 +78,12 @@ jobs:
           get https://github.com/KhronosGroup/SPIRV-Reflect vulkan-sdk-1.4.328.0 spirv_reflect
           get https://github.com/GPUOpen-LibrariesAndSDKs/VulkanMemoryAllocator v3.3.0 vma
           get https://github.com/libsdl-org/SDL release-3.4.18 SDL3
-          get https://gitlab.freedesktop.org/slirp/libslirp.git v4.7.0 libslirp
-          git clone -q https://github.com/abaire/nv2a_vsh_cpu root/subprojects/nv2a_vsh_cpu
-          git -C root/subprojects/nv2a_vsh_cpu checkout -q 561fe80
+          git clone -q https://gitlab.freedesktop.org/slirp/libslirp.git libslirp
+          git -C libslirp checkout -q 26be815b || git -C libslirp checkout -q v4.7.0
+          git init -q root/subprojects/nv2a_vsh_cpu
+          git -C root/subprojects/nv2a_vsh_cpu fetch -q --depth 1 https://github.com/xemu-project/nv2a_vsh_cpu \
+            561fe80da57a881f89000256b459440c0178a7ce
+          git -C root/subprojects/nv2a_vsh_cpu checkout -q FETCH_HEAD
           git clone -q https://github.com/bylaws/libadrenotools adrenotools
           git -C adrenotools checkout -q 8fae8ce
           git -C adrenotools submodule update --init --recursive
