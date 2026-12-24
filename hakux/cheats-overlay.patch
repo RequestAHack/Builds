@@ -2094,7 +2094,7 @@ index 4564a48..e3834ad 100644
      // Size and opacity: the selected control's, or with none selected all of them.
      val scale = controller.scalePercent()
 diff --git a/android/app/src/main/java/com/rfandango/haku_x/overlay/OverlayLayout.kt b/android/app/src/main/java/com/rfandango/haku_x/overlay/OverlayLayout.kt
-index 2f1ba76..563fd8a 100644
+index 2f1ba76..118a4c7 100644
 --- a/android/app/src/main/java/com/rfandango/haku_x/overlay/OverlayLayout.kt
 +++ b/android/app/src/main/java/com/rfandango/haku_x/overlay/OverlayLayout.kt
 @@ -5,7 +5,17 @@ import org.json.JSONObject
@@ -2230,7 +2230,7 @@ index 2f1ba76..563fd8a 100644
 +        x > 0.6f -> w - (1f - x) * wide
 +        else -> w / 2f + (x - 0.5f) * wide
 +      }
-+      c[id] = ControlSpec(id, cx, y * h, r * h, opacity = 0.7f)
++      c[id] = ControlSpec(id, cx, y * h, r * wide * 9f / 16f, opacity = 0.7f) // smaller on a 4:3 screen
 +    }
 +    val face = 0.0889f
 +    put(ControlId.A, 0.85f, 0.9f, face)

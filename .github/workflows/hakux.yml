@@ -33,6 +33,25 @@ jobs:
               -Wno-unused-function -I. -Itests/hle "$@" "tests/hle/$name.c" -lm -lpthread -o "/tmp/$name"
             "/tmp/$name"
           done
+  app-tests:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with: { path: builds }
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: '21' }
+      - name: The source, with the changes
+        run: |
+          git clone https://github.com/rfandango/hakuX src
+          cd src
+          git checkout "$HAKUX_COMMIT"
+          git apply --whitespace=nowarn ../builds/hakux/cheats-overlay.patch
+      - name: The app's code and its tests
+        working-directory: src/android
+        run: |
+          sed -i '/^org.gradle.java.home=/d' gradle.properties
+          bash gradlew --no-daemon testReleaseUnitTest
   apk:
     runs-on: ubuntu-24.04
     timeout-minutes: 120
@@ -60,7 +79,7 @@ jobs:
           get https://github.com/GPUOpen-LibrariesAndSDKs/VulkanMemoryAllocator v3.3.0 vma
           get https://github.com/libsdl-org/SDL release-3.4.18 SDL3
           get https://gitlab.freedesktop.org/slirp/libslirp.git v4.7.0 libslirp
-          git clone -q https://github.com/xemu-project/nv2a_vsh_cpu root/subprojects/nv2a_vsh_cpu
+          git clone -q https://github.com/abaire/nv2a_vsh_cpu root/subprojects/nv2a_vsh_cpu
           git -C root/subprojects/nv2a_vsh_cpu checkout -q 561fe80
           git clone -q https://github.com/bylaws/libadrenotools adrenotools
           git -C adrenotools checkout -q 8fae8ce
