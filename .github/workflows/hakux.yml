@@ -127,9 +127,12 @@ jobs:
           sed 's/.*_//' so.txt | sort -u > have.txt
           comm -23 want.txt have.txt | grep -vx nativeInitializeDriver > missing.txt || true  # hakuX itself no longer has that one
           cat missing.txt; test ! -s missing.txt
-          strings x/classes*.dex > dex.txt
-          for n in searchStart searchRun searchPage peek poke setCheats setFastForward; do grep -qx "$n" dex.txt; done
-          grep -q "Lcom/rfandango/haku_x/cheats/CheatCore;" dex.txt
+          python3 -c "
+          import glob
+          d = b''.join(open(f, 'rb').read() for f in glob.glob('x/classes*.dex'))
+          for n in 'Lcom/rfandango/haku_x/cheats/CheatCore; searchStart searchRun searchPage peek poke setCheats setFastForward'.split():
+              assert bytes([len(n)]) + n.encode() + bytes(1) in d, n
+          "
           echo "checks passed"
       - uses: actions/upload-artifact@v4
         with:
