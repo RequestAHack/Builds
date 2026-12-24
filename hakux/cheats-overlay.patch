@@ -1,14 +1,15 @@
 diff --git a/CHANGELOG.md b/CHANGELOG.md
-index c3867ea..1a92181 100644
+index c3867ea..6796e5f 100644
 --- a/CHANGELOG.md
 +++ b/CHANGELOG.md
-@@ -1,5 +1,15 @@
+@@ -1,5 +1,16 @@
  # Changelog
  
 +## v1.3.0-cheats (unofficial build)
 +
 +- **Cheats** — the in-game menu's Cheats works as RetroArch's: a cheat search over the console's memory (1 to 32 bits, and floats), a list of your own cheats for each game with RetroArch's options, `.cht` files loaded and saved
 +- **Pointer cheats** — for a value that moves when the game loads something: a pointer search over two moments, and cheats that follow the pointer
++- **Shortcuts** — a button to move about in the menus that goes straight back to the game, and one in the overlay that opens Cheats where it was left
 +- **duke-custom** — a third overlay preset, the Duke with a player's own arrangement
 +- **Controls** — every preset's layout saved to a file, and loaded from one
 +- **Memory editor** — the console's memory in hexadecimal, changed in place
@@ -19,7 +20,7 @@ index c3867ea..1a92181 100644
  
  Xbox Live through Insignia, and game fixes.
 diff --git a/android/app/build.gradle.kts b/android/app/build.gradle.kts
-index 6d3022c..33effee 100644
+index 6d3022c..ca55314 100644
 --- a/android/app/build.gradle.kts
 +++ b/android/app/build.gradle.kts
 @@ -74,7 +74,10 @@ android {
@@ -29,13 +30,13 @@ index 6d3022c..33effee 100644
 -      resValue("string", "app_name", "hakuX")
 +      // an unofficial build: beside hakuX's own app, not in its place
 +      applicationIdSuffix = ".cheats"
-+      versionNameSuffix = "-cheats3"
++      versionNameSuffix = "-cheats4"
 +      resValue("string", "app_name", "hakuX Cheats")
        isMinifyEnabled = true
        proguardFiles(
          getDefaultProguardFile("proguard-android-optimize.txt"),
 diff --git a/android/app/src/main/java/com/rfandango/haku_x/NativeCoreActivity.kt b/android/app/src/main/java/com/rfandango/haku_x/NativeCoreActivity.kt
-index 93fc02f..85f388c 100644
+index 93fc02f..42dab47 100644
 --- a/android/app/src/main/java/com/rfandango/haku_x/NativeCoreActivity.kt
 +++ b/android/app/src/main/java/com/rfandango/haku_x/NativeCoreActivity.kt
 @@ -1,6 +1,7 @@
@@ -77,7 +78,7 @@ index 93fc02f..85f388c 100644
      /* The players with a controller plugged in at boot: player 1 and those a
       * connected controller plays as (later ones: syncPads). */
      plugged = Controllers.load(this).padMask(Controllers.connected())
-@@ -363,6 +374,129 @@ class NativeCoreActivity : SDLActivity(), InputManager.InputDeviceListener {
+@@ -363,6 +374,152 @@ class NativeCoreActivity : SDLActivity(), InputManager.InputDeviceListener {
      return b.show()
    }
  
@@ -88,21 +89,34 @@ index 93fc02f..85f388c 100644
 +  }
 +
 +  /** A full-screen menu over the game, which stops while it is open (showMenuDialog's count). */
-+  private fun showRetroMenu(root: (RetroMenu) -> MenuPage) {
++  private fun showRetroMenu(
++    root: (RetroMenu) -> MenuPage, screens: List<MenuPage> = emptyList(), closed: (RetroMenu) -> Unit = {},
++  ) {
 +    val menu = RetroMenu(this, root)
++    menu.resume(screens)
 +    menuDialogs++
 +    syncPause()
 +    menu.setOnDismissListener {
++      closed(menu)
 +      menuDialogs--
 +      syncPause()
 +    }
 +    menu.show()
 +  }
 +
-+  private fun showCheatMenu() = showRetroMenu(cheatMenu::root)
++  private fun showCheatMenu() = showRetroMenu(cheatMenu::root, closed = { cheatScreens = it.screens() })
++
++  /** The Cheats menu's screens when it was last closed. */
++  private var cheatScreens: List<MenuPage> = emptyList()
++
++  /** The overlay's shortcut: the Cheats menu where it was left. */
++  private fun resumeCheatMenu() {
++    if (menuDialogs > 0) return
++    showRetroMenu(cheatMenu::root, cheatScreens, closed = { cheatScreens = it.screens() })
++  }
 +
 +  /** The menu's On-Screen Overlay: the preset, fast-forward, and the layout editor. */
-+  private fun showOverlayMenu() = showRetroMenu { menu ->
++  private fun showOverlayMenu() = showRetroMenu({ menu ->
 +    MenuPage("On-Screen Overlay") {
 +      val overlay = onScreenController
 +      val presets = OverlayPreset.entries
@@ -128,6 +142,10 @@ index 93fc02f..85f388c 100644
 +          menu.dismiss()
 +          editControls()
 +        },
++        MenuRow(
++          "Return to Game Button", "The green button in these menus. Drag it to move it.",
++          if (RetroMenu.returnButton(this)) "ON" else "OFF", step = { flipReturn(menu) },
++        ) { flipReturn(menu) },
 +        MenuRow("Save Controls to File", "Every preset's layout, to keep outside the app.") { saveControls(menu) },
 +        MenuRow("Load Controls from File", "The presets a saved file has, in place of the ones here.") { loadControls(menu) },
 +        MenuRow("Fast-Forward", "The overlay's button: tap to turn it on and off, or hold it.", if (fastForward) "ON" else "OFF", step = {
@@ -143,6 +161,12 @@ index 93fc02f..85f388c 100644
 +        }) { flip { cheatSession.muted = !cheatSession.muted } },
 +      )
 +    }
++  })
++
++  private fun flipReturn(menu: RetroMenu) {
++    RetroMenu.setReturnButton(this, !RetroMenu.returnButton(this))
++    menu.say("Shown the next time a menu opens.".takeIf { RetroMenu.returnButton(this) } ?: "Gone the next time a menu opens.")
++    menu.refresh()
 +  }
 +
 +  private fun saveControls(menu: RetroMenu) = pickFile(true, "hakuX controls.json") { uri ->
@@ -207,7 +231,7 @@ index 93fc02f..85f388c 100644
    /** Savestates (push-buffer mode): the menu's Save state and Load state. */
    private val saveStates by lazy {
      SaveStates(
-@@ -573,6 +707,7 @@ class NativeCoreActivity : SDLActivity(), InputManager.InputDeviceListener {
+@@ -573,6 +730,7 @@ class NativeCoreActivity : SDLActivity(), InputManager.InputDeviceListener {
      }
      mLayout?.addView(fps, params)
      fpsView = fps
@@ -215,15 +239,16 @@ index 93fc02f..85f388c 100644
  
      if (!BuildConfig.DEBUG) {
        return
-@@ -694,6 +829,7 @@ class NativeCoreActivity : SDLActivity(), InputManager.InputDeviceListener {
+@@ -694,6 +852,8 @@ class NativeCoreActivity : SDLActivity(), InputManager.InputDeviceListener {
      }
      overlay.setControllerListener(OverlayBridge())
      overlay.onMenuButtonTapped = { showMenu() }
 +    overlay.onFastForward = ::setFastForward
++    overlay.onCheatsButton = ::resumeCheatMenu
      overlay.drawGate = overlayPacer::mayDraw
      mLayout?.addView(overlay)
      overlayPacer.attach(overlay)
-@@ -712,6 +848,17 @@ class NativeCoreActivity : SDLActivity(), InputManager.InputDeviceListener {
+@@ -712,6 +872,17 @@ class NativeCoreActivity : SDLActivity(), InputManager.InputDeviceListener {
      val shown = controlsShown ?: !hasPad
      onScreenController?.minimal = !shown
      onScreenController?.jewelHidden = hasPad && !shown
@@ -235,13 +260,13 @@ index 93fc02f..85f388c 100644
 +    val overlay = onScreenController ?: return
 +    val beside = !overlay.minimal && overlay.preset == OverlayPreset.RETROPAD
 +    val height = minOf(resources.displayMetrics.heightPixels, resources.displayMetrics.widthPixels)
-+    val x = if (beside) height * 0.12f else 0f
++    val x = if (beside) height * 0.24f else 0f
 +    fpsView?.translationX = x
 +    hitchView?.translationX = x
    }
  
    private fun hasGamepad() = Controllers.connected().isNotEmpty()
-@@ -751,9 +898,8 @@ class NativeCoreActivity : SDLActivity(), InputManager.InputDeviceListener {
+@@ -751,9 +922,8 @@ class NativeCoreActivity : SDLActivity(), InputManager.InputDeviceListener {
        items += getString(R.string.overlay_menu_save_state) to { saveStates.showSlots(save = true) }
        items += getString(R.string.overlay_menu_load_state) to { saveStates.showSlots(save = false) }
      }
@@ -253,7 +278,7 @@ index 93fc02f..85f388c 100644
      val exit = if (launchedExternally) R.string.overlay_menu_exit_frontend else R.string.overlay_menu_exit
      items += getString(exit) to ::exitGame
      showMenuDialog(
-@@ -981,6 +1127,7 @@ class NativeCoreActivity : SDLActivity(), InputManager.InputDeviceListener {
+@@ -981,6 +1151,7 @@ class NativeCoreActivity : SDLActivity(), InputManager.InputDeviceListener {
  
    private fun closeEditor() {
      onScreenController?.editing = false
@@ -261,7 +286,7 @@ index 93fc02f..85f388c 100644
      editorBar?.let { mLayout?.removeView(it) }
      editorBar = null
      updateControllerVisibility()
-@@ -1129,6 +1276,7 @@ class NativeCoreActivity : SDLActivity(), InputManager.InputDeviceListener {
+@@ -1129,6 +1300,7 @@ class NativeCoreActivity : SDLActivity(), InputManager.InputDeviceListener {
      private const val PAD_LTHUMB = 0x40
      private const val PAD_RTHUMB = 0x80
  
@@ -270,7 +295,7 @@ index 93fc02f..85f388c 100644
      /** The FPS and stutter lines' update held back (OverlayPacer): tried again this soon. */
      private const val LINES_RETRY_MS = 50L
 diff --git a/android/app/src/main/java/com/rfandango/haku_x/OnScreenController.kt b/android/app/src/main/java/com/rfandango/haku_x/OnScreenController.kt
-index c017abd..79dd3b1 100644
+index c017abd..65ed5c5 100644
 --- a/android/app/src/main/java/com/rfandango/haku_x/OnScreenController.kt
 +++ b/android/app/src/main/java/com/rfandango/haku_x/OnScreenController.kt
 @@ -20,6 +20,7 @@ import com.rfandango.haku_x.overlay.ControlKind
@@ -281,12 +306,14 @@ index c017abd..79dd3b1 100644
  import com.rfandango.haku_x.overlay.OverlayStore
  import kotlin.math.abs
  import kotlin.math.atan2
-@@ -64,6 +65,16 @@ class OnScreenController @JvmOverloads constructor(
+@@ -64,6 +65,18 @@ class OnScreenController @JvmOverloads constructor(
  
    /** The jewel was tapped, or the swipe up from the lower screen. */
    var onMenuButtonTapped: (() -> Unit)? = null
 +  /** The fast-forward button: tapped, on or off; held, on till let go. */
 +  var onFastForward: ((Boolean) -> Unit)? = null
++  /** The cheats shortcut was tapped. */
++  var onCheatsButton: (() -> Unit)? = null
 +  /** Fast-forward is on: its button is lit. */
 +  var fastForward = false
 +    set(value) {
@@ -298,7 +325,7 @@ index c017abd..79dd3b1 100644
    /** Editing: the selected control changed (null: none). */
    var onSelectionChanged: ((ControlId?) -> Unit)? = null
    /** Editing: a size, visibility or the opacity changed. */
-@@ -109,7 +120,50 @@ class OnScreenController @JvmOverloads constructor(
+@@ -109,7 +122,50 @@ class OnScreenController @JvmOverloads constructor(
      }
  
    /** Not drawn and not touchable while playing. */
@@ -350,7 +377,7 @@ index c017abd..79dd3b1 100644
  
    private val touchSlop = ViewConfiguration.get(context).scaledTouchSlop.toFloat()
    private val swipeUp = SwipeUpGestureRecognizer(
-@@ -129,6 +183,7 @@ class OnScreenController @JvmOverloads constructor(
+@@ -129,6 +185,7 @@ class OnScreenController @JvmOverloads constructor(
      set(value) {
        if (field == value) return
        field = value
@@ -358,7 +385,7 @@ index c017abd..79dd3b1 100644
        resetAllInputs()
        select(null)
        invalidate()
-@@ -170,7 +225,7 @@ class OnScreenController @JvmOverloads constructor(
+@@ -170,7 +227,7 @@ class OnScreenController @JvmOverloads constructor(
          s.radius *= sy
        }
      }
@@ -367,7 +394,7 @@ index c017abd..79dd3b1 100644
    }
  
    // =========================================================== drawing
-@@ -239,6 +294,8 @@ class OnScreenController @JvmOverloads constructor(
+@@ -239,6 +296,8 @@ class OnScreenController @JvmOverloads constructor(
      }
      ControlKind.DPAD -> Look(s.cx, s.cy, s.radius, dpadBits != 0, 0f, 0f, dpadBits)
      ControlKind.MENU -> Look(s.cx, s.cy, s.radius, menuPressed, 0f, 0f, 0)
@@ -376,7 +403,7 @@ index c017abd..79dd3b1 100644
      else -> Look(s.cx, s.cy, s.radius, s.id in held, 0f, 0f, 0)
    }
  
-@@ -275,14 +332,17 @@ class OnScreenController @JvmOverloads constructor(
+@@ -275,14 +334,17 @@ class OnScreenController @JvmOverloads constructor(
    }
  
    private fun drawControl(canvas: Canvas, s: ControlSpec) {
@@ -398,7 +425,7 @@ index c017abd..79dd3b1 100644
      }
    }
  
-@@ -446,10 +506,54 @@ class OnScreenController @JvmOverloads constructor(
+@@ -446,10 +508,55 @@ class OnScreenController @JvmOverloads constructor(
          dpadPointer = pointer
          moveDpad(x, y)
        }
@@ -409,6 +436,7 @@ index c017abd..79dd3b1 100644
 +        onFastForward?.invoke(true)
 +      }
 +      ControlKind.HIDE -> tuck()
++      ControlKind.CHEATS -> post { onCheatsButton?.invoke() }
 +      ControlKind.FACE -> pressFaces(pointer, facesAt(x, y).ifEmpty { listOf(id) })
        else -> if (id !in held) press(id, pointer)
      }
@@ -453,7 +481,7 @@ index c017abd..79dd3b1 100644
    private fun move(x: Float, y: Float, pointer: Int) {
      val l = layout ?: return
      if (pointer == menuPointer) {
-@@ -468,6 +572,16 @@ class OnScreenController @JvmOverloads constructor(
+@@ -468,6 +575,16 @@ class OnScreenController @JvmOverloads constructor(
        return
      }
      val id = held.entries.firstOrNull { it.value == pointer }?.key ?: return
@@ -470,16 +498,16 @@ index c017abd..79dd3b1 100644
      val s = l[id]
      if (hypot(x - s.cx, y - s.cy) <= s.radius * ControlPainter.reach(id.kind)) {
        return
-@@ -476,7 +590,7 @@ class OnScreenController @JvmOverloads constructor(
+@@ -476,7 +593,7 @@ class OnScreenController @JvmOverloads constructor(
      release(id)
      val next = hit(x, y) ?: return
      if (next.kind != ControlKind.STICK && next.kind != ControlKind.DPAD && next.kind != ControlKind.MENU &&
 -      next !in held
-+      next.kind != ControlKind.FAST && next.kind != ControlKind.HIDE && next !in held
++      next.kind != ControlKind.FAST && next.kind != ControlKind.HIDE && next.kind != ControlKind.CHEATS && next !in held
      ) {
        press(next, pointer)
      }
-@@ -499,6 +613,7 @@ class OnScreenController @JvmOverloads constructor(
+@@ -499,6 +616,7 @@ class OnScreenController @JvmOverloads constructor(
        dpadPointer = -1
        setDpad(0)
      }
@@ -487,7 +515,7 @@ index c017abd..79dd3b1 100644
      held.entries.filter { it.value == pointer }.map { it.key }.forEach(::release)
    }
  
-@@ -511,6 +626,7 @@ class OnScreenController @JvmOverloads constructor(
+@@ -511,6 +629,7 @@ class OnScreenController @JvmOverloads constructor(
      }
      dpadPointer = -1
      setDpad(0)
@@ -495,7 +523,7 @@ index c017abd..79dd3b1 100644
      held.keys.toList().forEach(::release)
    }
  
-@@ -799,7 +915,7 @@ class OnScreenController @JvmOverloads constructor(
+@@ -799,7 +918,7 @@ class OnScreenController @JvmOverloads constructor(
    /** The default layout (kept once saved). */
    fun resetLayout() {
      if (width == 0 || height == 0) return
@@ -504,7 +532,7 @@ index c017abd..79dd3b1 100644
      select(null)
      onLayoutChanged?.invoke()
      invalidate()
-@@ -816,6 +932,12 @@ class OnScreenController @JvmOverloads constructor(
+@@ -816,6 +935,12 @@ class OnScreenController @JvmOverloads constructor(
  
    private companion object {
      const val STICK_DEAD_ZONE = 0.15f
@@ -1710,16 +1738,20 @@ index 0000000..e8f40b2
 +}
 diff --git a/android/app/src/main/java/com/rfandango/haku_x/cheats/RetroMenu.kt b/android/app/src/main/java/com/rfandango/haku_x/cheats/RetroMenu.kt
 new file mode 100644
-index 0000000..a8da1ff
+index 0000000..5f05ebd
 --- /dev/null
 +++ b/android/app/src/main/java/com/rfandango/haku_x/cheats/RetroMenu.kt
-@@ -0,0 +1,383 @@
+@@ -0,0 +1,481 @@
 +package com.rfandango.haku_x.cheats
 +
 +import android.app.Activity
 +import android.app.AlertDialog
 +import android.app.Dialog
++import android.content.Context
++import android.graphics.Canvas
 +import android.graphics.Color
++import android.graphics.Paint
++import android.graphics.Path
 +import android.graphics.drawable.ColorDrawable
 +import android.os.Build
 +import android.text.InputType
@@ -1727,7 +1759,9 @@ index 0000000..a8da1ff
 +import android.util.TypedValue
 +import android.view.Gravity
 +import android.view.KeyEvent
++import android.view.MotionEvent
 +import android.view.View
++import android.view.ViewConfiguration
 +import android.view.ViewGroup
 +import android.view.WindowInsets
 +import android.view.WindowInsetsController
@@ -1740,6 +1774,7 @@ index 0000000..a8da1ff
 +import android.widget.ListView
 +import android.widget.TextView
 +import android.widget.Toast
++import kotlin.math.hypot
 +import kotlin.math.roundToInt
 +
 +/**
@@ -1824,12 +1859,18 @@ index 0000000..a8da1ff
 +      addView(body, FrameLayout.LayoutParams(fill, fill))
 +      addView(busy, FrameLayout.LayoutParams(fill, fill))
 +    }
-+    setContentView(LinearLayout(activity).apply {
++    val screen = LinearLayout(activity).apply {
 +      orientation = LinearLayout.VERTICAL
 +      setBackgroundColor(BACKDROP)
 +      addView(bar, LinearLayout.LayoutParams(fill, dp(56)))
 +      addView(frame, LinearLayout.LayoutParams(fill, 0, 1f))
++    }
++    setContentView(FrameLayout(activity).apply {
++      addView(screen, FrameLayout.LayoutParams(fill, fill))
++      if (returnButton(activity)) addView(backToGame(), FrameLayout.LayoutParams(dp(56), dp(56)))
 +    })
++    list.clipToPadding = false
++    list.setPadding(0, 0, 0, dp(72)) // the last line can be scrolled clear of the button
 +    setCanceledOnTouchOutside(false)
 +    window?.apply {
 +      setLayout(fill, fill)
@@ -1839,6 +1880,86 @@ index 0000000..a8da1ff
 +      setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_STATE_HIDDEN)
 +    }
 +    open(root(this))
++  }
++
++  /** The screens open now, to resume from another time. */
++  fun screens(): List<MenuPage> {
++    stack.lastOrNull()?.let {
++      it.at = list.firstVisiblePosition
++      it.offset = list.getChildAt(0)?.top ?: 0
++    }
++    return stack.toList()
++  }
++
++  /** On the screens of the last time, the one that was on top shown. */
++  fun resume(screens: List<MenuPage>) {
++    if (screens.isEmpty()) return
++    stack.clear()
++    stack += screens
++    showTop()
++  }
++
++  /** Straight back to the game from any screen: tapped; dragged, it stays where it is put. */
++  private fun backToGame(): View {
++    val prefs = prefs(activity)
++    val icon = object : View(activity) {
++      private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
++      private val path = Path()
++      override fun onDraw(c: Canvas) {
++        val r = width / 2f
++        paint.color = ACCENT
++        c.drawCircle(r, r, r * 0.92f, paint)
++        paint.color = Color.WHITE
++        path.reset()
++        path.moveTo(r * 0.74f, r * 0.55f)
++        path.lineTo(r * 1.46f, r)
++        path.lineTo(r * 0.74f, r * 1.45f)
++        path.close()
++        c.drawPath(path, paint)
++      }
++    }
++    icon.contentDescription = "Return to game"
++    icon.isFocusable = false // a pad has its own way back
++    icon.setOnClickListener { if (!working) dismiss() }
++    fun place() {
++      val area = icon.parent as? View ?: return
++      icon.x = (area.width - icon.width) * prefs.getFloat("return_x", 0.86f).coerceIn(0f, 1f)
++      icon.y = (area.height - icon.height) * prefs.getFloat("return_y", 0.96f).coerceIn(0f, 1f)
++    }
++    icon.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> place() }
++    val slop = ViewConfiguration.get(activity).scaledTouchSlop
++    var fromX = 0f
++    var fromY = 0f
++    var dragged = false
++    icon.setOnTouchListener { v, e ->
++      val area = v.parent as View
++      when (e.actionMasked) {
++        MotionEvent.ACTION_DOWN -> {
++          fromX = e.rawX - v.x
++          fromY = e.rawY - v.y
++          dragged = false
++        }
++        MotionEvent.ACTION_MOVE -> {
++          val x = e.rawX - fromX
++          val y = e.rawY - fromY
++          if (dragged || hypot(x - v.x, y - v.y) > slop) {
++            dragged = true
++            v.x = x.coerceIn(0f, (area.width - v.width).toFloat())
++            v.y = y.coerceIn(0f, (area.height - v.height).toFloat())
++          }
++        }
++        MotionEvent.ACTION_UP -> if (dragged) {
++          prefs.edit()
++            .putFloat("return_x", v.x / maxOf(1, area.width - v.width))
++            .putFloat("return_y", v.y / maxOf(1, area.height - v.height)).apply()
++        } else {
++          v.performClick()
++        }
++        MotionEvent.ACTION_CANCEL -> place()
++      }
++      true
++    }
++    return icon
 +  }
 +
 +  override fun onWindowFocusChanged(hasFocus: Boolean) {
@@ -2095,10 +2216,15 @@ index 0000000..a8da1ff
 +    private val BACKDROP = 0xE61F1F1F.toInt()
 +    private val DIM = 0xFFB0B0B0.toInt()
 +    val ACCENT = 0xFF8BC34A.toInt()
++
++    private fun prefs(context: Context) = context.getSharedPreferences("cheat_menu", Context.MODE_PRIVATE)
++    /** Whether the menus have the button that goes straight back to the game. */
++    fun returnButton(context: Context) = prefs(context).getBoolean("return_button", true)
++    fun setReturnButton(context: Context, on: Boolean) = prefs(context).edit().putBoolean("return_button", on).apply()
 +  }
 +}
 diff --git a/android/app/src/main/java/com/rfandango/haku_x/overlay/ControlPainter.kt b/android/app/src/main/java/com/rfandango/haku_x/overlay/ControlPainter.kt
-index 3e1a224..f523bd4 100644
+index 3e1a224..9adb623 100644
 --- a/android/app/src/main/java/com/rfandango/haku_x/overlay/ControlPainter.kt
 +++ b/android/app/src/main/java/com/rfandango/haku_x/overlay/ControlPainter.kt
 @@ -24,6 +24,7 @@ class ControlPainter {
@@ -2118,7 +2244,7 @@ index 3e1a224..f523bd4 100644
 +    c: Canvas, s: ControlSpec, pressed: Boolean, kx: Float = 0f, ky: Float = 0f, dpad: Int = 0,
 +    preset: OverlayPreset = OverlayPreset.DUKE,
 +  ) {
-+    if (preset == OverlayPreset.RETROPAD || s.id.kind == ControlKind.FAST || s.id.kind == ControlKind.HIDE) {
++    if (preset == OverlayPreset.RETROPAD || s.id.kind in FLAT_KINDS) {
 +      flat.draw(c, s, pressed, kx, ky, dpad)
 +      return
 +    }
@@ -2129,24 +2255,33 @@ index 3e1a224..f523bd4 100644
        ControlKind.TRIGGER -> trigger(c, s, pressed)
        ControlKind.CLICK -> click(c, s, pressed)
        ControlKind.MENU -> menu(c, s, pressed)
-+      ControlKind.FAST, ControlKind.HIDE -> {}
++      ControlKind.FAST, ControlKind.HIDE, ControlKind.CHEATS -> {}
      }
    }
  
-@@ -391,6 +400,7 @@ class ControlPainter {
+@@ -365,6 +374,8 @@ class ControlPainter {
+   private fun withAlpha(color: Int, alpha: Int) = (color and 0x00FFFFFF) or (alpha shl 24)
+ 
+   companion object {
++    /** Not on the console's controller: drawn flat in every preset. */
++    private val FLAT_KINDS = setOf(ControlKind.FAST, ControlKind.HIDE, ControlKind.CHEATS)
+     /** The tint inside the sticks' and the D-pad's outer circle (alpha). */
+     private const val WELL_FILL = 45
+ 
+@@ -391,6 +402,7 @@ class ControlPainter {
        ControlKind.TRIGGER -> 1.3f
        ControlKind.CLICK -> 1.3f
        ControlKind.MENU -> 1.2f
-+      ControlKind.FAST, ControlKind.HIDE -> 1.3f
++      ControlKind.FAST, ControlKind.HIDE, ControlKind.CHEATS -> 1.3f
      }
    }
  }
 diff --git a/android/app/src/main/java/com/rfandango/haku_x/overlay/FlatPainter.kt b/android/app/src/main/java/com/rfandango/haku_x/overlay/FlatPainter.kt
 new file mode 100644
-index 0000000..b32765c
+index 0000000..dde71ef
 --- /dev/null
 +++ b/android/app/src/main/java/com/rfandango/haku_x/overlay/FlatPainter.kt
-@@ -0,0 +1,189 @@
+@@ -0,0 +1,196 @@
 +package com.rfandango.haku_x.overlay
 +
 +import android.graphics.Canvas
@@ -2195,6 +2330,13 @@ index 0000000..b32765c
 +        for (i in -1..1) c.drawLine(s.cx - r * 0.42f, s.cy + i * r * 0.32f, s.cx + r * 0.42f, s.cy + i * r * 0.32f, p)
 +      }
 +      ControlKind.FAST -> fast(c, s, pressed)
++      ControlKind.CHEATS -> {
++        // a magnifying glass
++        disc(c, s.cx, s.cy, r, false)
++        line(r * 0.14f)
++        c.drawCircle(s.cx - r * 0.12f, s.cy - r * 0.12f, r * 0.32f, p)
++        c.drawLine(s.cx + r * 0.13f, s.cy + r * 0.13f, s.cx + r * 0.46f, s.cy + r * 0.46f, p)
++      }
 +      ControlKind.HIDE -> {
 +        disc(c, s.cx, s.cy, r, false)
 +        // a chevron: down, the controls go; up, they come back
@@ -2368,7 +2510,7 @@ index 4564a48..e3834ad 100644
      // Size and opacity: the selected control's, or with none selected all of them.
      val scale = controller.scalePercent()
 diff --git a/android/app/src/main/java/com/rfandango/haku_x/overlay/OverlayLayout.kt b/android/app/src/main/java/com/rfandango/haku_x/overlay/OverlayLayout.kt
-index 2f1ba76..5cb9f60 100644
+index 2f1ba76..4e5630a 100644
 --- a/android/app/src/main/java/com/rfandango/haku_x/overlay/OverlayLayout.kt
 +++ b/android/app/src/main/java/com/rfandango/haku_x/overlay/OverlayLayout.kt
 @@ -5,7 +5,19 @@ import org.json.JSONObject
@@ -2376,7 +2518,7 @@ index 2f1ba76..5cb9f60 100644
  
  /** How a control is drawn and how it takes touches. */
 -enum class ControlKind { FACE, GEM, PILL, STICK, DPAD, TRIGGER, CLICK, MENU }
-+enum class ControlKind { FACE, GEM, PILL, STICK, DPAD, TRIGGER, CLICK, MENU, FAST, HIDE }
++enum class ControlKind { FACE, GEM, PILL, STICK, DPAD, TRIGGER, CLICK, MENU, FAST, HIDE, CHEATS }
 +
 +/**
 + * The overlay's looks and arrangements, each with a layout of its own:
@@ -2392,17 +2534,19 @@ index 2f1ba76..5cb9f60 100644
  
  /** The on-screen controller's controls, laid out like the original Xbox controller (the "Duke"). */
  enum class ControlId(val kind: ControlKind, val label: String, val title: String) {
-@@ -25,6 +37,9 @@ enum class ControlId(val kind: ControlKind, val label: String, val title: String
+@@ -25,6 +37,11 @@ enum class ControlId(val kind: ControlKind, val label: String, val title: String
    RIGHT_STICK_CLICK(ControlKind.CLICK, "RS", "Right stick click"),
    DPAD(ControlKind.DPAD, "", "D-pad"),
    MENU(ControlKind.MENU, "", "Menu"),
 +  FAST_FORWARD(ControlKind.FAST, "", "Fast-forward"),
 +  /** The controls away and back (RetroArch's overlay_next to its hidden overlay). */
 +  HIDE(ControlKind.HIDE, "", "Hide controls"),
++  /** The Cheats menu, where it was left. */
++  CHEATS(ControlKind.CHEATS, "", "Cheats shortcut"),
  }
  
  /**
-@@ -42,10 +57,10 @@ class ControlSpec(
+@@ -42,10 +59,10 @@ class ControlSpec(
    fun copy() = ControlSpec(id, cx, cy, radius, visible, opacity)
  }
  
@@ -2416,7 +2560,7 @@ index 2f1ba76..5cb9f60 100644
  }
  
  /**
-@@ -55,13 +70,23 @@ class OverlayLayout(val controls: MutableMap<ControlId, ControlSpec>) {
+@@ -55,13 +72,23 @@ class OverlayLayout(val controls: MutableMap<ControlId, ControlSpec>) {
   * fractions of its height. Missing: the defaults for the screen at hand.
   */
  object OverlayStore {
@@ -2444,7 +2588,7 @@ index 2f1ba76..5cb9f60 100644
      if (!file.isFile) {
        return layout
      }
-@@ -70,15 +95,15 @@ object OverlayStore {
+@@ -70,15 +97,15 @@ object OverlayStore {
        val controls = root.optJSONObject("controls") ?: return layout
        for (id in ControlId.entries) {
          val c = controls.optJSONObject(id.name) ?: continue
@@ -2463,7 +2607,7 @@ index 2f1ba76..5cb9f60 100644
      }
      return layout
    }
-@@ -98,21 +123,112 @@ object OverlayStore {
+@@ -98,21 +125,113 @@ object OverlayStore {
        put("version", 2)
        put("controls", controls)
      }
@@ -2573,6 +2717,7 @@ index 2f1ba76..5cb9f60 100644
 +    put(ControlId.RIGHT_STICK_CLICK, 0.747f, 0.945f, 0.045f)
 +    val small = 0.0463f
 +    put(ControlId.FAST_FORWARD, 0.03f, 0.055f, small)
++    put(ControlId.CHEATS, 0.095f, 0.055f, small)
 +    put(ControlId.MENU, 0.9f, 0.055f, small)
 +    put(ControlId.HIDE, 0.97f, 0.055f, small)
 +    return OverlayLayout(c, OverlayPreset.RETROPAD)
@@ -2581,7 +2726,7 @@ index 2f1ba76..5cb9f60 100644
    /**
     * The Duke's arrangement on a landscape screen: left stick up and left with
     * the D-pad below and inside it; the face buttons in two offset columns
-@@ -120,7 +236,7 @@ object OverlayStore {
+@@ -120,7 +239,7 @@ object OverlayStore {
     * black above them; the right stick below and inside them; back, the jewel
     * (the menu) and start at the bottom centre; the triggers in the top corners.
     */
@@ -2590,7 +2735,7 @@ index 2f1ba76..5cb9f60 100644
      val c = LinkedHashMap<ControlId, ControlSpec>()
      fun put(id: ControlId, x: Float, y: Float, r: Float) {
        c[id] = ControlSpec(id, x, y, r)
-@@ -151,6 +267,9 @@ object OverlayStore {
+@@ -151,6 +270,11 @@ object OverlayStore {
  
      put(ControlId.LEFT_TRIGGER, h * 0.12f, h * 0.12f, h * 0.075f)
      put(ControlId.RIGHT_TRIGGER, w - h * 0.12f, h * 0.12f, h * 0.075f)
@@ -2598,6 +2743,8 @@ index 2f1ba76..5cb9f60 100644
 +    /* off until the editor shows it: this one is the real controller's look */
 +    put(ControlId.FAST_FORWARD, w * 0.62f, h * 0.06f, h * 0.045f)
 +    c.getValue(ControlId.FAST_FORWARD).visible = false
++    put(ControlId.CHEATS, w * 0.56f, h * 0.06f, h * 0.045f)
++    c.getValue(ControlId.CHEATS).visible = false
 +    return OverlayLayout(c, OverlayPreset.DUKE)
    }
  }
