@@ -1,0 +1,660 @@
+diff --git a/include/brimir/pointer_search.hpp b/include/brimir/pointer_search.hpp
+new file mode 100644
+index 0000000..c15fdec
+--- /dev/null
++++ b/include/brimir/pointer_search.hpp
+@@ -0,0 +1,73 @@
++#pragma once
++// Pointer search and pointer locks, driven by RetroArch cheat entries (Handler: Emulator). GPL-3.0, as Brimir.
++//
++//   FIND8|FIND16|FIND32 <address>   first use: find pointers that lead to the address RetroArch's cheat search shows;
++//                                   later uses, after the value moved: keep those that lead to the new address
++//   NEW8|NEW16|NEW32 <address>      forget the results and start again
++//   LOCK <value> [n]                hold the value through result n (default 1)
++//   PTR8|PTR16|PTR32 <ptr>+<off>[+<off>]=<value>   a finished pointer cheat, for any session
++//
++// Addresses, offsets: hex, in RetroArch's cheat search numbering (0-0FFFFF Work RAM Low, 100000-1FFFFF High; bytes
++// of each 16-bit word swapped, see ram_view.hpp). Values: decimal, or hex with 0x.
++#include <cstddef>
++#include <cstdint>
++#include <map>
++#include <optional>
++#include <span>
++#include <string>
++#include <string_view>
++#include <vector>
++
++namespace brimir {
++
++class PointerSearch {
++public:
++    static constexpr size_t kHalfSize = 0x100000;
++    static constexpr uint32_t kMaxOffset = 0x1000;       // last step (bytes, exclusive)
++    static constexpr uint32_t kMaxFirstOffset = 0x400;   // first step of a two-step path
++    static constexpr size_t kMaxResults = 1'000'000;
++    using Ram = std::span<const uint8_t, kHalfSize>;
++    using RamRw = std::span<uint8_t, kHalfSize>;
++
++    struct Path {
++        uint32_t base = 0;  // where the pointer is stored
++        uint16_t off1 = 0;  // two-step paths: offset of the second pointer
++        uint16_t off2 = 0;  // offset of the value
++        bool twoStep = false;
++    };
++    struct Lock {
++        Path path;
++        unsigned width = 16;
++        uint32_t value = 0;
++    };
++
++    static bool IsCommand(std::string_view code);
++    // Runs a command; returns the text to show the player ("" if there is nothing new to say).
++    std::string Command(unsigned index, std::string_view code, Ram low, Ram high);
++
++    void Erase(unsigned index) { m_locks.erase(index); }
++    void ResetLocks() { m_locks.clear(); }  // results stay: RetroArch resets cheats on every change
++    void Clear();                           // content unloaded
++    bool Active() const { return !m_locks.empty(); }
++    void Apply(RamRw low, RamRw high) const;
++
++    const std::vector<Path> &Results() const { return m_results; }
++    unsigned Width() const { return m_width; }
++    static std::string Format(const Path &path, unsigned width, uint32_t value);
++    // A RetroArch cheat file (.cht) of the best results, all off, holding `value`; "" without results.
++    std::string CheatFile(uint32_t value) const;
++    // The value of the last LOCK, once per change (the caller then writes CheatFile).
++    std::optional<uint32_t> TakeFileRequest();
++
++private:
++    std::string Find(bool fresh, unsigned width, uint32_t address, Ram low, Ram high);
++    std::vector<Path> m_results;
++    std::map<unsigned, Lock> m_locks;
++    unsigned m_width = 0;
++    std::optional<uint32_t> m_target;
++    bool m_truncated = false;
++    std::string m_lastFile;
++    std::optional<uint32_t> m_fileRequest;
++};
++
++} // namespace brimir
+diff --git a/src/bridge/CMakeLists.txt b/src/bridge/CMakeLists.txt
+index 2c7712f..602743e 100644
+--- a/src/bridge/CMakeLists.txt
++++ b/src/bridge/CMakeLists.txt
+@@ -9,6 +9,7 @@ add_library(brimir_bridge OBJECT
+     lockstep.cpp
+     peripheral_input.cpp
+     ram_view.cpp
++    pointer_search.cpp
+     savestate_codec.cpp
+     stv/stv_315_5838.cpp
+     stv/stv_315_5881.cpp
+diff --git a/src/bridge/pointer_search.cpp b/src/bridge/pointer_search.cpp
+new file mode 100644
+index 0000000..eaec59c
+--- /dev/null
++++ b/src/bridge/pointer_search.cpp
+@@ -0,0 +1,296 @@
++// Pointer search for Brimir (brimir/pointer_search.hpp). GPL-3.0.
++#include "brimir/pointer_search.hpp"
++
++#include <algorithm>
++#include <cstdio>
++#include <tuple>
++#include <utility>
++
++namespace brimir {
++namespace {
++
++constexpr uint32_t kRamSize = 2 * PointerSearch::kHalfSize;
++
++template <class Span>
++uint32_t Read32(Span low, Span high, uint32_t at) {
++    const uint8_t *p = at < PointerSearch::kHalfSize ? &low[at] : &high[at - PointerSearch::kHalfSize];
++    return uint32_t{p[0]} << 24 | uint32_t{p[1]} << 16 | uint32_t{p[2]} << 8 | p[3];
++}
++
++// The work RAM offset an SH-2 pointer refers to. Cached (0x0...) and cache-through (0x2...) addresses, even only.
++std::optional<uint32_t> Target(uint32_t pointer) {
++    const uint32_t region = pointer >> 28;
++    if ((region != 0 && region != 2) || (pointer & 1) != 0) {
++        return std::nullopt;
++    }
++    const uint32_t a = pointer & 0x0FFF'FFFF;
++    if (a >= 0x0020'0000 && a < 0x0030'0000) {
++        return a - 0x0020'0000;
++    }
++    if (a >= 0x0600'0000 && a < 0x0800'0000) {
++        return 0x0010'0000 + (a & 0x000F'FFFF);
++    }
++    return std::nullopt;
++}
++
++template <class Span>
++std::optional<uint32_t> Resolve(const PointerSearch::Path &path, Span low, Span high) {
++    if ((path.base & 3) != 0 || path.base >= kRamSize) {
++        return std::nullopt;
++    }
++    std::optional<uint32_t> at = Target(Read32(low, high, path.base));
++    if (at && path.twoStep) {
++        const uint32_t second = *at + path.off1;
++        if ((second & 3) != 0 || second >= kRamSize) {
++            return std::nullopt;
++        }
++        at = Target(Read32(low, high, second));
++    }
++    if (!at || *at + path.off2 >= kRamSize) {
++        return std::nullopt;
++    }
++    return *at + path.off2;
++}
++
++std::string Upper(std::string_view text) {
++    std::string out;
++    for (const char c : text) {
++        out += c >= 'a' && c <= 'z' ? static_cast<char>(c - 32) : c == '\t' || c == '\r' || c == '\n' ? ' ' : c;
++    }
++    const size_t first = out.find_first_not_of(' ');
++    return first == std::string::npos ? "" : out.substr(first, out.find_last_not_of(' ') - first + 1);
++}
++
++std::optional<uint32_t> Number(std::string_view text, unsigned base) {
++    while (!text.empty() && text.front() == ' ') text.remove_prefix(1);
++    while (!text.empty() && text.back() == ' ') text.remove_suffix(1);
++    if (text.starts_with("0X")) {
++        text.remove_prefix(2);
++        base = 16;
++    }
++    if (text.empty() || text.size() > 10) {
++        return std::nullopt;
++    }
++    uint64_t v = 0;
++    for (const char c : text) {
++        const unsigned d = c >= '0' && c <= '9' ? unsigned(c - '0') : c >= 'A' && c <= 'F' ? unsigned(c - 'A' + 10) : 99;
++        if (d >= base) {
++            return std::nullopt;
++        }
++        v = v * base + d;
++    }
++    return v <= 0xFFFF'FFFFu ? std::optional<uint32_t>(static_cast<uint32_t>(v)) : std::nullopt;
++}
++
++// "FIND16 ..." -> 16 and the rest; 0 if the width is missing.
++unsigned TakeWidth(std::string_view &rest) {
++    while (!rest.empty() && rest.front() == ' ') rest.remove_prefix(1);
++    for (const auto &[name, width] : {std::pair{"8 ", 8u}, std::pair{"16 ", 16u}, std::pair{"32 ", 32u}}) {
++        if (rest.starts_with(name)) {
++            rest.remove_prefix(std::string_view(name).size());
++            return width;
++        }
++    }
++    return 0;
++}
++
++bool Fits(uint32_t value, unsigned width) { return width == 32 || value < (1u << width); }
++
++std::string Count(size_t n) { return std::to_string(n) + (n == 1 ? " result" : " results"); }
++
++} // namespace
++
++bool PointerSearch::IsCommand(std::string_view code) {
++    const std::string t = Upper(code);
++    return t.starts_with("FIND") || t.starts_with("NEW") || t.starts_with("LOCK") || t.starts_with("PTR");
++}
++
++void PointerSearch::Clear() { *this = PointerSearch(); }
++
++std::string PointerSearch::Format(const Path &path, unsigned width, uint32_t value) {
++    char text[80];
++    if (path.twoStep) {
++        std::snprintf(text, sizeof(text), "PTR%u %06X+%X+%X=%u", width, unsigned{path.base}, unsigned{path.off1},
++                      unsigned{path.off2}, unsigned{value});
++    } else {
++        std::snprintf(text, sizeof(text), "PTR%u %06X+%X=%u", width, unsigned{path.base}, unsigned{path.off2},
++                      unsigned{value});
++    }
++    return text;
++}
++
++std::string PointerSearch::Find(bool fresh, unsigned width, uint32_t address, Ram low, Ram high) {
++    if (address >= kRamSize) {
++        return "Pointer search: use the address RetroArch's cheat search shows (0 to 1FFFFF)";
++    }
++    if (width != 8 && (address & 1) != 0) {
++        return "Pointer search: odd address, so search for it as 8-bit (FIND8)";
++    }
++    // RetroArch sends every enabled cheat again whenever one changes: the same command is not a new step.
++    if (m_target == address && m_width == width) {
++        return "";
++    }
++    if (!fresh && !m_results.empty() && m_width == width) {
++        std::vector<Path> kept;
++        for (const Path &p : m_results) {
++            if (Resolve(p, low, high) == address) {
++                kept.push_back(p);
++            }
++        }
++        m_target = address;
++        if (kept.empty()) {
++            return "Pointer search: none of the " + Count(m_results.size()) +
++                   " lead there. Kept them; check the address, or start again with NEW" + std::to_string(width);
++        }
++        const size_t before = m_results.size();
++        m_results = std::move(kept);
++        return "Pointer search: " + std::to_string(before) + " narrowed to " + Count(m_results.size()) + ". Best: " +
++               Format(m_results.front(), width, 0).substr(0, Format(m_results.front(), width, 0).rfind('='));
++    }
++
++    m_results.clear();
++    m_width = width;
++    m_target = address;
++    m_truncated = false;
++    std::vector<std::pair<uint32_t, uint32_t>> pointers; // target, location
++    for (uint32_t at = 0; at < kRamSize; at += 4) {
++        if (const auto t = Target(Read32(low, high, at))) {
++            pointers.emplace_back(*t, at);
++        }
++    }
++    std::sort(pointers.begin(), pointers.end());
++    // Pointers whose target is within `range` below `to`
++    const auto into = [&](uint32_t to, uint32_t range, auto &&use) {
++        const uint32_t from = to >= range ? to - range + 1 : 0;
++        for (auto it = std::lower_bound(pointers.begin(), pointers.end(), std::pair{from, 0u});
++             it != pointers.end() && it->first <= to; ++it) {
++            use(it->second, static_cast<uint16_t>(to - it->first));
++        }
++    };
++    into(address, kMaxOffset, [&](uint32_t at, uint16_t off) { m_results.push_back({at, 0, off, false}); });
++    const size_t direct = m_results.size();
++    for (size_t i = 0; i < direct && !m_truncated; ++i) {
++        const Path last = m_results[i];
++        into(last.base, kMaxFirstOffset, [&](uint32_t at, uint16_t off) {
++            if (m_results.size() >= kMaxResults) {
++                m_truncated = true;
++            } else if (at != last.base) {
++                m_results.push_back({at, off, last.off2, true});
++            }
++        });
++    }
++    std::sort(m_results.begin(), m_results.end(), [](const Path &a, const Path &b) {
++        return std::tuple(a.twoStep, a.off1 + a.off2, a.base, a.off1) < std::tuple(b.twoStep, b.off1 + b.off2, b.base, b.off1);
++    });
++    if (m_results.empty()) {
++        return "Pointer search: no pointers lead there";
++    }
++    return "Pointer search: " + Count(m_results.size()) + (m_truncated ? " (limit reached)" : "") +
++           ". Make the value move, find it again, then FIND" + std::to_string(width) + " its new address";
++}
++
++std::string PointerSearch::Command(unsigned index, std::string_view code, Ram low, Ram high) {
++    m_locks.erase(index);
++    const std::string text = Upper(code);
++    std::string_view rest = text;
++    if (rest.starts_with("FIND") || rest.starts_with("NEW")) {
++        const bool fresh = rest.starts_with("NEW");
++        rest.remove_prefix(fresh ? 3 : 4);
++        const unsigned width = TakeWidth(rest);
++        const auto address = Number(rest, 16);
++        if (width == 0 || !address) {
++            return "Pointer search: type FIND8, FIND16 or FIND32, a space, then the address";
++        }
++        return Find(fresh, width, *address, low, high);
++    }
++    if (rest.starts_with("LOCK")) {
++        rest.remove_prefix(4);
++        while (!rest.empty() && rest.front() == ' ') rest.remove_prefix(1);
++        const size_t space = rest.find(' ');
++        const auto value = Number(rest.substr(0, space), 10);
++        const auto n = space == std::string_view::npos ? std::optional<uint32_t>(1) : Number(rest.substr(space), 10);
++        if (!value || !n || *n == 0) {
++            return "Pointer lock: type LOCK, a space, then the value (for example LOCK 99)";
++        }
++        if (m_results.empty()) {
++            return "Pointer lock: no results yet, use FIND first";
++        }
++        if (*n > m_results.size()) {
++            return "Pointer lock: there are only " + Count(m_results.size());
++        }
++        if (!Fits(*value, m_width)) {
++            return "Pointer lock: " + std::to_string(*value) + " is too big for " + std::to_string(m_width) + "-bit";
++        }
++        const Lock lock{m_results[*n - 1], m_width, *value};
++        m_locks[index] = lock;
++        const std::string shown = Format(lock.path, lock.width, lock.value);
++        const std::string key = shown + "/" + std::to_string(m_results.size());
++        if (key == m_lastFile) {
++            return "";
++        }
++        m_lastFile = key;
++        m_fileRequest = *value;
++        return "Locked result " + std::to_string(*n) + " of " + std::to_string(m_results.size()) + ": " + shown;
++    }
++    // PTR16 14A1B0+2C=99
++    rest.remove_prefix(3);
++    const unsigned width = TakeWidth(rest);
++    const size_t equals = rest.find('=');
++    const size_t plus = rest.find('+');
++    if (width != 0 && equals != std::string_view::npos && plus < equals) {
++        const size_t plus2 = rest.find('+', plus + 1);
++        const bool twoStep = plus2 != std::string_view::npos && plus2 < equals;
++        const auto base = Number(rest.substr(0, plus), 16);
++        const auto a = Number(rest.substr(plus + 1, (twoStep ? plus2 : equals) - plus - 1), 16);
++        const auto b = twoStep ? Number(rest.substr(plus2 + 1, equals - plus2 - 1), 16) : a;
++        const auto value = Number(rest.substr(equals + 1), 10);
++        if (base && a && b && value && *base < kRamSize && (*base & 3) == 0 && *a <= 0xFFFF && *b <= 0xFFFF &&
++            Fits(*value, width)) {
++            m_locks[index] = Lock{{*base, static_cast<uint16_t>(twoStep ? *a : 0), static_cast<uint16_t>(*b), twoStep},
++                                  width, *value};
++            return "";
++        }
++    }
++    return "Pointer cheat not understood: " + text;
++}
++
++void PointerSearch::Apply(RamRw low, RamRw high) const {
++    const auto put = [&](uint32_t at, uint32_t byte) {
++        (at < kHalfSize ? low[at] : high[at - kHalfSize]) = static_cast<uint8_t>(byte);
++    };
++    for (const auto &[index, lock] : m_locks) {
++        const auto at = Resolve(lock.path, low, high);
++        if (!at) {
++            continue; // the pointer is not set at the moment (menus, loading)
++        }
++        if (lock.width == 8) {
++            put(*at ^ 1, lock.value);
++            continue;
++        }
++        const uint32_t bytes = lock.width / 8;
++        if ((*at & 1) != 0 || *at + bytes > kRamSize) {
++            continue;
++        }
++        for (uint32_t i = 0; i < bytes; ++i) {
++            put(*at + i, lock.value >> (8 * (bytes - 1 - i)));
++        }
++    }
++}
++
++std::string PointerSearch::CheatFile(uint32_t value) const {
++    if (m_results.empty()) {
++        return "";
++    }
++    const size_t n = std::min<size_t>(m_results.size(), 20);
++    std::string out = "cheats = " + std::to_string(n) + "\n";
++    for (size_t i = 0; i < n; ++i) {
++        const std::string c = "\ncheat" + std::to_string(i);
++        out += c + "_desc = \"Pointer " + std::to_string(i + 1) + "\"" + c + "_code = \"" +
++               Format(m_results[i], m_width, value) + "\"" + c + "_enable = false" + c + "_handler = 0\n";
++    }
++    return out;
++}
++
++std::optional<uint32_t> PointerSearch::TakeFileRequest() { return std::exchange(m_fileRequest, std::nullopt); }
++
++} // namespace brimir
+diff --git a/src/libretro/libretro.cpp b/src/libretro/libretro.cpp
+index c897f94..b145622 100644
+--- a/src/libretro/libretro.cpp
++++ b/src/libretro/libretro.cpp
+@@ -7,6 +7,7 @@
+ #include "brimir/cheat_engine.hpp"
+ #include "brimir/core_wrapper.hpp"
+ #include "brimir/lockstep.hpp"
++#include "brimir/pointer_search.hpp"
+ #include "brimir/ram_view.hpp"
+ #include "hw_context_owner.hpp"
+ #include "device_report.hpp"
+@@ -29,6 +30,7 @@
+ #include <cstdlib>
+ #include <cstring>
+ #include <cstdarg>
++#include <fstream>
+ #include <memory>
+ #include <mutex>
+ #include <optional>
+@@ -67,6 +69,11 @@ static brimir::RamView g_ramView;
+ // retro_cheat_reset and when the content is unloaded.
+ static brimir::CheatEngine g_cheats;
+ 
++// Pointer search and pointer locks (brimir/pointer_search.hpp), typed as cheat codes. The results survive
++// retro_cheat_reset, which RetroArch calls on every cheat change; the locks do not.
++static brimir::PointerSearch g_pointers;
++static std::string g_pointerFile; // the cheat file LOCK writes, next to the game's saves
++
+ // Memory descriptors for achievements (rcheevos maps Saturn $000000/$100000 to 0x00200000/0x06000000) and RetroArch's
+ // cheats and memory viewer (which concatenate the RETRO_MEMDESC_SYSTEM_RAM descriptors in order: Low then High, the
+ // same offsets as RETRO_MEMORY_SYSTEM_RAM). Field order as in libretro.h (flags, ptr, offset, start, select,
+@@ -237,11 +244,13 @@ static void apply_ram_view_writes(void) {
+ static void apply_cheats(void) {
+     uint8_t* low = nullptr;
+     uint8_t* high = nullptr;
+-    if (g_cheats.ActiveCount() == 0 || !g_core->CheatsMayApply() || !work_ram(low, high)) {
++    if ((g_cheats.ActiveCount() == 0 && !g_pointers.Active()) || !g_core->CheatsMayApply() || !work_ram(low, high)) {
+         return;
+     }
+     g_cheats.Apply(std::span<uint8_t, brimir::RamView::kHalfSize>(low, brimir::RamView::kHalfSize),
+                    std::span<uint8_t, brimir::RamView::kHalfSize>(high, brimir::RamView::kHalfSize));
++    g_pointers.Apply(brimir::PointerSearch::RamRw(low, brimir::PointerSearch::kHalfSize),
++                     brimir::PointerSearch::RamRw(high, brimir::PointerSearch::kHalfSize));
+ }
+ 
+ static void reset_frame_state(void) {
+@@ -1662,7 +1671,7 @@ RETRO_API unsigned retro_api_version(void) {
+ 
+ RETRO_API void retro_get_system_info(struct retro_system_info* info) {
+     memset(info, 0, sizeof(*info));
+-    info->library_name = "Brimir";
++    info->library_name = "Ymir Pointer";
+     info->library_version = BRIMIR_VERSION;
+     info->need_fullpath = true;
+     // An ST-V set is a .zip the core reads itself: without this the frontend extracts archives before loading them
+@@ -2053,6 +2062,48 @@ RETRO_API bool retro_unserialize(const void* data, size_t size) {
+ RETRO_API void retro_cheat_reset(void) {
+     std::lock_guard<std::recursive_mutex> lock(g_coreMutex);
+     g_cheats.Reset();
++    g_pointers.ResetLocks();
++}
++
++static void show_pointer_message(const std::string& text) {
++    brimir_log(RETRO_LOG_INFO, "%s", text.c_str());
++    if (environ_cb) {
++        static std::string shown;
++        shown = text;
++        retro_message message{shown.c_str(), 600};
++        environ_cb(RETRO_ENVIRONMENT_SET_MESSAGE, &message);
++    }
++}
++
++// A cheat entry that is a pointer search command.
++static void pointer_command(unsigned index, bool enabled, const char* code) {
++    g_cheats.Erase(index);
++    g_pointers.Erase(index);
++    uint8_t* low = nullptr;
++    uint8_t* high = nullptr;
++    if (!enabled || !work_ram(low, high)) {
++        return;
++    }
++    try {
++        std::string text = g_pointers.Command(index, code,
++                                              brimir::PointerSearch::Ram(low, brimir::PointerSearch::kHalfSize),
++                                              brimir::PointerSearch::Ram(high, brimir::PointerSearch::kHalfSize));
++        if (const auto value = g_pointers.TakeFileRequest(); value && !g_pointerFile.empty()) {
++            std::ofstream file(g_pointerFile, std::ios::binary | std::ios::trunc);
++            file << g_pointers.CheatFile(*value);
++            file.close();
++            if (file) {
++                brimir_log(RETRO_LOG_INFO, "Pointer cheats written to %s", g_pointerFile.c_str());
++            } else {
++                text += " (could not save the cheat file)";
++            }
++        }
++        if (!text.empty()) {
++            show_pointer_message(text);
++        }
++    } catch (const std::exception& e) {
++        brimir_log(RETRO_LOG_ERROR, "Pointer search: %s", e.what());
++    }
+ }
+ 
+ // Saturn Pro Action Replay codes as in RetroArch's Saturn database (brimir/cheat_engine.hpp). RetroArch-handled
+@@ -2060,6 +2111,11 @@ RETRO_API void retro_cheat_reset(void) {
+ RETRO_API void retro_cheat_set(unsigned index, bool enabled, const char* code) {
+     std::lock_guard<std::recursive_mutex> lock(g_coreMutex);
+     const char* text = code != nullptr ? code : "";
++    if (brimir::PointerSearch::IsCommand(text)) {
++        pointer_command(index, enabled, text);
++        return;
++    }
++    g_pointers.Erase(index);
+     std::optional<std::vector<brimir::CheatOp>> ops = brimir::ParseCheat(text);
+     if (!ops) {
+         g_cheats.Erase(index);
+@@ -2217,6 +2273,14 @@ RETRO_API bool retro_load_game(const struct retro_game_info* game) {
+     } else {
+         brimir_log(RETRO_LOG_INFO, "Save directory: %s", save_dir);
+     }
++    g_pointers.Clear();
++    g_pointerFile.clear();
++    if (save_dir && !no_content && game->path) {
++        const std::string path = game->path;
++        std::string name = path.substr(path.find_last_of("/\\") + 1);
++        name = name.substr(0, name.rfind('.'));
++        g_pointerFile = std::string(save_dir) + "/" + name + " (pointers).cht";
++    }
+     
+     // Get BIOS preference from core options
+     const char* bios_pref = get_option_value("brimir_bios", "auto");
+@@ -2561,6 +2625,7 @@ RETRO_API void retro_unload_game(void) {
+     reset_frame_state();
+     g_ramView.Clear();
+     g_cheats.Reset();
++    g_pointers.Clear();
+     if (g_stvDescriptorsActive) {
+         set_input_descriptors(environ_cb); // the system is a Saturn again
+     }
+diff --git a/tests/CMakeLists.txt b/tests/CMakeLists.txt
+index 2c2aa8e..b6a09d9 100644
+--- a/tests/CMakeLists.txt
++++ b/tests/CMakeLists.txt
+@@ -52,6 +52,7 @@ add_executable(brimir_tests
+     unit/test_ram_view.cpp
+     # Action Replay cheats (retro_cheat_set); [.cheat-db] sweeps RetroArch's Saturn .cht files in $BRIMIR_CHT_DIR
+     unit/test_cheat_engine.cpp
++    unit/test_pointer_search.cpp
+     # Cheats and widescreen hacks wait until the BIOS has started the game
+     unit/test_game_start_gate.cpp
+     # Widescreen hacks: the table and the guarded applier
+diff --git a/tests/unit/test_pointer_search.cpp b/tests/unit/test_pointer_search.cpp
+new file mode 100644
+index 0000000..3d5d3a4
+--- /dev/null
++++ b/tests/unit/test_pointer_search.cpp
+@@ -0,0 +1,109 @@
++#include "catch_amalgamated.hpp"
++#include <brimir/pointer_search.hpp>
++#include <brimir/ram_view.hpp>
++#include <cstring>
++#include <random>
++using brimir::PointerSearch;
++namespace {
++constexpr size_t H = PointerSearch::kHalfSize;
++struct Machine {
++    std::vector<uint8_t> low = std::vector<uint8_t>(H), high = std::vector<uint8_t>(H);
++    brimir::RamView view;
++    PointerSearch s;
++    uint8_t &At(uint32_t a) { return a < H ? low[a] : high[a - H]; }
++    void Put32(uint32_t a, uint32_t v) { for (int i = 0; i < 4; ++i) At(a + i) = uint8_t(v >> (24 - 8 * i)); }
++    static uint32_t Sat(uint32_t a) { return a < H ? 0x00200000 + a : 0x06000000 + a - H; }
++    std::string Do(unsigned i, std::string_view c) {
++        return s.Command(i, c, PointerSearch::Ram(low.data(), H), PointerSearch::Ram(high.data(), H));
++    }
++    void Apply() { s.Apply(PointerSearch::RamRw(low.data(), H), PointerSearch::RamRw(high.data(), H)); }
++    // What RetroArch reads: the published view, little-endian
++    unsigned View(uint32_t a, int bytes) {
++        view.Publish(PointerSearch::Ram(low.data(), H), PointerSearch::Ram(high.data(), H));
++        unsigned v = 0;
++        for (int i = 0; i < bytes; ++i) v |= unsigned(view.Data()[a + i]) << (8 * i);
++        return v;
++    }
++};
++std::string Hex(uint32_t v) { char b[16]; std::snprintf(b, 16, "%X", v); return b; }
++}
++TEST_CASE("pointer search follows a value that moves", "[pointer]") {
++    Machine m;
++    std::mt19937 rng(7);
++    for (auto &b : m.low) b = uint8_t(rng());
++    for (auto &b : m.high) b = uint8_t(rng());
++    for (int i = 0; i < 20000; ++i) m.Put32((rng() % (2 * H)) & ~3u, Machine::Sat((rng() % (2 * H)) & ~3u)); // decoys
++    const uint32_t st = 0x14A1B0;
++    const auto width = GENERATE(8u, 16u, 32u);
++    const auto two = GENERATE(false, true);
++    const uint32_t field = 0x2C;
++    uint32_t object = 0;
++    const auto move = [&](uint32_t to, uint32_t middle) {
++        object = to;
++        if (two) { m.Put32(st, Machine::Sat(middle)); m.Put32(middle + 0x10, Machine::Sat(to)); }
++        else m.Put32(st, Machine::Sat(to) | 0x20000000);
++    };
++    const std::string w = std::to_string(width);
++    move(0x050000, 0x181000);
++    CHECK(m.Do(0, "find" + w + " " + Hex(object + field)).find("result") != std::string::npos);
++    const size_t first = m.s.Results().size();
++    CHECK(m.Do(0, "FIND" + w + " " + Hex(object + field)).empty()); // sent again
++    move(0x163400, 0x02A000);
++    m.Do(0, "FIND" + w + " 0x" + Hex(object + field));
++    move(0x0B7780, 0x1C0040);
++    m.s.ResetLocks();
++    m.Do(0, "FIND" + w + " " + Hex(object + field));
++    // A decoy that points near the static pointer is a valid longer path; the shortest one comes first
++    REQUIRE(!m.s.Results().empty());
++    CHECK(m.s.Results().size() < 40);
++    CHECK(first > 1);
++    CHECK(m.s.Results()[0].base == st);
++    CHECK(m.Do(1, "LOCK 99").find("Locked") == 0);
++    REQUIRE(m.s.TakeFileRequest() == 99u);
++    CHECK(m.s.CheatFile(99).find("PTR" + w + " 14A1B0+") != std::string::npos);
++    m.s.ResetLocks();
++    CHECK(m.Do(1, "LOCK 99").empty());
++    // It keeps moving; only the value changes
++    for (int i = 0; i < 50; ++i) {
++        move(((rng() % (2 * H - 0x100)) & ~0xFFu), 0x1D0000 + 0x40 * i);
++        auto low = m.low, high = m.high;
++        m.Apply();
++        const uint32_t at = object + field;
++        if (width == 32) { CHECK((unsigned(m.At(at + 2)) << 8 | m.At(at + 3)) == 99u); CHECK(m.At(at) == 0); }
++        else CHECK(m.View(at, width / 8) == 99u); // same place and value RetroArch would show
++        size_t changed = 0;
++        for (size_t k = 0; k < H; ++k) changed += (low[k] != m.low[k]) + (high[k] != m.high[k]);
++        CHECK(changed <= width / 8);
++    }
++    // The finished code alone does the same in a new session
++    const std::string code = PointerSearch::Format(m.s.Results()[0], width, 77);
++    m.s.Clear();
++    CHECK(m.Do(4, code).empty());
++    m.Apply();
++    CHECK((m.View(object + field + (width == 32 ? 2 : 0), width == 8 ? 1 : 2)) == 77u);
++    m.Put32(st, 0); // no object
++    auto low = m.low, high = m.high;
++    m.Apply();
++    CHECK((low == m.low && high == m.high));
++}
++TEST_CASE("pointer commands reject mistakes", "[pointer]") {
++    Machine m;
++    for (auto c : {"FIND", "FIND 1234", "FIND16", "FIND16 200000", "FIND16 1235", "FIND8 XYZ", "LOCK", "LOCK 5",
++                   "PTR16 3+1=2", "PTR8 0+4=256", "PTR16 14A1B0", "PTR16 14A1B0+=5", "PTR32 1FFFFD+0=1", "NEW"}) {
++        INFO(c);
++        CHECK(!m.Do(0, c).empty());
++        CHECK(!m.s.Active());
++    }
++    CHECK(!PointerSearch::IsCommand("1601dba4 0900"));
++    CHECK(!PointerSearch::IsCommand("F6000914 C305"));
++    CHECK(m.Do(0, "PTR32 1FFFFC+0=1").empty());
++    m.Put32(0x1FFFFC, 0x060FFFFE);
++    m.Apply(); // would run past the end: nothing
++    CHECK(m.At(0x1FFFFF) == 0xFE);
++}
++TEST_CASE("worst case stays bounded", "[pointer]") {
++    Machine m;
++    for (uint32_t a = 0; a < 2 * H; a += 4) m.Put32(a, Machine::Sat(0x100000 + (a & 0xFFC)));
++    m.Do(0, "FIND16 100FF0");
++    CHECK(m.s.Results().size() <= PointerSearch::kMaxResults);
++}

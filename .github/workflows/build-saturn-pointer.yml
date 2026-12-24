@@ -1,0 +1,52 @@
+name: Build Saturn pointer core for Android
+on:
+  workflow_dispatch:
+  push:
+    branches: [saturn-pointer-core]
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - name: Get Brimir (fixed version) and add the pointer search
+        run: |
+          git clone https://github.com/coredds/brimir src
+          git -C src checkout ddd32001a59d287e7d63fa8bb8d7bce4d116e16b
+          git -C src apply --index "$PWD/saturn-pointer-core/pointer-search.patch"
+          git clone --depth 1 https://github.com/libretro/libretro-core-info info
+      - name: Test the pointer search
+        run: |
+          cd src
+          g++-14 -std=c++20 -O1 -fsanitize=address,undefined -Iinclude -Itests src/bridge/pointer_search.cpp \
+            src/bridge/ram_view.cpp tests/unit/test_pointer_search.cpp tests/catch_amalgamated.cpp -o /tmp/pt
+          /tmp/pt
+      - name: Build for 64-bit ARM phones
+        working-directory: src
+        run: |
+          sudo apt-get update && sudo apt-get install -y ninja-build
+          pin=$(tr -d '[:space:]' < tools/android/ndk-version.txt)
+          if [ ! -f "$ANDROID_HOME/ndk/$pin/source.properties" ]; then
+            "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install "ndk;$pin" > /dev/null
+          fi
+          bash tools/android/build.sh arm64-v8a
+          mkdir -p dist
+          bash tools/android/package.sh build-android-arm64-v8a/lib/brimir_libretro_android.so dist/brimir.zip
+          unzip -q dist/brimir.zip -d dist/x
+          bash tools/android/check_elf.sh dist/x/brimir_libretro_android.so arm64-v8a
+      - name: Collect
+        run: |
+          mkdir -p out/info
+          cp src/dist/x/brimir_libretro_android.so out/ymir_pointer_libretro_android.so
+          cp info/*.info out/info/
+          sed -e 's/^display_name = .*/display_name = "Sega - Saturn (Ymir Pointer)"/' \
+              -e 's/^corename = .*/corename = "Ymir Pointer"/' \
+              src/resources/info/brimir_libretro.info > out/info/ymir_pointer_libretro.info
+          cp src/LICENSE src/THIRD_PARTY_NOTICES.txt saturn-pointer-core/README.md saturn-pointer-core/pointer-search.patch out/
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ymir-pointer-android
+          path: out
+          if-no-files-found: error
