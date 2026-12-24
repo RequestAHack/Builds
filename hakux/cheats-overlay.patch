@@ -730,10 +730,10 @@ index 0000000..14a0538
 +}
 diff --git a/android/app/src/main/java/com/rfandango/haku_x/cheats/CheatMenu.kt b/android/app/src/main/java/com/rfandango/haku_x/cheats/CheatMenu.kt
 new file mode 100644
-index 0000000..c1f0c33
+index 0000000..b1c29e9
 --- /dev/null
 +++ b/android/app/src/main/java/com/rfandango/haku_x/cheats/CheatMenu.kt
-@@ -0,0 +1,400 @@
+@@ -0,0 +1,402 @@
 +package com.rfandango.haku_x.cheats
 +
 +import android.net.Uri
@@ -761,6 +761,7 @@ index 0000000..c1f0c33
 +  private var exact = 0
 +  private var plus = 0
 +  private var minus = 0
++  private var typedFor = ItemSize.BIT8
 +
 +  /** Its first screen, in the menu m. */
 +  fun root(m: RetroMenu): MenuPage {
@@ -893,13 +894,7 @@ index 0000000..c1f0c33
 +        else "Tap to start. The arrows change the bit-size.",
 +        size.title,
 +        step = { by ->
-+          val to = ItemSize.entries[Math.floorMod(size.ordinal + by, ItemSize.entries.size)]
-+          if ((size == ItemSize.FLOAT) != (to == ItemSize.FLOAT)) {
-+            exact = 0
-+            plus = 0
-+            minus = 0
-+          }
-+          size = to
++          size = ItemSize.entries[Math.floorMod(size.ordinal + by, ItemSize.entries.size)]
 +          menu.refresh()
 +        },
 +      ) { start() },
@@ -973,6 +968,13 @@ index 0000000..c1f0c33
 +  private fun start() {
 +    val s = size
 +    val be = bigEndian
++    if ((typedFor == ItemSize.FLOAT) != (s == ItemSize.FLOAT)) {
++      // a whole number's bits aren't that number as a float
++      exact = 0
++      plus = 0
++      minus = 0
++    }
++    typedFor = s
 +    menu.work("Reading the game's memory…", { CheatCore.searchStart(s.ordinal, be) }) { n ->
 +      if (n < 0) menu.say(if (CheatCore.ready()) "Not enough free memory for a search." else "The game hasn't started yet.")
 +      menu.refresh()
