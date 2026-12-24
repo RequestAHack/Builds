@@ -1,13 +1,15 @@
 diff --git a/CHANGELOG.md b/CHANGELOG.md
-index c3867ea..aef1d72 100644
+index c3867ea..8a92bfd 100644
 --- a/CHANGELOG.md
 +++ b/CHANGELOG.md
-@@ -1,5 +1,12 @@
+@@ -1,5 +1,14 @@
  # Changelog
  
 +## v1.3.0-cheats (unofficial build)
 +
 +- **Cheats** — the in-game menu's Cheats works as RetroArch's: a cheat search over the console's memory (1 to 32 bits, and floats), a list of your own cheats for each game with RetroArch's options, `.cht` files loaded and saved
++- **Pointer cheats** — for a value that moves when the game loads something: a pointer search over two moments, and cheats that follow the pointer
++- **Controls** — every preset's layout saved to a file, and loaded from one
 +- **Memory editor** — the console's memory in hexadecimal, changed in place
 +- **On-screen overlay** — the retropad-fast-forward preset, after RetroArch's, beside the Duke's; menu → On-Screen Overlay
 +- **Fast-forward** — the overlay's button (tap or hold), 1.5x to 4x
@@ -16,7 +18,7 @@ index c3867ea..aef1d72 100644
  
  Xbox Live through Insignia, and game fixes.
 diff --git a/android/app/build.gradle.kts b/android/app/build.gradle.kts
-index 6d3022c..07cc49a 100644
+index 6d3022c..ad33e36 100644
 --- a/android/app/build.gradle.kts
 +++ b/android/app/build.gradle.kts
 @@ -74,7 +74,10 @@ android {
@@ -26,13 +28,13 @@ index 6d3022c..07cc49a 100644
 -      resValue("string", "app_name", "hakuX")
 +      // an unofficial build: beside hakuX's own app, not in its place
 +      applicationIdSuffix = ".cheats"
-+      versionNameSuffix = "-cheats"
++      versionNameSuffix = "-cheats2"
 +      resValue("string", "app_name", "hakuX Cheats")
        isMinifyEnabled = true
        proguardFiles(
          getDefaultProguardFile("proguard-android-optimize.txt"),
 diff --git a/android/app/src/main/java/com/rfandango/haku_x/NativeCoreActivity.kt b/android/app/src/main/java/com/rfandango/haku_x/NativeCoreActivity.kt
-index 93fc02f..67dbc70 100644
+index 93fc02f..ed4414b 100644
 --- a/android/app/src/main/java/com/rfandango/haku_x/NativeCoreActivity.kt
 +++ b/android/app/src/main/java/com/rfandango/haku_x/NativeCoreActivity.kt
 @@ -1,6 +1,7 @@
@@ -56,15 +58,16 @@ index 93fc02f..67dbc70 100644
  import com.rfandango.haku_x.data.AppPrefs
  import com.rfandango.haku_x.data.CheatInfo
  import com.rfandango.haku_x.data.Controllers
-@@ -47,6 +54,7 @@ import com.rfandango.haku_x.data.XboxDisc
+@@ -47,6 +54,8 @@ import com.rfandango.haku_x.data.XboxDisc
  import com.rfandango.haku_x.data.hdd.Dashboard
  import com.rfandango.haku_x.input.PadRouter
  import com.rfandango.haku_x.overlay.OverlayEditorBar
 +import com.rfandango.haku_x.overlay.OverlayPreset
++import com.rfandango.haku_x.overlay.OverlayStore
  import com.rfandango.haku_x.ui.theme.AppTheme
  import java.io.File
  import java.util.TimeZone
-@@ -285,6 +293,8 @@ class NativeCoreActivity : SDLActivity(), InputManager.InputDeviceListener {
+@@ -285,6 +294,8 @@ class NativeCoreActivity : SDLActivity(), InputManager.InputDeviceListener {
      /* The game's mods (their files and XBE patches) and cheats (mods/):
       * the manifest the core reads as the disc opens. */
      modsArg()?.let { args += it }
@@ -73,7 +76,7 @@ index 93fc02f..67dbc70 100644
      /* The players with a controller plugged in at boot: player 1 and those a
       * connected controller plays as (later ones: syncPads). */
      plugged = Controllers.load(this).padMask(Controllers.connected())
-@@ -363,6 +373,104 @@ class NativeCoreActivity : SDLActivity(), InputManager.InputDeviceListener {
+@@ -363,6 +374,129 @@ class NativeCoreActivity : SDLActivity(), InputManager.InputDeviceListener {
      return b.show()
    }
  
@@ -124,6 +127,8 @@ index 93fc02f..67dbc70 100644
 +          menu.dismiss()
 +          editControls()
 +        },
++        MenuRow("Save Controls to File", "Every preset's layout, to keep outside the app.") { saveControls(menu) },
++        MenuRow("Load Controls from File", "Replaces the layouts here with a saved file's.") { loadControls(menu) },
 +        MenuRow("Fast-Forward", "The overlay's button: tap to turn it on and off, or hold it.", if (fastForward) "ON" else "OFF", step = {
 +          flip { setFastForward(!fastForward) }
 +        }) { flip { setFastForward(!fastForward) } },
@@ -136,6 +141,29 @@ index 93fc02f..67dbc70 100644
 +          flip { cheatSession.muted = !cheatSession.muted }
 +        }) { flip { cheatSession.muted = !cheatSession.muted } },
 +      )
++    }
++  }
++
++  private fun saveControls(menu: RetroMenu) = pickFile(true, "hakuX controls.json") { uri ->
++    val text = OverlayStore.export(this)
++    menu.work("Saving…", {
++      (contentResolver.openOutputStream(uri, "wt") ?: error("The file can't be written.")).use { it.write(text.toByteArray()) }
++    }) { menu.say("Controls saved.") }
++  }
++
++  private fun loadControls(menu: RetroMenu) = pickFile(false, "") { uri ->
++    menu.work("Loading…", {
++      val size = contentResolver.openFileDescriptor(uri, "r")?.use { it.statSize } ?: 0
++      if (size > 1 shl 20) "" else contentResolver.openInputStream(uri)?.use { String(it.readBytes()) }.orEmpty()
++    }) { text ->
++      if (OverlayStore.import(this, text)) {
++        onScreenController?.layoutsReplaced()
++        placeFpsLine()
++        menu.say("Controls loaded.")
++      } else {
++        menu.say("That isn't a hakuX controls file.")
++      }
++      menu.refresh()
 +    }
 +  }
 +
@@ -178,7 +206,7 @@ index 93fc02f..67dbc70 100644
    /** Savestates (push-buffer mode): the menu's Save state and Load state. */
    private val saveStates by lazy {
      SaveStates(
-@@ -573,6 +681,7 @@ class NativeCoreActivity : SDLActivity(), InputManager.InputDeviceListener {
+@@ -573,6 +707,7 @@ class NativeCoreActivity : SDLActivity(), InputManager.InputDeviceListener {
      }
      mLayout?.addView(fps, params)
      fpsView = fps
@@ -186,7 +214,7 @@ index 93fc02f..67dbc70 100644
  
      if (!BuildConfig.DEBUG) {
        return
-@@ -694,6 +803,7 @@ class NativeCoreActivity : SDLActivity(), InputManager.InputDeviceListener {
+@@ -694,6 +829,7 @@ class NativeCoreActivity : SDLActivity(), InputManager.InputDeviceListener {
      }
      overlay.setControllerListener(OverlayBridge())
      overlay.onMenuButtonTapped = { showMenu() }
@@ -194,7 +222,7 @@ index 93fc02f..67dbc70 100644
      overlay.drawGate = overlayPacer::mayDraw
      mLayout?.addView(overlay)
      overlayPacer.attach(overlay)
-@@ -712,6 +822,17 @@ class NativeCoreActivity : SDLActivity(), InputManager.InputDeviceListener {
+@@ -712,6 +848,17 @@ class NativeCoreActivity : SDLActivity(), InputManager.InputDeviceListener {
      val shown = controlsShown ?: !hasPad
      onScreenController?.minimal = !shown
      onScreenController?.jewelHidden = hasPad && !shown
@@ -212,7 +240,7 @@ index 93fc02f..67dbc70 100644
    }
  
    private fun hasGamepad() = Controllers.connected().isNotEmpty()
-@@ -751,9 +872,8 @@ class NativeCoreActivity : SDLActivity(), InputManager.InputDeviceListener {
+@@ -751,9 +898,8 @@ class NativeCoreActivity : SDLActivity(), InputManager.InputDeviceListener {
        items += getString(R.string.overlay_menu_save_state) to { saveStates.showSlots(save = true) }
        items += getString(R.string.overlay_menu_load_state) to { saveStates.showSlots(save = false) }
      }
@@ -224,7 +252,7 @@ index 93fc02f..67dbc70 100644
      val exit = if (launchedExternally) R.string.overlay_menu_exit_frontend else R.string.overlay_menu_exit
      items += getString(exit) to ::exitGame
      showMenuDialog(
-@@ -981,6 +1101,7 @@ class NativeCoreActivity : SDLActivity(), InputManager.InputDeviceListener {
+@@ -981,6 +1127,7 @@ class NativeCoreActivity : SDLActivity(), InputManager.InputDeviceListener {
  
    private fun closeEditor() {
      onScreenController?.editing = false
@@ -232,7 +260,7 @@ index 93fc02f..67dbc70 100644
      editorBar?.let { mLayout?.removeView(it) }
      editorBar = null
      updateControllerVisibility()
-@@ -1129,6 +1250,7 @@ class NativeCoreActivity : SDLActivity(), InputManager.InputDeviceListener {
+@@ -1129,6 +1276,7 @@ class NativeCoreActivity : SDLActivity(), InputManager.InputDeviceListener {
      private const val PAD_LTHUMB = 0x40
      private const val PAD_RTHUMB = 0x80
  
@@ -241,7 +269,7 @@ index 93fc02f..67dbc70 100644
      /** The FPS and stutter lines' update held back (OverlayPacer): tried again this soon. */
      private const val LINES_RETRY_MS = 50L
 diff --git a/android/app/src/main/java/com/rfandango/haku_x/OnScreenController.kt b/android/app/src/main/java/com/rfandango/haku_x/OnScreenController.kt
-index c017abd..c30a063 100644
+index c017abd..79dd3b1 100644
 --- a/android/app/src/main/java/com/rfandango/haku_x/OnScreenController.kt
 +++ b/android/app/src/main/java/com/rfandango/haku_x/OnScreenController.kt
 @@ -20,6 +20,7 @@ import com.rfandango.haku_x.overlay.ControlKind
@@ -269,7 +297,7 @@ index c017abd..c30a063 100644
    /** Editing: the selected control changed (null: none). */
    var onSelectionChanged: ((ControlId?) -> Unit)? = null
    /** Editing: a size, visibility or the opacity changed. */
-@@ -109,7 +120,39 @@ class OnScreenController @JvmOverloads constructor(
+@@ -109,7 +120,50 @@ class OnScreenController @JvmOverloads constructor(
      }
  
    /** Not drawn and not touchable while playing. */
@@ -306,11 +334,22 @@ index c017abd..c30a063 100644
 +    reloadLayout()
 +  }
 +
++  /** The layouts were replaced (OverlayStore.import): read again, the preset too. */
++  fun layoutsReplaced() {
++    tucked = false
++    resetAllInputs()
++    looks.clear()
++    if (width > 0 && height > 0) {
++      defaults = OverlayStore.defaults(width.toFloat(), height.toFloat(), OverlayStore.preset(context))
++    }
++    reloadLayout()
++  }
++
 +  fun nextPreset() = setPreset(OverlayPreset.entries[(preset.ordinal + 1) % OverlayPreset.entries.size])
  
    private val touchSlop = ViewConfiguration.get(context).scaledTouchSlop.toFloat()
    private val swipeUp = SwipeUpGestureRecognizer(
-@@ -129,6 +172,7 @@ class OnScreenController @JvmOverloads constructor(
+@@ -129,6 +183,7 @@ class OnScreenController @JvmOverloads constructor(
      set(value) {
        if (field == value) return
        field = value
@@ -318,7 +357,7 @@ index c017abd..c30a063 100644
        resetAllInputs()
        select(null)
        invalidate()
-@@ -170,7 +214,7 @@ class OnScreenController @JvmOverloads constructor(
+@@ -170,7 +225,7 @@ class OnScreenController @JvmOverloads constructor(
          s.radius *= sy
        }
      }
@@ -327,7 +366,7 @@ index c017abd..c30a063 100644
    }
  
    // =========================================================== drawing
-@@ -239,6 +283,8 @@ class OnScreenController @JvmOverloads constructor(
+@@ -239,6 +294,8 @@ class OnScreenController @JvmOverloads constructor(
      }
      ControlKind.DPAD -> Look(s.cx, s.cy, s.radius, dpadBits != 0, 0f, 0f, dpadBits)
      ControlKind.MENU -> Look(s.cx, s.cy, s.radius, menuPressed, 0f, 0f, 0)
@@ -336,7 +375,7 @@ index c017abd..c30a063 100644
      else -> Look(s.cx, s.cy, s.radius, s.id in held, 0f, 0f, 0)
    }
  
-@@ -275,14 +321,17 @@ class OnScreenController @JvmOverloads constructor(
+@@ -275,14 +332,17 @@ class OnScreenController @JvmOverloads constructor(
    }
  
    private fun drawControl(canvas: Canvas, s: ControlSpec) {
@@ -358,7 +397,7 @@ index c017abd..c30a063 100644
      }
    }
  
-@@ -446,10 +495,54 @@ class OnScreenController @JvmOverloads constructor(
+@@ -446,10 +506,54 @@ class OnScreenController @JvmOverloads constructor(
          dpadPointer = pointer
          moveDpad(x, y)
        }
@@ -413,7 +452,7 @@ index c017abd..c30a063 100644
    private fun move(x: Float, y: Float, pointer: Int) {
      val l = layout ?: return
      if (pointer == menuPointer) {
-@@ -468,6 +561,16 @@ class OnScreenController @JvmOverloads constructor(
+@@ -468,6 +572,16 @@ class OnScreenController @JvmOverloads constructor(
        return
      }
      val id = held.entries.firstOrNull { it.value == pointer }?.key ?: return
@@ -430,7 +469,7 @@ index c017abd..c30a063 100644
      val s = l[id]
      if (hypot(x - s.cx, y - s.cy) <= s.radius * ControlPainter.reach(id.kind)) {
        return
-@@ -476,7 +579,7 @@ class OnScreenController @JvmOverloads constructor(
+@@ -476,7 +590,7 @@ class OnScreenController @JvmOverloads constructor(
      release(id)
      val next = hit(x, y) ?: return
      if (next.kind != ControlKind.STICK && next.kind != ControlKind.DPAD && next.kind != ControlKind.MENU &&
@@ -439,7 +478,7 @@ index c017abd..c30a063 100644
      ) {
        press(next, pointer)
      }
-@@ -499,6 +602,7 @@ class OnScreenController @JvmOverloads constructor(
+@@ -499,6 +613,7 @@ class OnScreenController @JvmOverloads constructor(
        dpadPointer = -1
        setDpad(0)
      }
@@ -447,7 +486,7 @@ index c017abd..c30a063 100644
      held.entries.filter { it.value == pointer }.map { it.key }.forEach(::release)
    }
  
-@@ -511,6 +615,7 @@ class OnScreenController @JvmOverloads constructor(
+@@ -511,6 +626,7 @@ class OnScreenController @JvmOverloads constructor(
      }
      dpadPointer = -1
      setDpad(0)
@@ -455,7 +494,7 @@ index c017abd..c30a063 100644
      held.keys.toList().forEach(::release)
    }
  
-@@ -799,7 +904,7 @@ class OnScreenController @JvmOverloads constructor(
+@@ -799,7 +915,7 @@ class OnScreenController @JvmOverloads constructor(
    /** The default layout (kept once saved). */
    fun resetLayout() {
      if (width == 0 || height == 0) return
@@ -464,7 +503,7 @@ index c017abd..c30a063 100644
      select(null)
      onLayoutChanged?.invoke()
      invalidate()
-@@ -816,6 +921,12 @@ class OnScreenController @JvmOverloads constructor(
+@@ -816,6 +932,12 @@ class OnScreenController @JvmOverloads constructor(
  
    private companion object {
      const val STICK_DEAD_ZONE = 0.15f
@@ -2293,7 +2332,7 @@ index 4564a48..e3834ad 100644
      // Size and opacity: the selected control's, or with none selected all of them.
      val scale = controller.scalePercent()
 diff --git a/android/app/src/main/java/com/rfandango/haku_x/overlay/OverlayLayout.kt b/android/app/src/main/java/com/rfandango/haku_x/overlay/OverlayLayout.kt
-index 2f1ba76..118a4c7 100644
+index 2f1ba76..12bf882 100644
 --- a/android/app/src/main/java/com/rfandango/haku_x/overlay/OverlayLayout.kt
 +++ b/android/app/src/main/java/com/rfandango/haku_x/overlay/OverlayLayout.kt
 @@ -5,7 +5,17 @@ import org.json.JSONObject
@@ -2386,7 +2425,7 @@ index 2f1ba76..118a4c7 100644
      }
      return layout
    }
-@@ -98,21 +121,63 @@ object OverlayStore {
+@@ -98,21 +121,85 @@ object OverlayStore {
        put("version", 2)
        put("controls", controls)
      }
@@ -2401,8 +2440,28 @@ index 2f1ba76..118a4c7 100644
 -  /** Back to the defaults (the file goes). */
 -  fun reset(context: Context) {
 -    File(context.filesDir, FILE).delete()
--  }
--
++  /** Every preset's layout and which is chosen, as one text to keep: another phone's, or after a reinstall. */
++  fun export(context: Context): String = JSONObject().apply {
++    put("hakux_controls", 1)
++    put("preset", preset(context).title)
++    for (p in OverlayPreset.entries) {
++      val f = File(context.filesDir, p.file)
++      if (f.isFile) runCatching { put(p.title, JSONObject(f.readText())) }
++    }
++  }.toString(1)
++
++  /** The layouts in such a text, in place of these (one it doesn't have: the default); false: it isn't one. */
++  fun import(context: Context, text: String): Boolean {
++    val root = runCatching { JSONObject(text) }.getOrNull()?.takeIf { it.has("hakux_controls") } ?: return false
++    for (p in OverlayPreset.entries) {
++      val f = File(context.filesDir, p.file)
++      val o = root.optJSONObject(p.title)
++      if (o != null) f.writeText(o.toString()) else f.delete()
++    }
++    OverlayPreset.entries.firstOrNull { it.title == root.optString("preset") }?.let { setPreset(context, it) }
++    return true
+   }
+ 
    const val MIN_OPACITY = 0.1f
    fun minRadius(h: Float) = h * 0.025f
    fun maxRadius(h: Float) = h * 0.35f
@@ -2457,7 +2516,7 @@ index 2f1ba76..118a4c7 100644
    /**
     * The Duke's arrangement on a landscape screen: left stick up and left with
     * the D-pad below and inside it; the face buttons in two offset columns
-@@ -120,7 +185,7 @@ object OverlayStore {
+@@ -120,7 +207,7 @@ object OverlayStore {
     * black above them; the right stick below and inside them; back, the jewel
     * (the menu) and start at the bottom centre; the triggers in the top corners.
     */
@@ -2466,7 +2525,7 @@ index 2f1ba76..118a4c7 100644
      val c = LinkedHashMap<ControlId, ControlSpec>()
      fun put(id: ControlId, x: Float, y: Float, r: Float) {
        c[id] = ControlSpec(id, x, y, r)
-@@ -151,6 +216,9 @@ object OverlayStore {
+@@ -151,6 +238,9 @@ object OverlayStore {
  
      put(ControlId.LEFT_TRIGGER, h * 0.12f, h * 0.12f, h * 0.075f)
      put(ControlId.RIGHT_TRIGGER, w - h * 0.12f, h * 0.12f, h * 0.075f)
