@@ -1,7 +1,7 @@
 # hakuX Cheats (unofficial build)
 
 [hakuX](https://github.com/rfandango/hakuX) v1.3.0 with a RetroArch-style
-cheat search, memory editor, on-screen overlay and fast-forward.
+cheat search, pointer search, memory editor, on-screen overlay and fast-forward.
 
 - `cheats-overlay.patch`: every change, for commit
   `a90f01ee4629977b36a76175cbd781d383056293` (tag v1.3.0).

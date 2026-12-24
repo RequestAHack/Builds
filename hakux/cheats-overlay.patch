@@ -479,10 +479,10 @@ index c017abd..c30a063 100644
        ControlPainter.DPAD_UP to Button.DPAD_UP,
 diff --git a/android/app/src/main/java/com/rfandango/haku_x/cheats/Cheat.kt b/android/app/src/main/java/com/rfandango/haku_x/cheats/Cheat.kt
 new file mode 100644
-index 0000000..7679151
+index 0000000..0522866
 --- /dev/null
 +++ b/android/app/src/main/java/com/rfandango/haku_x/cheats/Cheat.kt
-@@ -0,0 +1,202 @@
+@@ -0,0 +1,223 @@
 +package com.rfandango.haku_x.cheats
 +
 +import java.util.Locale
@@ -580,12 +580,18 @@ index 0000000..7679151
 +  var rumbleMs1: Int = 0,
 +  var rumbleStrength2: Int = 0,
 +  var rumbleMs2: Int = 0,
++  /**
++   * A pointer cheat's offsets: address holds a pointer, the first offset
++   * from where it points is the next pointer or, the last one, the value.
++   * Empty: the value is at address.
++   */
++  var offsets: List<Int> = emptyList(),
 +  /** A code for the emulator core itself (handler 0: Game Genie and the like): kept in the file, not run here. */
 +  var code: String = "",
 +  var emulatorCode: Boolean = false,
 +) {
 +  /** Its line in the list: what it is called, else what it does. */
-+  fun title(): String = desc.ifEmpty { if (emulatorCode) code else "%08X".format(address) }
++  fun title(): String = desc.ifEmpty { if (emulatorCode) code else way(address, offsets) }
 +
 +  /** Its part of CheatCore.setCheats (native/core/usercheats.h NcUserCheat); off, it does nothing but keeps its place. */
 +  fun words(): IntArray {
@@ -594,7 +600,17 @@ index 0000000..7679151
 +      size.ordinal, if (on) type else 0, if (bigEndian) 1 else 0, if (size.bits < 8) mask else 0xFF,
 +      address, value, repeat, addAddress, addValue,
 +      if (on) rumbleType else 0, rumbleValue, rumblePort, rumbleStrength1, rumbleMs1, rumbleStrength2, rumbleMs2,
++      offsets.size, *IntArray(MAX_OFFSETS) { offsets.getOrElse(it) { 0 } },
 +    )
++  }
++
++  companion object {
++    /** native/core/usercheats.h NC_UC_POINTERS. */
++    const val MAX_OFFSETS = 5
++    const val WORDS = 17 + MAX_OFFSETS
++
++    /** An address, or a pointer's way: 0034A5C8 → +20 → +1C4. */
++    fun way(address: Int, offsets: List<Int>) = "%08X".format(address) + offsets.joinToString("") { " → +%X".format(it) }
 +  }
 +}
 +
@@ -602,6 +618,9 @@ index 0000000..7679151
 +object CheatFile {
 +  /** RetroArch has no float: a 32-bit value with the float's bits for it, and this key for hakuX. */
 +  private const val FLOAT_KEY = "hakux_float"
++
++  /** Nor pointers: their offsets, in hexadecimal. */
++  private const val POINTER_KEY = "hakux_pointer"
 +
 +  fun write(cheats: List<Cheat>): String = buildString {
 +    append("cheats = \"${cheats.size}\"\n")
@@ -632,6 +651,7 @@ index 0000000..7679151
 +      num("repeat_count", c.repeat)
 +      num("repeat_add_to_value", c.addValue)
 +      num("repeat_add_to_address", c.addAddress)
++      if (c.offsets.isNotEmpty()) put(POINTER_KEY, c.offsets.joinToString(" ") { "%X".format(it) })
 +    }
 +  }
 +
@@ -676,6 +696,7 @@ index 0000000..7679151
 +        rumbleMs1 = num("rumble_primary_duration", 0),
 +        rumbleStrength2 = num("rumble_secondary_strength", 0),
 +        rumbleMs2 = num("rumble_secondary_duration", 0),
++        offsets = s(POINTER_KEY).split(' ').mapNotNull { it.toLongOrNull(16)?.toInt() }.take(Cheat.MAX_OFFSETS),
 +        code = s("code"),
 +        emulatorCode = num("handler", 0) == 0,
 +      )
@@ -687,10 +708,10 @@ index 0000000..7679151
 +}
 diff --git a/android/app/src/main/java/com/rfandango/haku_x/cheats/CheatCore.kt b/android/app/src/main/java/com/rfandango/haku_x/cheats/CheatCore.kt
 new file mode 100644
-index 0000000..14a0538
+index 0000000..34f3f5e
 --- /dev/null
 +++ b/android/app/src/main/java/com/rfandango/haku_x/cheats/CheatCore.kt
-@@ -0,0 +1,37 @@
+@@ -0,0 +1,55 @@
 +package com.rfandango.haku_x.cheats
 +
 +/**
@@ -725,15 +746,33 @@ index 0000000..14a0538
 +  /** The whole table of cheats (Cheat.words). */
 +  @JvmStatic external fun setCheats(words: IntArray)
 +
++  /** The pointer search's first moment: memory now and the value's address in it, kept in a file. */
++  @JvmStatic external fun pointerRemember(path: String, address: Int): Boolean
++
++  /** The address kept in that file, or -1. */
++  @JvmStatic external fun pointerRemembered(path: String): Long
++
++  /** The ways that led there then and lead to address now: how many, -1 when it can't look. */
++  @JvmStatic external fun pointerFind(path: String, address: Int, maxOffset: Int, levels: Int): Int
++
++  /** Only the ways that lead to address now stay: how many. */
++  @JvmStatic external fun pointerCheck(address: Int): Int
++
++  /** {base, 1 if the game's own fixed memory, how many offsets, five offsets} each. */
++  @JvmStatic external fun pointerWays(): IntArray
++
++  /** Where a base and its offsets lead now, or -1. */
++  @JvmStatic external fun pointerResolve(base: Int, offsets: IntArray): Long
++
 +  /** 100: the normal speed; up to 400. */
 +  @JvmStatic external fun setFastForward(percent: Int, muted: Boolean)
 +}
 diff --git a/android/app/src/main/java/com/rfandango/haku_x/cheats/CheatMenu.kt b/android/app/src/main/java/com/rfandango/haku_x/cheats/CheatMenu.kt
 new file mode 100644
-index 0000000..b1c29e9
+index 0000000..2de845f
 --- /dev/null
 +++ b/android/app/src/main/java/com/rfandango/haku_x/cheats/CheatMenu.kt
-@@ -0,0 +1,402 @@
+@@ -0,0 +1,556 @@
 +package com.rfandango.haku_x.cheats
 +
 +import android.net.Uri
@@ -763,6 +802,12 @@ index 0000000..b1c29e9
 +  private var minus = 0
 +  private var typedFor = ItemSize.BIT8
 +
++  /* the pointer search's: the value as it was chosen, and how far to look */
++  private var pointerAt: Cheat? = null
++  private var pointerOffset = 0x1000
++  private var pointerLevels = 3
++  private var pointersFound = false
++
 +  /** Its first screen, in the menu m. */
 +  fun root(m: RetroMenu): MenuPage {
 +    menu = m
@@ -783,6 +828,7 @@ index 0000000..b1c29e9
 +  private fun cheatsPage() = MenuPage("Cheats") {
 +    val rows = mutableListOf(
 +      MenuRow("Start or Continue Cheat Search", "Scan memory to create new cheats.") { menu.open(search) },
++      MenuRow("Pointer Search", "For a value that moves: find what always leads to it.") { menu.open(pointers) },
 +      MenuRow("Memory Editor", "View and change the game's memory.") { menu.open(memory(0x00010000, ItemSize.BIT8)) },
 +      MenuRow("Load Cheat File (Replace)", "Load a cheat file and replace existing cheats.") { load(true) },
 +      MenuRow("Load Cheat File (Append)", "Load a cheat file and append to existing cheats.") { load(false) },
@@ -950,6 +996,7 @@ index 0000000..b1c29e9
 +            add(cheats.size, match(now, be != 0L, address, mask, cur))
 +            menu.say("Cheat #${cheats.lastIndex} added.")
 +          },
++          "Pointer Search" to { pointerSearch(match(now, be != 0L, address, mask, cur)) },
 +          "Browse Address: %08X".format(address) to { menu.open(memory(address, now)) },
 +          "Delete Match #$i" to {
 +            CheatCore.searchDelete(number)
@@ -1070,7 +1117,29 @@ index 0000000..b1c29e9
 +          changed()
 +        }
 +      }
-+      rows += MenuRow("Browse Address: %08X".format(c.address)) { menu.open(memory(c.address, c.size)) }
++      list("Pointer", "The address holds a pointer: the value is where it leads.",
++        listOf("OFF") + (1..Cheat.MAX_OFFSETS).map { if (it == 1) "1 offset" else "$it offsets" }, c.offsets.size) { n ->
++        c.offsets = List(n) { c.offsets.getOrElse(it) { 0 } }
++      }
++      c.offsets.forEachIndexed { i, off ->
++        fun set(v: Int) {
++          c.offsets = c.offsets.toMutableList().also { it[i] = v }
++          changed()
++        }
++        rows += MenuRow("Pointer Offset ${i + 1}", null, "+%X".format(off), step = { set(off + it * c.size.bytes) }) {
++          menu.askHex("Pointer Offset ${i + 1}", off, "%X") { set(it) }
++        }
++      }
++      val real = if (c.offsets.isEmpty()) c.address else
++        CheatCore.pointerResolve(c.address, c.offsets.toIntArray()).let { if (it < 0) null else it.toInt() }
++      if (real == null) {
++        rows += MenuRow("The pointer leads nowhere now", "The game hasn't loaded what it leads to. The cheat waits until it does.")
++      } else {
++        rows += MenuRow("Browse Address: %08X".format(real)) { menu.open(memory(real, c.size)) }
++        if (c.offsets.isEmpty()) {
++          rows += MenuRow("Pointer Search", "If this cheat stops working when the game loads something.") { pointerSearch(c.copy()) }
++        }
++      }
 +      if (c.size.bits < 8) {
 +        number("Memory Address Mask", "Address bitmask when Memory Search Size < 8-bit.", c.mask, ItemSize.BIT8) { c.mask = it }
 +      }
@@ -1123,6 +1192,129 @@ index 0000000..b1c29e9
 +    menu.say("Cheat #$at added.")
 +  }
 +
++  // -------------------------------------------------------------- pointers
++
++  /** For the value c is at, found by the search or a cheat. */
++  private fun pointerSearch(c: Cheat) {
++    pointerAt = c
++    menu.open(pointers)
++  }
++
++  private val pointers = MenuPage("Pointer Search") {
++    val c = pointerAt
++    val file = session.pointerFile()
++    val kept = file?.takeIf { it.isFile }?.let { CheatCore.pointerRemembered(it.path) } ?: -1L
++    val rows = mutableListOf(
++      MenuRow(
++        "Memory Address", "Where the value is right now. Find it with the cheat search.",
++        c?.let { "%08X".format(it.address) } ?: "Not set",
++      ) {
++        menu.askAddress(c?.address ?: 0) {
++          pointerAt = (c ?: Cheat(size = ItemSize.BIT32)).copy(address = it)
++          menu.refresh()
++        }
++      },
++      MenuRow(
++        "Step 1: Remember This Moment", "While the address is right, before the game moves the value.",
++        if (kept >= 0) "Remembered: %08X".format(kept) else "",
++      ) { remember(kept >= 0) },
++      MenuRow(
++        "Step 2: Find Pointers", "After it has moved and you have searched for the new address.",
++      ) { findPointers(kept) },
++      MenuRow("Largest Offset", "How far past a pointer the value can be.", "+%X".format(pointerOffset), step = {
++        pointerOffset = OFFSETS[(OFFSETS.indexOf(pointerOffset) + it).coerceIn(OFFSETS.indices)]
++        menu.refresh()
++      }),
++      MenuRow("Most Pointers in a Row", "More finds more, and takes longer.", "$pointerLevels", step = {
++        pointerLevels = (pointerLevels + it).coerceIn(1, Cheat.MAX_OFFSETS)
++        menu.refresh()
++      }),
++    )
++    if (!pointersFound) return@MenuPage rows
++
++    val ways = CheatCore.pointerWays().toList().chunked(8)
++    rows += MenuRow(
++      "Check Again", "After it has moved once more: only the pointers that lead to the address above stay.",
++      "${ways.size} found",
++    ) { checkPointers() }
++    val size = c?.size ?: ItemSize.BIT32
++    ways.take(SHOWN).forEachIndexed { i, w ->
++      val base = w[0]
++      val offsets = w.subList(3, 3 + w[2])
++      val to = CheatCore.pointerResolve(base, offsets.toIntArray())
++      val value = if (to < 0) null else size.ofBytes(CheatCore.peek(to.toInt(), size.bytes).toList(), c?.bigEndian == true)
++      rows += MenuRow(
++        "Pointer #$i: ${Cheat.way(base, offsets)}",
++        if (w[1] != 0) null else "Starts outside the game's fixed memory: less certain.",
++        if (value == null || size.bits < 8) "" else size.show(value),
++      ) {
++        val made = (c ?: Cheat(size = size)).copy(enabled = false, address = base, offsets = offsets, value = value ?: 0)
++        menu.pick(Cheat.way(base, offsets), listOf(
++          "Create Pointer Cheat" to {
++            add(cheats.size, made)
++            menu.say("Cheat #${cheats.lastIndex} added.")
++          },
++          "Create and Open It" to {
++            add(cheats.size, made)
++            if (cheats.lastOrNull() === made) menu.open(details(made))
++          },
++        ))
++      }
++    }
++    if (ways.size > SHOWN) rows += MenuRow("The first $SHOWN of ${ways.size} are shown.")
++    rows
++  }
++
++  private fun remember(again: Boolean) {
++    val c = pointerAt
++    val file = session.pointerFile()
++    if (c == null || file == null) {
++      menu.say("Set the address first.")
++      return
++    }
++    val go = {
++      menu.work("Remembering the game's memory…", {
++        file.parentFile?.mkdirs()
++        CheatCore.peek(c.address, 1)[0] >= 0 && CheatCore.pointerRemember(file.path, c.address)
++      }) { ok ->
++        menu.say(if (ok) "Remembered. Play until the value moves." else "It couldn't be kept: check the address and the free space.")
++        menu.refresh()
++      }
++    }
++    if (again) menu.confirm("Replace the moment remembered before?") { go() } else go()
++  }
++
++  private fun findPointers(kept: Long) {
++    val c = pointerAt
++    val file = session.pointerFile()
++    when {
++      c == null || file == null -> menu.say("Set the address first.")
++      kept < 0 -> menu.say("Do step 1 first, while the old address still works.")
++      kept.toInt() == c.address -> menu.say("The address hasn't changed. Search for the value again after it moves.")
++      else -> menu.work("Looking for pointers…\nThis can take up to a minute.", {
++        CheatCore.pointerFind(file.path, c.address, pointerOffset, pointerLevels)
++      }) { n ->
++        pointersFound = n > 0
++        menu.say(
++          when {
++            n > 0 -> "$n pointers found."
++            n == 0 -> "None found. Try a larger offset, or more pointers in a row."
++            else -> "It couldn't look: do step 1 again."
++          }
++        )
++        menu.refresh()
++      }
++    }
++  }
++
++  private fun checkPointers() {
++    val c = pointerAt ?: return
++    menu.confirm("Keep only the pointers that lead to %08X now?".format(c.address)) {
++      menu.say("${CheatCore.pointerCheck(c.address)} left.")
++      menu.refresh()
++    }
++  }
++
 +  // ---------------------------------------------------------------- memory
 +
 +  private fun memory(address: Int, size: ItemSize) = MemoryPage(address, size) { at, s, v ->
@@ -1134,14 +1326,15 @@ index 0000000..b1c29e9
 +    const val SHOWN = 100
 +    const val ADD_MAX = 100
 +    const val FILE_MAX = 4 shl 20
++    val OFFSETS = listOf(0x100, 0x400, 0x1000, 0x4000, 0x10000)
 +  }
 +}
 diff --git a/android/app/src/main/java/com/rfandango/haku_x/cheats/CheatSession.kt b/android/app/src/main/java/com/rfandango/haku_x/cheats/CheatSession.kt
 new file mode 100644
-index 0000000..e5616d6
+index 0000000..9d114e6
 --- /dev/null
 +++ b/android/app/src/main/java/com/rfandango/haku_x/cheats/CheatSession.kt
-@@ -0,0 +1,72 @@
+@@ -0,0 +1,74 @@
 +package com.rfandango.haku_x.cheats
 +
 +import android.content.Context
@@ -1192,6 +1385,9 @@ index 0000000..e5616d6
 +    }
 +  }
 +
++  /** The pointer search's first moment for this game, as big as the console's memory. */
++  fun pointerFile(): File? = file?.let { File(context.cacheDir, "pointer/${it.nameWithoutExtension}.moment") }
++
 +  fun save() {
 +    val f = file ?: return
 +    runCatching {
@@ -1204,13 +1400,12 @@ index 0000000..e5616d6
 +
 +  /** The list to the core, from the next frame on. */
 +  fun apply() {
-+    val words = IntArray(cheats.size * WORDS)
-+    cheats.forEachIndexed { i, c -> c.words().copyInto(words, i * WORDS) }
++    val words = IntArray(cheats.size * Cheat.WORDS)
++    cheats.forEachIndexed { i, c -> c.words().copyInto(words, i * Cheat.WORDS) }
 +    CheatCore.setCheats(words)
 +  }
 +
 +  companion object {
-+    private const val WORDS = 16
 +    val RATES = listOf(150, 200, 300, 400)
 +  }
 +}
@@ -1468,10 +1663,10 @@ index 0000000..e8f40b2
 +}
 diff --git a/android/app/src/main/java/com/rfandango/haku_x/cheats/RetroMenu.kt b/android/app/src/main/java/com/rfandango/haku_x/cheats/RetroMenu.kt
 new file mode 100644
-index 0000000..723762b
+index 0000000..ec18e04
 --- /dev/null
 +++ b/android/app/src/main/java/com/rfandango/haku_x/cheats/RetroMenu.kt
-@@ -0,0 +1,353 @@
+@@ -0,0 +1,355 @@
 +package com.rfandango.haku_x.cheats
 +
 +import android.app.Activity
@@ -1733,10 +1928,12 @@ index 0000000..723762b
 +    }
 +
 +  /** An address: hexadecimal, with or without 0x. */
-+  fun askAddress(now: Int, set: (Int) -> Unit) =
-+    ask("Memory Address (hexadecimal)", "%08X".format(now), true) { t ->
++  fun askAddress(now: Int, set: (Int) -> Unit) = askHex("Memory Address", now, "%08X", set)
++
++  fun askHex(what: String, now: Int, format: String, set: (Int) -> Unit) =
++    ask("$what (hexadecimal)", format.format(now), true) { t ->
 +      val v = t.trim().removePrefix("0x").removePrefix("0X").toLongOrNull(16)?.takeIf { it in 0..0xFFFFFFFF }
-+      if (v == null) say("That isn't an address.") else set(v.toInt())
++      if (v == null) say("That isn't a hexadecimal number.") else set(v.toInt())
 +      v != null
 +    }
 +
@@ -2302,10 +2499,10 @@ index 10732ad..a6cc9d2 100644
    <string name="migrate_hdd_title">Xbox hard disk</string>
 diff --git a/android/app/src/test/java/com/rfandango/haku_x/cheats/CheatTest.kt b/android/app/src/test/java/com/rfandango/haku_x/cheats/CheatTest.kt
 new file mode 100644
-index 0000000..f5a036d
+index 0000000..0e5d039
 --- /dev/null
 +++ b/android/app/src/test/java/com/rfandango/haku_x/cheats/CheatTest.kt
-@@ -0,0 +1,85 @@
+@@ -0,0 +1,92 @@
 +package com.rfandango.haku_x.cheats
 +
 +import org.junit.Assert.assertArrayEquals
@@ -2354,6 +2551,7 @@ index 0000000..f5a036d
 +      Cheat("Health", true, ItemSize.FLOAT, 1, 100f.toRawBits(), 0x80123450.toInt()),
 +      Cheat("Flags", false, ItemSize.BIT2, 4, 3, 0x10, mask = 0x0C, bigEndian = true, repeat = 4, addAddress = 2, addValue = 5),
 +      Cheat("Rumble", true, rumbleType = 4, rumblePort = 2, rumbleStrength1 = 65535, rumbleMs1 = 200),
++      Cheat("Cans", true, ItemSize.BIT32, 1, 99, 0x34A5C8, offsets = listOf(0x20, 0x1C4)),
 +    )
 +    assertEquals(cheats, CheatFile.read(CheatFile.write(cheats)))
 +  }
@@ -2384,9 +2582,15 @@ index 0000000..f5a036d
 +    assertNull(CheatFile.read("<html>"))
 +  }
 +
++  @Test fun pointers() {
++    val c = Cheat(enabled = true, address = 0x34A5C8, offsets = listOf(0x20, 0x1C4))
++    assertEquals("0034A5C8 → +20 → +1C4", c.title())
++    assertEquals(listOf(2, 0x20, 0x1C4, 0, 0, 0), c.words().drop(16))
++  }
++
 +  @Test fun offKeepsItsPlace() {
 +    val c = Cheat(enabled = false, type = 4, rumbleType = 2)
-+    assertEquals(16, c.words().size)
++    assertEquals(Cheat.WORDS, c.words().size)
 +    assertEquals(0, c.words()[1])
 +    assertEquals(0, c.words()[9])
 +  }
@@ -2407,14 +2611,15 @@ index 7e542cf..1068743 100644
  
  ```
 diff --git a/native/CMakeLists.txt b/native/CMakeLists.txt
-index 99fbd3e..bfc5e30 100644
+index 99fbd3e..214a194 100644
 --- a/native/CMakeLists.txt
 +++ b/native/CMakeLists.txt
-@@ -63,6 +63,10 @@ add_library(hakux_native STATIC
+@@ -63,6 +63,11 @@ add_library(hakux_native STATIC
    core/options.c
    core/cheats.c
    core/memscan.c
 +  core/search.c
++  core/ptrscan.c
 +  core/usercheats.c
 +  core/memedit.c
 +  core/ffwd.c
@@ -2446,21 +2651,28 @@ index c6f88cb..dadfba1 100644
  }
 diff --git a/native/app/cheats_jni.c b/native/app/cheats_jni.c
 new file mode 100644
-index 0000000..320add8
+index 0000000..22d14be
 --- /dev/null
 +++ b/native/app/cheats_jni.c
-@@ -0,0 +1,125 @@
+@@ -0,0 +1,307 @@
 +/*
 + * hakuX native core, app front end — the in-game menu's Cheats, memory
 + * editor and fast-forward (com.rfandango.haku_x.cheats.CheatCore).
 + */
 +#include "native/core/ffwd.h"
 +#include "native/core/memedit.h"
++#include "native/core/ptrscan.h"
 +#include "native/core/search.h"
 +#include "native/core/usercheats.h"
 +
 +#include <jni.h>
++#include <fcntl.h>
++#include <stdio.h>
 +#include <stdlib.h>
++#include <string.h>
++#include <sys/mman.h>
++#include <sys/stat.h>
++#include <unistd.h>
 +
 +#define FN(ret, name) \
 +    __attribute__((visibility("default"))) JNIEXPORT ret JNICALL Java_com_rfandango_haku_1x_cheats_CheatCore_##name
@@ -2574,6 +2786,181 @@ index 0000000..320add8
 +FN(void, setFastForward)(JNIEnv *env, jclass cls, jint percent, jboolean muted)
 +{
 +    nc_ffwd_set(percent < 0 ? 100 : (unsigned)percent, muted);
++}
++
++/* ------------------------------------------------------- the pointer search
++ *
++ * The first moment is a file, so that loading a savestate (the core starts
++ * again) doesn't lose it: this header, each page's address, then RAM. */
++
++typedef struct Moment { char magic[8]; uint32_t size, target; } Moment;
++static const char k_moment[8] = "HXPTR01";
++static NcPtrPath g_ways[NC_PTR_RESULTS];
++static int g_nways;
++
++static uint32_t *page_addresses(const NcVm *vm)
++{
++    uint32_t *va = calloc(vm->ram_size / NC_PAGE, sizeof(*va));
++    for (uint32_t p = 0; va && p < vm->ram_size / NC_PAGE; p++) {
++        va[p] = vm->page_used[p] ? nc_memedit_va(vm, p * NC_PAGE) : 0;
++    }
++    return va;
++}
++
++static uint32_t peek32(uint32_t va, bool *ok)
++{
++    uint32_t v = 0;
++    for (unsigned i = 0; i < 4; i++) {
++        const int b = nc_memedit_peek(va + i);
++        *ok = *ok && b >= 0;
++        v |= (uint32_t)(b & 0xFF) << 8 * i;
++    }
++    return v;
++}
++
++/* An address as the search has it: by the page's own mapping. */
++static uint32_t canonical(const NcVm *vm, uint32_t va)
++{
++    const uint32_t pa = nc_vm_phys(vm, va);
++    return pa < vm->ram_size ? nc_memedit_va(vm, pa) : va;
++}
++
++/* Memory now, and the value's address in it, kept in path. */
++FN(jboolean, pointerRemember)(JNIEnv *env, jclass cls, jstring path, jint address)
++{
++    const NcVm *vm = nc_memedit_vm();
++    uint32_t *va = vm ? page_addresses(vm) : NULL;
++    const char *p = (*env)->GetStringUTFChars(env, path, NULL);
++    FILE *f = va && p ? fopen(p, "wb") : NULL;
++    bool ok = f != NULL;
++    if (f) {
++        Moment h = {.size = vm->ram_size, .target = canonical(vm, (uint32_t)address)};
++        memcpy(h.magic, k_moment, sizeof(h.magic));
++        const size_t pages = vm->ram_size / NC_PAGE;
++        ok = fwrite(&h, sizeof(h), 1, f) == 1 && fwrite(va, sizeof(*va), pages, f) == pages &&
++             fwrite(vm->phys, NC_PAGE, pages, f) == pages;
++        ok = fclose(f) == 0 && ok;
++        if (!ok) {
++            unlink(p);
++        }
++    }
++    if (p) {
++        (*env)->ReleaseStringUTFChars(env, path, p);
++    }
++    free(va);
++    return ok;
++}
++
++/* The address kept there, or -1. */
++FN(jlong, pointerRemembered)(JNIEnv *env, jclass cls, jstring path)
++{
++    const char *p = (*env)->GetStringUTFChars(env, path, NULL);
++    FILE *f = p ? fopen(p, "rb") : NULL;
++    Moment h;
++    const bool ok = f && fread(&h, sizeof(h), 1, f) == 1 && !memcmp(h.magic, k_moment, sizeof(h.magic));
++    if (f) {
++        fclose(f);
++    }
++    if (p) {
++        (*env)->ReleaseStringUTFChars(env, path, p);
++    }
++    return ok ? (jlong)h.target : -1;
++}
++
++/* The ways from then to address now: how many; -1: it can't be done. */
++FN(jint, pointerFind)(JNIEnv *env, jclass cls, jstring path, jint address, jint max_offset, jint levels)
++{
++    const NcVm *vm = nc_memedit_vm();
++    const char *p = (*env)->GetStringUTFChars(env, path, NULL);
++    const int fd = vm && p ? open(p, O_RDONLY | O_CLOEXEC) : -1;
++    if (p) {
++        (*env)->ReleaseStringUTFChars(env, path, p);
++    }
++    if (fd < 0) {
++        return -1;
++    }
++    const size_t pages = vm->ram_size / NC_PAGE, head = sizeof(Moment) + pages * 4, size = head + vm->ram_size;
++    struct stat st;
++    void *map = fstat(fd, &st) == 0 && (size_t)st.st_size == size ? mmap(NULL, size, PROT_READ, MAP_PRIVATE, fd, 0)
++                                                                  : MAP_FAILED;
++    close(fd);
++    if (map == MAP_FAILED) {
++        return -1;
++    }
++    const Moment *h = map;
++    uint32_t *va = page_addresses(vm);
++    int n = -1;
++    if (va && !memcmp(h->magic, k_moment, sizeof(h->magic)) && h->size == vm->ram_size) {
++        /* the image by its header, where the loader left it: "XBEH", its size at 0x10C */
++        const uint32_t lo = 0x10000;
++        bool ok = true;
++        const uint32_t magic = peek32(lo, &ok), span = peek32(lo + 0x10C, &ok);
++        const uint32_t hi = lo + (ok && magic == 0x48454258 && span < vm->ram_size ? span : 0x400000);
++        const NcPtrView then = {(const uint8_t *)map + head, vm->ram_size, (const uint32_t *)(h + 1), h->target};
++        const NcPtrView now = {vm->phys, vm->ram_size, va, canonical(vm, (uint32_t)address)};
++        n = nc_ptr_find(&then, &now, lo, hi, (uint32_t)max_offset, (unsigned)levels, g_ways);
++    }
++    free(va);
++    munmap(map, size);
++    g_nways = n < 0 ? 0 : n;
++    return n;
++}
++
++static bool resolve(uint32_t *va, unsigned n, const uint32_t *off)
++{
++    for (unsigned i = 0; i < n; i++) {
++        bool ok = true;
++        const uint32_t v = peek32(*va, &ok);
++        if (!ok || !v) {
++            return false;
++        }
++        *va = v + off[i];
++    }
++    return true;
++}
++
++/* Where the pointers lead now, or -1. */
++FN(jlong, pointerResolve)(JNIEnv *env, jclass cls, jint base, jintArray offsets)
++{
++    uint32_t off[NC_PTR_LEVELS], va = (uint32_t)base;
++    const jsize n = (*env)->GetArrayLength(env, offsets);
++    if (n > NC_PTR_LEVELS) {
++        return -1;
++    }
++    (*env)->GetIntArrayRegion(env, offsets, 0, n, (jint *)off);
++    return resolve(&va, (unsigned)n, off) ? (jlong)va : -1;
++}
++
++/* Only the ways that lead to address now stay: how many. */
++FN(jint, pointerCheck)(JNIEnv *env, jclass cls, jint address)
++{
++    const NcVm *vm = nc_memedit_vm();
++    int n = 0;
++    for (int i = 0; vm && i < g_nways; i++) {
++        uint32_t va = g_ways[i].base;
++        if (resolve(&va, g_ways[i].n, g_ways[i].off) && canonical(vm, va) == canonical(vm, (uint32_t)address)) {
++            g_ways[n++] = g_ways[i];
++        }
++    }
++    g_nways = n;
++    return n;
++}
++
++/* The ways: {base, 1 if it is the image's, how many offsets, five offsets} each. */
++FN(jintArray, pointerWays)(JNIEnv *env, jclass cls)
++{
++    jint v[NC_PTR_RESULTS * 8];
++    for (int i = 0; i < g_nways; i++) {
++        v[i * 8] = (jint)g_ways[i].base;
++        v[i * 8 + 1] = g_ways[i].fixed;
++        v[i * 8 + 2] = (jint)g_ways[i].n;
++        memcpy(&v[i * 8 + 3], g_ways[i].off, sizeof(g_ways[i].off));
++    }
++    jintArray a = (*env)->NewIntArray(env, g_nways * 8);
++    if (a) {
++        (*env)->SetIntArrayRegion(env, a, 0, g_nways * 8, v);
++    }
++    return a;
 +}
 diff --git a/native/cmake/app.cmake b/native/cmake/app.cmake
 index 35877b3..0156276 100644
@@ -2864,6 +3251,268 @@ index b9ef80c..b00dde6 100644
      nc_cheats_run(&mem);
      for (unsigned i = 0; i < nc_cheat_count(); i++) {
          if (!g_logged[i] && nc_cheat_misses((int)i)) {
+diff --git a/native/core/ptrscan.c b/native/core/ptrscan.c
+new file mode 100644
+index 0000000..380b816
+--- /dev/null
++++ b/native/core/ptrscan.c
+@@ -0,0 +1,201 @@
++/*
++ * hakuX native core — the pointer search (ptrscan.h).
++ *
++ * It goes back from the value, in both moments at once: a pointer a little
++ * before the value in one has to have its like in the other, at the same
++ * distance. That leaves few pairs at each step, all of them true in both.
++ */
++#include "native/core/ptrscan.h"
++
++#include <stdlib.h>
++#include <string.h>
++
++#define PAGE 4096u
++#define PAIRS_MAX (1u << 21)
++#define HASH_SIZE (PAIRS_MAX * 2)
++/* like pointers to one place (a list's nodes to its head), at most */
++#define ALIKE_MAX 256u
++
++typedef struct Ref { uint32_t value, at; } Ref;         /* the pointer at "at" */
++typedef struct Refs { Ref *r; uint32_t n; } Refs;
++typedef struct Pair { uint32_t a, b, off; int32_t up; } Pair;   /* a place in each; up: the pair its pointer leads to */
++
++static int by_value(const void *x, const void *y)
++{
++    const Ref *a = x, *b = y;
++    if (a->value != b->value) {
++        return a->value < b->value ? -1 : 1;
++    }
++    return a->at < b->at ? -1 : a->at > b->at;
++}
++
++/* Every pointer into memory in use, by where it points. */
++static bool collect(const NcPtrView *v, Refs *out)
++{
++    uint8_t *used = calloc(1u << 17, 1);        /* a bit per virtual page */
++    uint32_t cap = 1u << 18;
++    out->n = 0;
++    out->r = malloc(cap * sizeof(*out->r));
++    if (!used || !out->r) {
++        free(used);
++        return false;
++    }
++    for (uint32_t p = 0; p < v->size / PAGE; p++) {
++        const uint32_t page = v->va[p] / PAGE;
++        if (page) {
++            used[page / 8] |= (uint8_t)(1u << page % 8);
++        }
++    }
++    for (uint32_t p = 0; p < v->size / PAGE; p++) {
++        for (uint32_t i = 0; v->va[p] && i < PAGE; i += 4) {
++            uint32_t x;
++            memcpy(&x, v->ram + (size_t)p * PAGE + i, 4);
++            if (!(used[x / PAGE / 8] >> (x / PAGE % 8) & 1)) {
++                continue;
++            }
++            if (out->n == cap) {
++                Ref *more = realloc(out->r, (size_t)cap * 2 * sizeof(*more));
++                if (!more) {
++                    free(used);
++                    return false;
++                }
++                out->r = more;
++                cap *= 2;
++            }
++            out->r[out->n].value = x;
++            out->r[out->n++].at = v->va[p] + i;
++        }
++    }
++    free(used);
++    qsort(out->r, out->n, sizeof(*out->r), by_value);
++    return true;
++}
++
++/* The first pointer to value or further. */
++static uint32_t first(const Refs *s, uint32_t value)
++{
++    uint32_t lo = 0, hi = s->n;
++    while (lo < hi) {
++        const uint32_t mid = lo + (hi - lo) / 2;
++        if (s->r[mid].value < value) {
++            lo = mid + 1;
++        } else {
++            hi = mid;
++        }
++    }
++    return lo;
++}
++
++/* Whether the pair is new; it is noted. */
++static bool note(uint64_t *hash, uint32_t a, uint32_t b)
++{
++    const uint64_t key = (uint64_t)a << 32 | b;
++    uint32_t h = (uint32_t)((key * 0x9E3779B97F4A7C15ull) >> 32) & (HASH_SIZE - 1);
++    while (hash[h]) {
++        if (hash[h] == key) {
++            return false;
++        }
++        h = (h + 1) & (HASH_SIZE - 1);
++    }
++    hash[h] = key;
++    return true;
++}
++
++/* The way from at, whose pointer leads off before pair i's place. */
++static void path(const Pair *pairs, uint32_t i, uint32_t at, uint32_t off, bool fixed, NcPtrPath *out)
++{
++    memset(out, 0, sizeof(*out));
++    out->base = at;
++    out->fixed = fixed;
++    out->off[out->n++] = off;
++    for (int32_t k = (int32_t)i; pairs[k].up >= 0; k = pairs[k].up) {
++        out->off[out->n++] = pairs[k].off;
++    }
++}
++
++int nc_ptr_find(const NcPtrView *a, const NcPtrView *b, uint32_t lo, uint32_t hi, uint32_t max_off, unsigned levels,
++                NcPtrPath *out)
++{
++    Refs ra = {0}, rb = {0};
++    Pair *pairs = malloc(PAIRS_MAX * sizeof(*pairs));
++    uint64_t *hash = calloc(HASH_SIZE, sizeof(*hash));
++    NcPtrPath *loose = malloc(NC_PTR_RESULTS * sizeof(*loose));
++    int found = -1;
++    if (!pairs || !hash || !loose || !collect(a, &ra) || !collect(b, &rb)) {
++        goto done;
++    }
++    uint32_t n = 1, from = 0, nloose = 0;
++    found = 0;
++    pairs[0] = (Pair){a->target, b->target, 0, -1};
++    note(hash, a->target, b->target);
++    levels = levels > NC_PTR_LEVELS ? NC_PTR_LEVELS : levels;
++    for (unsigned level = 0; level < levels && found < NC_PTR_RESULTS; level++) {
++        const uint32_t end = n;
++        const bool last = level + 1 == levels;
++        for (uint32_t i = from; i < end && found < NC_PTR_RESULTS; i++) {
++            const uint32_t ta = pairs[i].a, tb = pairs[i].b;
++            const uint32_t low = ta > max_off ? ta - max_off : 0;
++            /* the nearest before the place first: the likeliest start of its block */
++            for (uint32_t e = first(&ra, ta + 1); e > 0 && ra.r[e - 1].value >= low;) {
++                const uint32_t v = ra.r[e - 1].value, off = ta - v;
++                uint32_t s = e;
++                while (s > 0 && ra.r[s - 1].value == v) {
++                    s--;
++                }
++                const uint32_t group = e - s;
++                e = s;
++                if (tb < off || group > ALIKE_MAX) {
++                    continue;
++                }
++                const uint32_t bs = first(&rb, tb - off);
++                uint32_t be = bs;
++                while (be < rb.n && rb.r[be].value == tb - off && be - bs <= ALIKE_MAX) {
++                    be++;
++                }
++                if (be - bs > ALIKE_MAX) {
++                    continue;
++                }
++                for (uint32_t x = s; x < s + group; x++) {
++                    const uint32_t at = ra.r[x].at;
++                    const bool fixed = at >= lo && at < hi;
++                    for (uint32_t y = bs; y < be; y++) {
++                        const bool same = rb.r[y].at == at;
++                        /* a place in the image is only its own like */
++                        if (fixed && !same) {
++                            continue;
++                        }
++                        /* the last level's others would lead nowhere: only ends count there */
++                        if (last && !same) {
++                            continue;
++                        }
++                        /* full: no further from here, but an end still counts */
++                        const bool room = n < PAIRS_MAX;
++                        if ((!room && !same) || (room && !note(hash, at, rb.r[y].at))) {
++                            continue;
++                        }
++                        if (fixed && found < NC_PTR_RESULTS) {
++                            path(pairs, i, at, off, true, &out[found++]);
++                        } else if (same && !fixed && nloose < NC_PTR_RESULTS) {
++                            path(pairs, i, at, off, false, &loose[nloose++]);
++                        }
++                        /* a place in the image is the best start there is */
++                        if (room && !fixed && !last) {
++                            pairs[n++] = (Pair){at, rb.r[y].at, off, (int32_t)i};
++                        }
++                    }
++                }
++            }
++        }
++        from = end;
++    }
++    for (uint32_t i = 0; i < nloose && found < NC_PTR_RESULTS; i++) {
++        out[found++] = loose[i];
++    }
++done:
++    free(ra.r);
++    free(rb.r);
++    free(pairs);
++    free(hash);
++    free(loose);
++    return found;
++}
+diff --git a/native/core/ptrscan.h b/native/core/ptrscan.h
+new file mode 100644
+index 0000000..e4fd2f7
+--- /dev/null
++++ b/native/core/ptrscan.h
+@@ -0,0 +1,49 @@
++/*
++ * hakuX native core — the pointer search (the in-game menu's Cheats): how
++ * the game itself finds a value that moves when it loads something.
++ *
++ * It takes two moments of the console's memory with the value's address in
++ * each, and looks for the ways that lead to both: from the same place,
++ * through the same offsets. A way is base, then for each offset the pointer
++ * there plus it: [[base] + o0] + o1. Pure C (tests/hle/test_ptrscan.c); one
++ * caller at a time, the emulation paused.
++ */
++#ifndef NATIVE_CORE_PTRSCAN_H
++#define NATIVE_CORE_PTRSCAN_H
++
++#include <stdbool.h>
++#include <stdint.h>
++
++#ifdef __cplusplus
++extern "C" {
++#endif
++
++#define NC_PTR_LEVELS 5
++#define NC_PTR_RESULTS 200
++
++/* A moment: RAM, and each 4 KiB page's virtual address (0: not in use). */
++typedef struct NcPtrView {
++    const uint8_t *ram;
++    uint32_t size;
++    const uint32_t *va;
++    uint32_t target;
++} NcPtrView;
++
++typedef struct NcPtrPath {
++    uint32_t base;
++    bool fixed;                 /* base is in the game's own image: there for good */
++    uint32_t n;                 /* offsets */
++    uint32_t off[NC_PTR_LEVELS];
++} NcPtrPath;
++
++/* The ways to a's target in a and to b's in b: at most NC_PTR_RESULTS, those
++ * from the image [lo, hi) first, then the shortest. Offsets up to max_off,
++ * up to levels of them. -1: no memory for it. */
++int nc_ptr_find(const NcPtrView *a, const NcPtrView *b, uint32_t lo, uint32_t hi, uint32_t max_off, unsigned levels,
++                NcPtrPath *out);
++
++#ifdef __cplusplus
++}
++#endif
++
++#endif
 diff --git a/native/core/search.c b/native/core/search.c
 new file mode 100644
 index 0000000..c0ef4f9
@@ -3166,10 +3815,10 @@ index 0000000..f3624c5
 +#endif
 diff --git a/native/core/usercheats.c b/native/core/usercheats.c
 new file mode 100644
-index 0000000..401f33c
+index 0000000..5c9faae
 --- /dev/null
 +++ b/native/core/usercheats.c
-@@ -0,0 +1,212 @@
+@@ -0,0 +1,227 @@
 +/*
 + * hakuX native core — the player's own cheats (usercheats.h).
 + */
@@ -3301,6 +3950,21 @@ index 0000000..401f33c
 +    }
 +}
 +
++/* The address itself, by its pointers; false: one leads nowhere now. */
++static bool follow(const NcCheatMem *m, const NcUserCheat *c, uint32_t *va)
++{
++    *va = c->va;
++    for (uint32_t i = 0; i < MIN(c->pointers, NC_UC_POINTERS); i++) {
++        uint8_t b[4];
++        const uint32_t p = m->read(m->opaque, *va, b, 4) ? nc_item_load(b, NC_ITEM_32, false, 0) : 0;
++        if (!p) {
++            return false;
++        }
++        *va = p + c->offsets[i];
++    }
++    return true;
++}
++
 +/* The next address: add items further, under 8 bits through the byte's. */
 +static void advance(const NcUserCheat *c, uint32_t *va, uint8_t *mask)
 +{
@@ -3328,9 +3992,9 @@ index 0000000..401f33c
 +    bool run = true;
 +    for (unsigned i = 0; i < g_n; i++) {
 +        const NcUserCheat *c = &g_c[i];
-+        uint32_t cur, va = c->va, v = c->value;
++        uint32_t cur, va, v = c->value;
 +        uint8_t mask = (uint8_t)c->mask;
-+        const bool here = load(m, c, va, mask, &cur);
++        const bool here = follow(m, c, &va) && load(m, c, va, mask, &cur);
 +        if (here && c->rumble) {
 +            rumble(i, c, cur, now_ms);
 +        }
@@ -3384,10 +4048,10 @@ index 0000000..401f33c
 +}
 diff --git a/native/core/usercheats.h b/native/core/usercheats.h
 new file mode 100644
-index 0000000..4781003
+index 0000000..c70db0a
 --- /dev/null
 +++ b/native/core/usercheats.h
-@@ -0,0 +1,53 @@
+@@ -0,0 +1,56 @@
 +/*
 + * hakuX native core — the cheats the player makes in the game (the in-game
 + * menu's Cheats), as RetroArch's "RetroArch" handler runs its own: a value
@@ -3409,6 +4073,7 @@ index 0000000..4781003
 +#endif
 +
 +#define NC_UCHEATS_MAX 1000
++#define NC_UC_POINTERS 5
 +
 +/* RetroArch's cheat_type and rumble_type numbers. */
 +enum { NC_UC_OFF, NC_UC_SET, NC_UC_ADD, NC_UC_SUB, NC_UC_NEXT_EQ, NC_UC_NEXT_NEQ, NC_UC_NEXT_LT, NC_UC_NEXT_GT };
@@ -3426,6 +4091,8 @@ index 0000000..4781003
 +    uint32_t repeat, add_va, add_value; /* times; items further, value more each time */
 +    uint32_t rumble, rumble_value, rumble_port; /* port: player - 1, 4 and up: all */
 +    uint32_t strength1, ms1, strength2, ms2;
++    /* Pointers followed from va to the address (ptrscan.h's ways), 0: va is it. */
++    uint32_t pointers, offsets[NC_UC_POINTERS];
 +} NcUserCheat;
 +
 +#define NC_UCHEAT_WORDS (sizeof(NcUserCheat) / 4)
@@ -3670,29 +4337,179 @@ index 68d2c9f..95b4001 100644
   * the guest's time goes on for the hold's first 8 ms, then stands still
   * till its end, as through a pause, the devices going on. _begin: false if
 diff --git a/tests/hle/CMakeLists.txt b/tests/hle/CMakeLists.txt
-index d58451f..0fd50fa 100644
+index d58451f..f026e7d 100644
 --- a/tests/hle/CMakeLists.txt
 +++ b/tests/hle/CMakeLists.txt
-@@ -29,6 +29,8 @@ set(HLE_PURE_SOURCES
+@@ -29,6 +29,9 @@ set(HLE_PURE_SOURCES
    ${REPO_ROOT}/hw/xbox/hle/shader/psh.c
    ${REPO_ROOT}/hw/xbox/hle/pb/pusher.c
    ${REPO_ROOT}/native/core/cheats.c
 +  ${REPO_ROOT}/native/core/search.c
++  ${REPO_ROOT}/native/core/ptrscan.c
 +  ${REPO_ROOT}/native/core/usercheats.c
    ${NC_DEPS}/root/subprojects/nv2a_vsh_cpu/src/nv2a_vsh_disassembler.c
  )
  add_library(hle_pure STATIC ${HLE_PURE_SOURCES})
-@@ -53,6 +55,10 @@ hle_test(test_ffhw)
+@@ -53,6 +56,12 @@ hle_test(test_ffhw)
  hle_test(test_psh)
  hle_test(test_apu_hrtf)
  hle_test(test_cheats)
 +hle_test(test_search)
++hle_test(test_ptrscan)
 +if(NOT MSVC)
 +  target_link_libraries(test_search m pthread)
++  target_link_libraries(test_ptrscan m pthread)
 +endif()
  hle_test(test_vkcompat)
  # vk/compat_map.h: the Khronos headers alone (SDL3's copy)
  target_include_directories(test_vkcompat PRIVATE ${NC_DEPS}/SDL3/src/video/khronos)
+diff --git a/tests/hle/test_ptrscan.c b/tests/hle/test_ptrscan.c
+new file mode 100644
+index 0000000..ded3f04
+--- /dev/null
++++ b/tests/hle/test_ptrscan.c
+@@ -0,0 +1,141 @@
++/*
++ * hakuX native core — the pointer search (native/core/ptrscan.c), and a
++ * cheat that follows what it finds (native/core/usercheats.c).
++ */
++#include "hle_test.h"
++
++#include "native/core/ptrscan.h"
++#include "native/core/search.h"
++#include "native/core/usercheats.h"
++
++#define PAGES 64u
++#define SIZE (PAGES * 4096u)
++#define IMAGE 0x10000u
++#define HEAP 0x500000u          /* the pages after the image's 16 */
++
++static uint8_t g_a[SIZE], g_b[SIZE];
++static uint32_t g_va[PAGES];
++
++static uint32_t at(uint32_t va)
++{
++    return va >= HEAP ? va - HEAP + 16 * 4096 : va - IMAGE;
++}
++
++static void put(uint8_t *m, uint32_t va, uint32_t v)
++{
++    memcpy(m + at(va), &v, 4);
++}
++
++static void setup(void)
++{
++    memset(g_a, 0, SIZE);
++    memset(g_b, 0, SIZE);
++    for (uint32_t p = 0; p < PAGES; p++) {
++        g_va[p] = p < 16 ? IMAGE + p * 4096 : HEAP + (p - 16) * 4096;
++    }
++}
++
++static int find(uint32_t ta, uint32_t tb, unsigned levels, NcPtrPath *out)
++{
++    const NcPtrView a = {g_a, SIZE, g_va, ta}, b = {g_b, SIZE, g_va, tb};
++    return nc_ptr_find(&a, &b, IMAGE, IMAGE + 16 * 4096, 0x1000, levels, out);
++}
++
++static bool rd(void *o, uint32_t va, void *buf, unsigned n)
++{
++    if (!(va >= IMAGE && va + n <= IMAGE + 0x10000) && !(va >= HEAP && va + n <= HEAP + 48 * 4096)) {
++        return false;
++    }
++    memcpy(buf, (uint8_t *)o + at(va), n);
++    return true;
++}
++
++static bool wr(void *o, uint32_t va, const void *buf, unsigned n)
++{
++    memcpy((uint8_t *)o + at(va), buf, n);
++    return true;
++}
++
++/* image -> the game -> the player -> cans, player and game both moved. */
++static void scene(uint8_t *m, uint32_t game, uint32_t player)
++{
++    put(m, IMAGE + 0x3450, game);
++    put(m, game + 0x20, player);
++    put(m, player + 0x1C4, 30);
++}
++
++static void test_two_levels(void)
++{
++    static NcPtrPath r[NC_PTR_RESULTS];
++    setup();
++    scene(g_a, HEAP + 0x1000, HEAP + 0x5000);
++    scene(g_b, HEAP + 0x9000, HEAP + 0x12340);
++    /* in the first moment only: another way, that doesn't hold */
++    put(g_a, IMAGE + 0x100, HEAP + 0x5100);
++    put(g_b, IMAGE + 0x100, HEAP + 0x5100);
++    const int n = find(HEAP + 0x5000 + 0x1C4, HEAP + 0x12340 + 0x1C4, 3, r);
++    HT_EQ_U32(n, 1);
++    HT_CHECK(r[0].fixed);
++    HT_EQ_U32(r[0].base, IMAGE + 0x3450);
++    HT_EQ_U32(r[0].n, 2);
++    HT_EQ_U32(r[0].off[0], 0x20);
++    HT_EQ_U32(r[0].off[1], 0x1C4);
++    HT_EQ_U32(find(HEAP + 0x5000 + 0x1C4, HEAP + 0x12340 + 0x1C4, 1, r), 0);
++
++    /* the cheat goes the same way in a third moment */
++    static uint8_t c[SIZE];
++    scene(c, HEAP + 0x20000, HEAP + 0x21000);
++    const NcCheatMem mem = {c, rd, wr};
++    NcUserCheat u = {.item = NC_ITEM_32, .type = NC_UC_SET, .va = r[0].base, .value = 99, .repeat = 1, .pointers = 2,
++                     .offsets = {0x20, 0x1C4}};
++    nc_ucheats_set(&u, 1);
++    HT_EQ_U32(nc_ucheats_run(&mem, 0), 4);
++    uint32_t v;
++    memcpy(&v, c + at(HEAP + 0x21000 + 0x1C4), 4);
++    HT_EQ_U32(v, 99);
++    /* loading: the pointer is empty, and nothing is written */
++    put(c, HEAP + 0x20000 + 0x20, 0);
++    HT_EQ_U32(nc_ucheats_run(&mem, 0), 0);
++    memcpy(&v, c + at(IMAGE + 0x3450), 4);
++    HT_EQ_U32(v, HEAP + 0x20000);
++}
++
++/* A place that stayed, but not in the image: after the image's. */
++static void test_order(void)
++{
++    static NcPtrPath r[NC_PTR_RESULTS];
++    setup();
++    const uint32_t pa = HEAP + 0x5000, pb = HEAP + 0x8000;
++    put(g_a, HEAP + 0x40, pa);
++    put(g_b, HEAP + 0x40, pb);
++    put(g_a, IMAGE + 0x40, pa);
++    put(g_b, IMAGE + 0x40, pb);
++    HT_EQ_U32(find(pa + 8, pb + 8, 1, r), 2);
++    HT_CHECK(r[0].fixed && r[0].base == IMAGE + 0x40);
++    HT_CHECK(!r[1].fixed && r[1].base == HEAP + 0x40);
++    HT_EQ_U32(find(pa + 8, pb + 12, 2, r), 0);
++}
++
++/* A ring of nodes ends. */
++static void test_loop(void)
++{
++    static NcPtrPath r[NC_PTR_RESULTS];
++    setup();
++    for (uint32_t i = 0; i < 100; i++) {
++        put(g_a, HEAP + i * 0x40, HEAP + (i + 1) % 100 * 0x40);
++        put(g_b, HEAP + 0x8000 + i * 0x40, HEAP + 0x8000 + (i + 1) % 100 * 0x40);
++    }
++    put(g_a, IMAGE + 4, HEAP);
++    put(g_b, IMAGE + 4, HEAP + 0x8000);
++    const int n = find(HEAP + 0x40 * 3 + 0x10, HEAP + 0x8000 + 0x40 * 3 + 0x10, 5, r);
++    HT_CHECK(n >= 1);
++    HT_EQ_U32(r[0].base, IMAGE + 4);
++}
++
++int main(void)
++{
++    HT_RUN(test_two_levels);
++    HT_RUN(test_order);
++    HT_RUN(test_loop);
++    HT_DONE();
++}
 diff --git a/tests/hle/test_search.c b/tests/hle/test_search.c
 new file mode 100644
 index 0000000..4911f5c
