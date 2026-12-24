@@ -19,7 +19,7 @@ index c3867ea..1a92181 100644
  
  Xbox Live through Insignia, and game fixes.
 diff --git a/android/app/build.gradle.kts b/android/app/build.gradle.kts
-index 6d3022c..ad33e36 100644
+index 6d3022c..33effee 100644
 --- a/android/app/build.gradle.kts
 +++ b/android/app/build.gradle.kts
 @@ -74,7 +74,10 @@ android {
@@ -29,7 +29,7 @@ index 6d3022c..ad33e36 100644
 -      resValue("string", "app_name", "hakuX")
 +      // an unofficial build: beside hakuX's own app, not in its place
 +      applicationIdSuffix = ".cheats"
-+      versionNameSuffix = "-cheats2"
++      versionNameSuffix = "-cheats3"
 +      resValue("string", "app_name", "hakuX Cheats")
        isMinifyEnabled = true
        proguardFiles(
@@ -809,10 +809,10 @@ index 0000000..34f3f5e
 +}
 diff --git a/android/app/src/main/java/com/rfandango/haku_x/cheats/CheatMenu.kt b/android/app/src/main/java/com/rfandango/haku_x/cheats/CheatMenu.kt
 new file mode 100644
-index 0000000..2de845f
+index 0000000..5b28ad4
 --- /dev/null
 +++ b/android/app/src/main/java/com/rfandango/haku_x/cheats/CheatMenu.kt
-@@ -0,0 +1,556 @@
+@@ -0,0 +1,563 @@
 +package com.rfandango.haku_x.cheats
 +
 +import android.net.Uri
@@ -1312,12 +1312,19 @@ index 0000000..2de845f
 +      menu.say("Set the address first.")
 +      return
 +    }
++    if (CheatCore.peek(c.address, 1)[0] < 0) {
++      menu.say(
++        if (c.address in 0..0xFFFF) "%X looks like a value, not an address. Find it with the cheat search, then tap the match.".format(c.address)
++        else "There is no memory at %08X. Search for the value again.".format(c.address)
++      )
++      return
++    }
 +    val go = {
 +      menu.work("Remembering the game's memory…", {
 +        file.parentFile?.mkdirs()
-+        CheatCore.peek(c.address, 1)[0] >= 0 && CheatCore.pointerRemember(file.path, c.address)
++        CheatCore.pointerRemember(file.path, c.address)
 +      }) { ok ->
-+        menu.say(if (ok) "Remembered. Play until the value moves." else "It couldn't be kept: check the address and the free space.")
++        menu.say(if (ok) "Remembered. Play until the value moves." else "It couldn't be kept: the phone may be out of space.")
 +        menu.refresh()
 +      }
 +    }
@@ -1703,10 +1710,10 @@ index 0000000..e8f40b2
 +}
 diff --git a/android/app/src/main/java/com/rfandango/haku_x/cheats/RetroMenu.kt b/android/app/src/main/java/com/rfandango/haku_x/cheats/RetroMenu.kt
 new file mode 100644
-index 0000000..ec18e04
+index 0000000..a8da1ff
 --- /dev/null
 +++ b/android/app/src/main/java/com/rfandango/haku_x/cheats/RetroMenu.kt
-@@ -0,0 +1,355 @@
+@@ -0,0 +1,383 @@
 +package com.rfandango.haku_x.cheats
 +
 +import android.app.Activity
@@ -1938,20 +1945,48 @@ index 0000000..ec18e04
 +        else InputType.TYPE_TEXT_FLAG_CAP_SENTENCES
 +      imeOptions = EditorInfo.IME_ACTION_DONE or EditorInfo.IME_FLAG_NO_EXTRACT_UI
 +    }
-+    val box = FrameLayout(activity).apply {
-+      setPadding(dp(20), dp(8), dp(20), 0)
-+      addView(edit)
-+    }
-+    val d = dialog().setTitle(what).setView(box)
-+      .setPositiveButton(android.R.string.ok, null)
-+      .setNegativeButton(android.R.string.cancel, null)
-+      .create()
++    // low, and at the top: beside a phone's keyboard in landscape an alert's own text box has no room left
++    val d = Dialog(activity, android.R.style.Theme_Material_Dialog_NoActionBar)
 +    fun done() {
 +      if (accept(edit.text.toString())) d.dismiss()
 +    }
-+    d.window?.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_VISIBLE)
++    fun button(label: Int, tap: () -> Unit) = TextView(activity).apply {
++      setText(label)
++      setTextColor(ACCENT)
++      setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
++      gravity = Gravity.CENTER
++      minimumWidth = dp(64)
++      minimumHeight = dp(48)
++      isFocusable = true
++      setOnClickListener { tap() }
++    }
++    edit.setTextSize(TypedValue.COMPLEX_UNIT_SP, 20f)
++    val line = LinearLayout(activity).apply {
++      gravity = Gravity.CENTER_VERTICAL
++      addView(edit, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
++      addView(button(android.R.string.cancel) { d.dismiss() })
++      addView(button(android.R.string.ok) { done() })
++    }
++    d.setContentView(LinearLayout(activity).apply {
++      orientation = LinearLayout.VERTICAL
++      setBackgroundColor(BAR)
++      setPadding(dp(16), dp(8), dp(8), dp(4))
++      addView(TextView(activity).apply {
++        text = what
++        setTextColor(DIM)
++        setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
++      })
++      addView(line)
++    })
++    d.window?.apply {
++      setGravity(Gravity.TOP)
++      setLayout(minOf(dp(560), activity.resources.displayMetrics.widthPixels), ViewGroup.LayoutParams.WRAP_CONTENT)
++      @Suppress("DEPRECATION")
++      setSoftInputMode(
++        WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_VISIBLE or WindowManager.LayoutParams.SOFT_INPUT_ADJUST_NOTHING
++      )
++    }
 +    d.show()
-+    d.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener { done() }
 +    edit.setOnEditorActionListener { _, _, _ ->
 +      done()
 +      true
