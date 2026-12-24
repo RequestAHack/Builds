@@ -34,7 +34,7 @@ index 6d3022c..ad33e36 100644
        proguardFiles(
          getDefaultProguardFile("proguard-android-optimize.txt"),
 diff --git a/android/app/src/main/java/com/rfandango/haku_x/NativeCoreActivity.kt b/android/app/src/main/java/com/rfandango/haku_x/NativeCoreActivity.kt
-index 93fc02f..ed4414b 100644
+index 93fc02f..85f388c 100644
 --- a/android/app/src/main/java/com/rfandango/haku_x/NativeCoreActivity.kt
 +++ b/android/app/src/main/java/com/rfandango/haku_x/NativeCoreActivity.kt
 @@ -1,6 +1,7 @@
@@ -128,7 +128,7 @@ index 93fc02f..ed4414b 100644
 +          editControls()
 +        },
 +        MenuRow("Save Controls to File", "Every preset's layout, to keep outside the app.") { saveControls(menu) },
-+        MenuRow("Load Controls from File", "Replaces the layouts here with a saved file's.") { loadControls(menu) },
++        MenuRow("Load Controls from File", "The presets a saved file has, in place of the ones here.") { loadControls(menu) },
 +        MenuRow("Fast-Forward", "The overlay's button: tap to turn it on and off, or hold it.", if (fastForward) "ON" else "OFF", step = {
 +          flip { setFastForward(!fastForward) }
 +        }) { flip { setFastForward(!fastForward) } },
@@ -2332,7 +2332,7 @@ index 4564a48..e3834ad 100644
      // Size and opacity: the selected control's, or with none selected all of them.
      val scale = controller.scalePercent()
 diff --git a/android/app/src/main/java/com/rfandango/haku_x/overlay/OverlayLayout.kt b/android/app/src/main/java/com/rfandango/haku_x/overlay/OverlayLayout.kt
-index 2f1ba76..12bf882 100644
+index 2f1ba76..f8edae7 100644
 --- a/android/app/src/main/java/com/rfandango/haku_x/overlay/OverlayLayout.kt
 +++ b/android/app/src/main/java/com/rfandango/haku_x/overlay/OverlayLayout.kt
 @@ -5,7 +5,17 @@ import org.json.JSONObject
@@ -2425,7 +2425,7 @@ index 2f1ba76..12bf882 100644
      }
      return layout
    }
-@@ -98,21 +121,85 @@ object OverlayStore {
+@@ -98,21 +121,83 @@ object OverlayStore {
        put("version", 2)
        put("controls", controls)
      }
@@ -2450,13 +2450,11 @@ index 2f1ba76..12bf882 100644
 +    }
 +  }.toString(1)
 +
-+  /** The layouts in such a text, in place of these (one it doesn't have: the default); false: it isn't one. */
++  /** The layouts in such a text, in place of these (one it doesn't have stays); false: it isn't one. */
 +  fun import(context: Context, text: String): Boolean {
 +    val root = runCatching { JSONObject(text) }.getOrNull()?.takeIf { it.has("hakux_controls") } ?: return false
 +    for (p in OverlayPreset.entries) {
-+      val f = File(context.filesDir, p.file)
-+      val o = root.optJSONObject(p.title)
-+      if (o != null) f.writeText(o.toString()) else f.delete()
++      root.optJSONObject(p.title)?.let { File(context.filesDir, p.file).writeText(it.toString()) }
 +    }
 +    OverlayPreset.entries.firstOrNull { it.title == root.optString("preset") }?.let { setPreset(context, it) }
 +    return true
@@ -2516,7 +2514,7 @@ index 2f1ba76..12bf882 100644
    /**
     * The Duke's arrangement on a landscape screen: left stick up and left with
     * the D-pad below and inside it; the face buttons in two offset columns
-@@ -120,7 +207,7 @@ object OverlayStore {
+@@ -120,7 +205,7 @@ object OverlayStore {
     * black above them; the right stick below and inside them; back, the jewel
     * (the menu) and start at the bottom centre; the triggers in the top corners.
     */
@@ -2525,7 +2523,7 @@ index 2f1ba76..12bf882 100644
      val c = LinkedHashMap<ControlId, ControlSpec>()
      fun put(id: ControlId, x: Float, y: Float, r: Float) {
        c[id] = ControlSpec(id, x, y, r)
-@@ -151,6 +238,9 @@ object OverlayStore {
+@@ -151,6 +236,9 @@ object OverlayStore {
  
      put(ControlId.LEFT_TRIGGER, h * 0.12f, h * 0.12f, h * 0.075f)
      put(ControlId.RIGHT_TRIGGER, w - h * 0.12f, h * 0.12f, h * 0.075f)
