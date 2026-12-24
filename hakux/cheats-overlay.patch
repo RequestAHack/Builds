@@ -1,14 +1,15 @@
 diff --git a/CHANGELOG.md b/CHANGELOG.md
-index c3867ea..8a92bfd 100644
+index c3867ea..1a92181 100644
 --- a/CHANGELOG.md
 +++ b/CHANGELOG.md
-@@ -1,5 +1,14 @@
+@@ -1,5 +1,15 @@
  # Changelog
  
 +## v1.3.0-cheats (unofficial build)
 +
 +- **Cheats** — the in-game menu's Cheats works as RetroArch's: a cheat search over the console's memory (1 to 32 bits, and floats), a list of your own cheats for each game with RetroArch's options, `.cht` files loaded and saved
 +- **Pointer cheats** — for a value that moves when the game loads something: a pointer search over two moments, and cheats that follow the pointer
++- **duke-custom** — a third overlay preset, the Duke with a player's own arrangement
 +- **Controls** — every preset's layout saved to a file, and loaded from one
 +- **Memory editor** — the console's memory in hexadecimal, changed in place
 +- **On-screen overlay** — the retropad-fast-forward preset, after RetroArch's, beside the Duke's; menu → On-Screen Overlay
@@ -2332,10 +2333,10 @@ index 4564a48..e3834ad 100644
      // Size and opacity: the selected control's, or with none selected all of them.
      val scale = controller.scalePercent()
 diff --git a/android/app/src/main/java/com/rfandango/haku_x/overlay/OverlayLayout.kt b/android/app/src/main/java/com/rfandango/haku_x/overlay/OverlayLayout.kt
-index 2f1ba76..f8edae7 100644
+index 2f1ba76..5cb9f60 100644
 --- a/android/app/src/main/java/com/rfandango/haku_x/overlay/OverlayLayout.kt
 +++ b/android/app/src/main/java/com/rfandango/haku_x/overlay/OverlayLayout.kt
-@@ -5,7 +5,17 @@ import org.json.JSONObject
+@@ -5,7 +5,19 @@ import org.json.JSONObject
  import java.io.File
  
  /** How a control is drawn and how it takes touches. */
@@ -2350,11 +2351,13 @@ index 2f1ba76..f8edae7 100644
 +enum class OverlayPreset(val title: String, val file: String) {
 +  RETROPAD("retropad-fast-forward", "overlay_layout_retropad.json"),
 +  DUKE("duke", "overlay_layout.json"),
++  /** The Duke's look with a player's own places: the left stick further in, the face buttons a diamond. */
++  DUKE_CUSTOM("duke-custom", "overlay_layout_duke_custom.json"),
 +}
  
  /** The on-screen controller's controls, laid out like the original Xbox controller (the "Duke"). */
  enum class ControlId(val kind: ControlKind, val label: String, val title: String) {
-@@ -25,6 +35,9 @@ enum class ControlId(val kind: ControlKind, val label: String, val title: String
+@@ -25,6 +37,9 @@ enum class ControlId(val kind: ControlKind, val label: String, val title: String
    RIGHT_STICK_CLICK(ControlKind.CLICK, "RS", "Right stick click"),
    DPAD(ControlKind.DPAD, "", "D-pad"),
    MENU(ControlKind.MENU, "", "Menu"),
@@ -2364,7 +2367,7 @@ index 2f1ba76..f8edae7 100644
  }
  
  /**
-@@ -42,10 +55,10 @@ class ControlSpec(
+@@ -42,10 +57,10 @@ class ControlSpec(
    fun copy() = ControlSpec(id, cx, cy, radius, visible, opacity)
  }
  
@@ -2378,7 +2381,7 @@ index 2f1ba76..f8edae7 100644
  }
  
  /**
-@@ -55,13 +68,23 @@ class OverlayLayout(val controls: MutableMap<ControlId, ControlSpec>) {
+@@ -55,13 +70,23 @@ class OverlayLayout(val controls: MutableMap<ControlId, ControlSpec>) {
   * fractions of its height. Missing: the defaults for the screen at hand.
   */
  object OverlayStore {
@@ -2406,7 +2409,7 @@ index 2f1ba76..f8edae7 100644
      if (!file.isFile) {
        return layout
      }
-@@ -70,15 +93,15 @@ object OverlayStore {
+@@ -70,15 +95,15 @@ object OverlayStore {
        val controls = root.optJSONObject("controls") ?: return layout
        for (id in ControlId.entries) {
          val c = controls.optJSONObject(id.name) ?: continue
@@ -2425,7 +2428,7 @@ index 2f1ba76..f8edae7 100644
      }
      return layout
    }
-@@ -98,21 +121,83 @@ object OverlayStore {
+@@ -98,21 +123,112 @@ object OverlayStore {
        put("version", 2)
        put("controls", controls)
      }
@@ -2466,7 +2469,36 @@ index 2f1ba76..f8edae7 100644
  
 +  fun defaults(w: Float, h: Float, preset: OverlayPreset): OverlayLayout = when (preset) {
 +    OverlayPreset.DUKE -> duke(w, h)
++    OverlayPreset.DUKE_CUSTOM -> dukeCustom(w, h)
 +    OverlayPreset.RETROPAD -> retropad(w, h)
++  }
++
++  /** Measured on a 2340 by 1080 screen; on others the sides keep to their edges. */
++  private fun dukeCustom(w: Float, h: Float): OverlayLayout {
++    val c = duke(w, h).controls
++    val u = h / 1080f
++    for (spec in c.values) spec.visible = false
++    fun put(id: ControlId, x: Float, y: Float) = c.getValue(id).run {
++      cx = when {
++        x < 800f -> x * u
++        x > 1540f -> w - (2340f - x) * u
++        else -> w / 2 + (x - 1170f) * u
++      }
++      cy = y * u
++      visible = true
++    }
++    put(ControlId.MENU, 340.5f, 48f)
++    put(ControlId.LEFT_TRIGGER, 424f, 424f)
++    put(ControlId.RIGHT_TRIGGER, 1991.5f, 431.5f)
++    put(ControlId.LEFT_STICK, 635.5f, 628f)
++    put(ControlId.RIGHT_STICK, 130.5f, 484f)
++    put(ControlId.Y, 1823f, 610f)
++    put(ControlId.X, 1690.5f, 743f)
++    put(ControlId.A, 1967f, 727f)
++    put(ControlId.B, 1832.5f, 871.5f)
++    put(ControlId.BACK, 1061f, 976.5f)
++    put(ControlId.START, 1280f, 976f)
++    return OverlayLayout(c, OverlayPreset.DUKE_CUSTOM)
 +  }
 +
 +  /**
@@ -2514,7 +2546,7 @@ index 2f1ba76..f8edae7 100644
    /**
     * The Duke's arrangement on a landscape screen: left stick up and left with
     * the D-pad below and inside it; the face buttons in two offset columns
-@@ -120,7 +205,7 @@ object OverlayStore {
+@@ -120,7 +236,7 @@ object OverlayStore {
     * black above them; the right stick below and inside them; back, the jewel
     * (the menu) and start at the bottom centre; the triggers in the top corners.
     */
@@ -2523,7 +2555,7 @@ index 2f1ba76..f8edae7 100644
      val c = LinkedHashMap<ControlId, ControlSpec>()
      fun put(id: ControlId, x: Float, y: Float, r: Float) {
        c[id] = ControlSpec(id, x, y, r)
-@@ -151,6 +236,9 @@ object OverlayStore {
+@@ -151,6 +267,9 @@ object OverlayStore {
  
      put(ControlId.LEFT_TRIGGER, h * 0.12f, h * 0.12f, h * 0.075f)
      put(ControlId.RIGHT_TRIGGER, w - h * 0.12f, h * 0.12f, h * 0.075f)
