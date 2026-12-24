@@ -1,14 +1,15 @@
 diff --git a/CHANGELOG.md b/CHANGELOG.md
-index c3867ea..6796e5f 100644
+index c3867ea..9620ec9 100644
 --- a/CHANGELOG.md
 +++ b/CHANGELOG.md
-@@ -1,5 +1,16 @@
+@@ -1,5 +1,17 @@
  # Changelog
  
 +## v1.3.0-cheats (unofficial build)
 +
 +- **Cheats** — the in-game menu's Cheats works as RetroArch's: a cheat search over the console's memory (1 to 32 bits, and floats), a list of your own cheats for each game with RetroArch's options, `.cht` files loaded and saved
 +- **Pointer cheats** — for a value that moves when the game loads something: a pointer search over two moments, and cheats that follow the pointer
++- **Memory dump** — the console's memory, or only the game's program, saved as a zip
 +- **Shortcuts** — a button to move about in the menus that goes straight back to the game, and one in the overlay that opens Cheats where it was left
 +- **duke-custom** — a third overlay preset, the Duke with a player's own arrangement
 +- **Controls** — every preset's layout saved to a file, and loaded from one
@@ -20,7 +21,7 @@ index c3867ea..6796e5f 100644
  
  Xbox Live through Insignia, and game fixes.
 diff --git a/android/app/build.gradle.kts b/android/app/build.gradle.kts
-index 6d3022c..ca55314 100644
+index 6d3022c..8895f25 100644
 --- a/android/app/build.gradle.kts
 +++ b/android/app/build.gradle.kts
 @@ -74,7 +74,10 @@ android {
@@ -30,7 +31,7 @@ index 6d3022c..ca55314 100644
 -      resValue("string", "app_name", "hakuX")
 +      // an unofficial build: beside hakuX's own app, not in its place
 +      applicationIdSuffix = ".cheats"
-+      versionNameSuffix = "-cheats4"
++      versionNameSuffix = "-cheats5"
 +      resValue("string", "app_name", "hakuX Cheats")
        isMinifyEnabled = true
        proguardFiles(
@@ -837,13 +838,14 @@ index 0000000..34f3f5e
 +}
 diff --git a/android/app/src/main/java/com/rfandango/haku_x/cheats/CheatMenu.kt b/android/app/src/main/java/com/rfandango/haku_x/cheats/CheatMenu.kt
 new file mode 100644
-index 0000000..5b28ad4
+index 0000000..7c04cdf
 --- /dev/null
 +++ b/android/app/src/main/java/com/rfandango/haku_x/cheats/CheatMenu.kt
-@@ -0,0 +1,563 @@
+@@ -0,0 +1,580 @@
 +package com.rfandango.haku_x.cheats
 +
 +import android.net.Uri
++import java.io.File
 +
 +/**
 + * The in-game menu's Cheats, laid out and named as RetroArch's Quick Menu >
@@ -898,6 +900,8 @@ index 0000000..5b28ad4
 +      MenuRow("Start or Continue Cheat Search", "Scan memory to create new cheats.") { menu.open(search) },
 +      MenuRow("Pointer Search", "For a value that moves: find what always leads to it.") { menu.open(pointers) },
 +      MenuRow("Memory Editor", "View and change the game's memory.") { menu.open(memory(0x00010000, ItemSize.BIT8)) },
++      MenuRow("Dump Memory: Game Code", "The game's program and fixed data, as a small zip.") { dump(true) },
++      MenuRow("Dump Memory: Everything", "All of the console's memory at this moment, as a larger zip.") { dump(false) },
 +      MenuRow("Load Cheat File (Replace)", "Load a cheat file and replace existing cheats.") { load(true) },
 +      MenuRow("Load Cheat File (Append)", "Load a cheat file and append to existing cheats.") { load(false) },
 +      MenuRow("Reload Game Specific Cheats", "Reload all existing cheats.") {
@@ -994,6 +998,20 @@ index 0000000..5b28ad4
 +      val s = menu.activity.contentResolver.openOutputStream(uri, "wt") ?: error("The file can't be written.")
 +      s.use { it.write(text.toByteArray()) }
 +    }) { menu.say("Cheat file saved.") }
++  }
++
++  private fun dump(codeOnly: Boolean) {
++    if (!CheatCore.ready()) {
++      menu.say("The game hasn't started yet.")
++      return
++    }
++    pickFile(true, "$gameName ${if (codeOnly) "code" else "memory"}.zip") { uri ->
++      val list = cheats.map { it.copy() }
++      menu.work("Saving the game's memory…", {
++        val s = menu.activity.contentResolver.openOutputStream(uri, "wt") ?: error("The file can't be written.")
++        s.use { MemoryDump.write(it, File(menu.activity.cacheDir, "dump.tmp"), list, gameName, codeOnly) }
++      }) { menu.say("Memory dump saved.") }
++    }
 +  }
 +
 +  // ---------------------------------------------------------------- search
@@ -1482,6 +1500,67 @@ index 0000000..9d114e6
 +
 +  companion object {
 +    val RATES = listOf(150, 200, 300, 400)
++  }
++}
+diff --git a/android/app/src/main/java/com/rfandango/haku_x/cheats/MemoryDump.kt b/android/app/src/main/java/com/rfandango/haku_x/cheats/MemoryDump.kt
+new file mode 100644
+index 0000000..a1aa796
+--- /dev/null
++++ b/android/app/src/main/java/com/rfandango/haku_x/cheats/MemoryDump.kt
+@@ -0,0 +1,55 @@
++package com.rfandango.haku_x.cheats
++
++import java.io.DataInputStream
++import java.io.File
++import java.io.OutputStream
++import java.util.zip.ZipEntry
++import java.util.zip.ZipOutputStream
++
++/**
++ * The console's memory as a zip, to look at outside the app: memory.bin (RAM, page after page),
++ * pages.bin (each 4 KiB page's address, little-endian, 0: not in use), and the cheats at that
++ * moment (cheats.cht), whose addresses say what is what.
++ */
++object MemoryDump {
++  private const val PAGE = 4096
++  private const val IMAGE = 0x10000
++
++  /** codeOnly: just the game's own program and its fixed data; the other pages are left empty. */
++  fun write(out: OutputStream, scratch: File, cheats: List<Cheat>, game: String, codeOnly: Boolean) {
++    // the pointer search's file is memory as it is now: its header, the pages' addresses, RAM
++    scratch.parentFile?.mkdirs()
++    try {
++      if (!CheatCore.pointerRemember(scratch.path, IMAGE)) error("The memory couldn't be read, or the phone is out of space.")
++      DataInputStream(scratch.inputStream().buffered(1 shl 20)).use { read(it, out, cheats, game, codeOnly) }
++    } finally {
++      scratch.delete()
++    }
++  }
++
++  private fun read(moment: DataInputStream, out: OutputStream, cheats: List<Cheat>, game: String, codeOnly: Boolean) {
++    moment.skipBytes(8)
++    val size = Integer.reverseBytes(moment.readInt())
++    moment.skipBytes(4)
++    val table = ByteArray(size / PAGE * 4).also(moment::readFully)
++    val pages = IntArray(size / PAGE) { ItemSize.BIT32.ofBytes(List(4) { b -> table[it * 4 + b].toInt() and 0xFF }, false)!! }
++    val span = ItemSize.BIT32.ofBytes(CheatCore.peek(IMAGE + 0x10C, 4).toList(), false)?.takeIf { it in 1..size } ?: 0x400000
++    ZipOutputStream(out.buffered(1 shl 16)).use { zip ->
++      zip.putNextEntry(ZipEntry("info.txt"))
++      zip.write("game: $game\nram: $size\nimage: %08X + %X\ncontents: ${if (codeOnly) "image" else "all"}\n".format(IMAGE, span).toByteArray())
++      zip.putNextEntry(ZipEntry("cheats.cht"))
++      zip.write(CheatFile.write(cheats).toByteArray())
++      zip.putNextEntry(ZipEntry("pages.bin"))
++      zip.write(table)
++      zip.putNextEntry(ZipEntry("memory.bin"))
++      val page = ByteArray(PAGE)
++      val empty = ByteArray(PAGE)
++      for (va in pages) {
++        moment.readFully(page)
++        val wanted = va != 0 && (!codeOnly || va in IMAGE until IMAGE + span)
++        zip.write(if (wanted) page else empty)
++      }
++      zip.closeEntry()
++    }
 +  }
 +}
 diff --git a/android/app/src/main/java/com/rfandango/haku_x/cheats/MemoryView.kt b/android/app/src/main/java/com/rfandango/haku_x/cheats/MemoryView.kt
