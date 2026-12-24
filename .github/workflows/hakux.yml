@@ -112,6 +112,24 @@ jobs:
           bash ./gradlew --no-daemon testReleaseUnitTest assembleRelease
           mkdir -p "$GITHUB_WORKSPACE/out"
           cp app/build/outputs/apk/release/app-release.apk "$GITHUB_WORKSPACE/out/hakuX-1.3.0-cheats.apk"
+      - name: What the APK holds
+        run: |
+          bt="$ANDROID_HOME/build-tools/36.1.0"; apk=out/hakuX-1.3.0-cheats.apk
+          "$bt/apksigner" verify --print-certs "$apk" | head -3
+          "$bt/aapt2" dump badging "$apk" | grep -E "^package|application-label:|native-code|launchable"
+          unzip -l "$apk" | grep -E "lib/|classes|total| files"
+          unzip -q -o "$apk" "lib/*" "classes*.dex" -d x
+          nm=$(ls "$ANDROID_HOME/ndk/$NDK"/toolchains/llvm/prebuilt/*/bin/llvm-nm)
+          "$nm" -D --defined-only x/lib/arm64-v8a/libhakuxcore.so | grep -o "Java_.*" | sort > so.txt
+          wc -l < so.txt; grep CheatCore so.txt
+          # every native method the app calls is in the library, and the names weren't shrunk away
+          grep -rhoE "external fun [A-Za-z]+" src/android/app/src/main/java/com/rfandango | awk '{print $3}' | sort -u > want.txt
+          sed 's/.*_//' so.txt | sort -u > have.txt
+          comm -23 want.txt have.txt > missing.txt; cat missing.txt; test ! -s missing.txt
+          strings x/classes*.dex > dex.txt
+          for n in searchStart searchRun searchPage peek poke setCheats setFastForward; do grep -qx "$n" dex.txt; done
+          grep -q "Lcom/rfandango/haku_x/cheats/CheatCore;" dex.txt
+          echo "checks passed"
       - uses: actions/upload-artifact@v4
         with:
           name: hakuX-1.3.0-cheats
