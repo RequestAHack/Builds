@@ -70,6 +70,9 @@ object CheatCore {
     m.optJSONArray("page")?.let { a -> page = IntArray(a.length()) { a.optLong(it).toInt() } }
     if (m.optLong("size") > 0) size = m.optLong("size")
     Log.i("QuestPad", "cheats: memory $size search ${state.toList()} first ${page.take(5)} ${error.orEmpty()}")
+    if (Log.isLoggable("QuestPadTest", Log.DEBUG)) { // the phone test turns this on
+      Log.d("QuestPadTest", "matches " + (0 until page.size / 5).joinToString(" ") { "%X=%d".format(page[it * 5 + 1], page[it * 5 + 4]) })
+    }
   }
 
   /** Not on the UI thread: it waits. */
