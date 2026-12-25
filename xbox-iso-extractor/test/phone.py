@@ -59,12 +59,15 @@ def seek(pat):
             if re.search(pat, t) and b[3] - b[1] > 8: return tap(pat)
         adb("shell", "input", "swipe", "160", "480", "160", "250"); time.sleep(1.2)
     tap(pat, 3)
+def top():
+    time.sleep(2)
+    for k in range(3): adb('shell', 'input', 'swipe', '160', '200', '160', '600'); time.sleep(1)
 def downloads():
     if not any(re.search(r"^(Downloads?|Files in Downloads?)$", n[0]) for n in nodes()): tap("^Show roots$"); tap("^Downloads$")
 # a mod
-seek(r"^Add a mod"); downloads(); seek(r"^mod\.zip"); find("^Mod added: 1 file replaced"); find("^Save modded ISO .2 files"); shot("mod")
-seek(r"^media\.bin$"); tap("^Replace this file$"); downloads(); seek(r"^small\.bin"); find(r"^media\.bin will be small\.bin"); find("^Save modded ISO .3 files"); [0]; shot("changed")
-adb("shell", "input", "swipe", "160", "200", "160", "560"); time.sleep(1.2); tap("^Save modded ISO"); tap("^SAVE$|^Save$"); find(r"^Saved Test Game .modded.\.iso")
+seek(r"^Add a mod"); downloads(); seek(r"^mod\.zip"); top(); find("^Mod added: 1 file replaced"); find("^Save modded ISO .2 files"); shot("mod")
+seek(r"^media\.bin$"); tap("^Replace this file$"); downloads(); seek(r"^small\.bin"); top(); find(r"^media\.bin will be small\.bin"); find("^Save modded ISO .3 files"); [0]; shot("changed")
+adb("shell", "input", "swipe", "160", "200", "160", "560"); time.sleep(1.2); tap("^Save modded ISO"); tap("^SAVE$|^Save$"); top(); find(r"^Saved Test Game .modded.\.iso")
 pull("Test Game (modded).iso", "/tmp/modded.iso"); l = listing("/tmp/modded.iso"); print(l)
 ok("7\tdefault.xbe" in l and "4\tmedia.bin" in l and "3\tData/New/one.txt" in l and "5000\tData/Second.XBE" in l, "the modded ISO")
 # never over the ISO that's open: Android's picker offers its name

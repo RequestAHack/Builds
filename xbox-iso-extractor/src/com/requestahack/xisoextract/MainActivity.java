@@ -641,7 +641,7 @@ public class MainActivity extends Activity {
                     }
                     String s = n.toString(), low = s.toLowerCase(Locale.ROOT);
                     if (s.isEmpty() || low.startsWith("__macosx/") || low.endsWith(".ds_store")) continue;
-                    File f = File.createTempFile("m", null, dir);
+                    File f = File.createTempFile("mod", null, dir);
                     files.add(f);
                     names.add(s);
                     try (OutputStream o = new FileOutputStream(f)) { pipe(z, o, k -> { }); }
