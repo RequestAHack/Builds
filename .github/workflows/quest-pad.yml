@@ -59,4 +59,4 @@ jobs:
           target: google_apis
           ram-size: 4096M
           cores: 4
-          script: bash quest-pad/test/phone.sh Quest-Pad-1.0-x64.apk
+          script: bash quest-pad/test/$(cat quest-pad/test/which) Quest-Pad-1.0-x64.apk
