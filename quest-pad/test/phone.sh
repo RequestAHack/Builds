@@ -20,7 +20,7 @@ import re,sys
 m=re.search(r'content-desc=\"Return to game\"[^>]*bounds=\"\[(\d+),(\d+)\]\[(\d+),(\d+)\]',sys.stdin.read())
 print((int(m[1])+int(m[3]))//2,(int(m[2])+int(m[4]))//2) if m else None"); [ "$xy" = None ] && adb shell input keyevent BACK || adb shell input tap $xy; sleep 1; }
 cheats() { adb logcat -d -s QuestPad:I | grep 'cheats: ' | tail -${1:-1}; }
-adb shell wm size 540x1170; adb shell wm density 210; adb install -r "$1"; adb shell setprop log.tag.QuestPadTest DEBUG; adb logcat -G 16M; adb logcat -c
+adb shell wm size 540x1170; adb shell wm density 210; adb install -r "$1"; adb logcat -G 16M; adb logcat -c
 adb shell am start -W -n $PKG/.MainActivity; sleep 4
 adb push test.qst /sdcard/Android/data/$PKG/files/quests/Islands_of_Zelda.qst
 adb shell am force-stop $PKG; adb shell am start -W -n $PKG/.MainActivity; sleep 4; shot list
@@ -36,23 +36,31 @@ for i in 1 2 3; do
   back; walk -34 0 300; pad CHEATS; sleep 2; find_tap "Less Than Before"; sleep 4; cheats
   back; sleep 1; pad CHEATS; sleep 2; find_tap '(?<=text=")Equal to Before(?=")'; sleep 4; cheats
 done
-shot found
-matches() { adb logcat -d -s QuestPadTest:D | grep matches | tail -1; }
-back; pad CHEATS; sleep 2; matches | tee now.txt
-python3 - <<'P'
-import re
-m=[(int(a,16),int(v)) for a,v in re.findall(r'([0-9A-F]+)=(-?\d+)',open('now.txt').read())]
-m=[(a,v) for a,v in m if 300000<v<2560000 and v%10000==0 and not 0x1b90000<a<0x1baa000]
-print('FREEZE',[(hex(a),v) for a,v in m])
-with open('q.cht','w') as f:
-    f.write(f'cheats = "{len(m)}"\n')
-    for i,(a,v) in enumerate(m):
-        for k,x in dict(desc=f't{i}',enable='true',big_endian='false',handler=1,memory_search_size=5,cheat_type=1,value=v,address=a,address_bit_position=255,repeat_count=1,repeat_add_to_value=0,repeat_add_to_address=1).items(): f.write(f'cheat{i}_{k} = "{x}"\n')
-P
-adb root; sleep 4; adb wait-for-device; D=/data/data/$PKG/files/cheats; O=$(adb shell stat -c %u /data/data/$PKG/files | tr -d '\r'); adb shell mkdir -p $D
-adb push q.cht $D/Islands_of_Zelda.qst.cht; adb shell chown -R $O:$O $D; adb shell restorecon -R $D
-adb shell input keyevent BACK; sleep 1; find_tap "Reload Game"; sleep 2; adb shell input swipe 270 900 270 100 200; sleep 1; shot enabled
-back; shot frozen1; walk 34 0 900; shot frozen2; walk -34 0 900; shot frozen3
-walk 0 34 400; shot frozen-down
-pad CHEATS; sleep 2; echo AFTER WALKING; matches; shot after; for i in 1 2 3 4; do adb shell input swipe 200 300 200 1000 200; done; sleep 1; find_tap "Delete All"; sleep 1; find_tap "OK"; sleep 1; back; walk -34 0 500; shot freed
+shot found; adb shell input swipe 270 900 270 200 300; sleep 2; shot found2; adb shell uiautomator dump /sdcard/u.xml >/dev/null 2>&1
+adb shell cat /sdcard/u.xml | python3 -c "
+import re,sys
+t=re.findall(r'text=\"([^\"]*)\"[^>]*bounds=\"\[(\d+),(\d+)\]\[(\d+),(\d+)\]',sys.stdin.read())
+for a,b in zip(t,t[1:]):
+    v=re.match(r'(\d+) ',b[0])
+    if a[0].startswith('Match Address') and v and int(v[1])>300000 and int(v[1])%10000==0 and int(a[2])<1000: print((int(a[1])+int(a[3]))//2,(int(a[2])+int(a[4]))//2)
+" > m.txt; cat m.txt
+while read x y; do adb shell input tap $x $y </dev/null; sleep 1; find_tap "Create Code" </dev/null; sleep 1; done < m.txt
+adb shell input keyevent BACK; sleep 1; adb shell input swipe 270 900 270 100 200; sleep 1; adb shell input swipe 270 900 270 100 200; sleep 2; shot list2
+adb shell uiautomator dump /sdcard/u.xml >/dev/null 2>&1; adb shell cat /sdcard/u.xml | python3 -c "
+import re,sys
+for m in re.finditer(r'text=\"Cheat #\d+:[^\"]*\"[^>]*bounds=\"\[(\d+),(\d+)\]\[(\d+),(\d+)\]',sys.stdin.read()): print((int(m[2])+int(m[4]))//2)
+" > m.txt
+while read y; do adb shell input tap 487 $y </dev/null; sleep 1; done < m.txt
+shot enabled; back; shot frozen1; walk 34 0 900; shot frozen2; walk -34 0 900; shot frozen3
+walk 0 34 400; shot frozen-down; pad CHEATS; sleep 2; find_tap "Delete All"; sleep 1; find_tap "OK"; sleep 1; back; walk -34 0 500; shot freed
+walk 0 34 700; sleep 1; pad FAST_FORWARD 2000; shot fast; pad MODE; sleep 1; walk 34 0 600; shot analog; walk 34 34 600 & sleep 1; shot analog-held; wait; pad MENU; sleep 2; shot menu; find_tap "On-Screen Overlay"; sleep 2; shot overlay
+back; pad MENU; sleep 2; find_tap "Move and Resize"; sleep 2; shot edit; set -- $(at DPAD); adb shell input swipe $1 $2 $(($1+40)) $(($2-60)) 600; sleep 1; for i in 1 2 3; do find_tap "−"; done; shot edited; find_tap Done; sleep 2; shot edit-done; pad MODE; sleep 1; shot dpad-moved
+adb shell settings put system accelerometer_rotation 0; adb shell settings put system user_rotation 1; sleep 6; shot sideways; pad START; sleep 3; shot sideways-start
+adb shell settings put system user_rotation 0; sleep 3
+if [ -n "$ONLINE" ]; then
+  adb shell am force-stop $PKG; adb shell am start -W -n $PKG/.MainActivity --es online "$ONLINE"; sleep 120; shot online
+  walk 34 0 300; sleep 1; pad A 300; sleep 1; pad START; sleep 4; pad START; sleep 15; pad A; sleep 5; shot online-a; pad START; sleep 5; pad START; sleep 8; shot online-play; walk 34 0 600; shot online-walk
+fi
+adb shell cmd connectivity airplane-mode enable; adb shell svc wifi disable; adb shell svc data disable; sleep 5; adb shell ping -c1 -W2 1.1.1.1 | tail -2
+adb shell am force-stop $PKG; adb shell am start -W -n $PKG/.MainActivity; sleep 4; find_tap "Islands of Zelda"; sleep 45; shot offline; pad START; sleep 8; walk 0 34 400; sleep 6; shot offline-play; walk 34 0 500; shot offline-walk
 echo LOGS; adb logcat -d | grep -E " (QuestPad|Isolated Web Content|GeckoConsole|AndroidRuntime|Gecko) *:" | cut -c1-230 | grep -vE "Tried to read an invalid|Reading|optimizer" | (head -90; echo ...; tail -90)
