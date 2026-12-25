@@ -76,7 +76,7 @@ public class MainActivity extends Activity {
         super.onCreate(b);
         LinearLayout v = new LinearLayout(this);
         v.setOrientation(LinearLayout.VERTICAL);
-        v.setPadding(dp(16), dp(12), dp(16), 0);
+        v.setPadding(0, dp(12), 0, 0);
         title = text(v, 22, TEXT);
         title.setTypeface(null, android.graphics.Typeface.BOLD);
         sub = text(v, 14, DIM);
@@ -92,11 +92,14 @@ public class MainActivity extends Activity {
         where = text(v, 13, DIM);
         where.setPadding(0, dp(12), 0, dp(4));
         list = new ListView(this);
+        list.setPadding(dp(16), 0, dp(16), dp(12));
+        list.setClipToPadding(false);
+        list.addHeaderView(v, null, false);     /* all of it scrolls: a phone on its side is short */
+        list.setHeaderDividersEnabled(false);
         list.setAdapter(rows);
         list.setDivider(null);
-        list.setOnItemClickListener((p, x, i, id) -> tap(rows.getItem(i)));
-        v.addView(list, new LinearLayout.LayoutParams(-1, 0, 1));
-        setContentView(v);
+        list.setOnItemClickListener((p, x, i, id) -> { if (id >= 0) tap(rows.getItem((int) id)); });
+        setContentView(list);
         shown = this;
         show();
     }

@@ -43,7 +43,7 @@ tap("^Extract everything$")
 if not any(re.search("USE THIS FOLDER", n[0], re.I) for n in nodes()): shot("tree")
 tap("(?i)^create new folder$|New folder"); adb("shell", "input", "text", "out"); time.sleep(1); tap("^OK$"); tap("(?i)^use this folder$"); tap("(?i)^allow$")
 find("^Extracted 4 files"); shot("all")
-l = adb("shell", "find", "/sdcard", "-path", "*Test Game*").decode(); print(l)
+l = adb("shell", "find", "/sdcard/", "-type", "d", "-name", "Test\\ Game").decode(); print(l)
 top = [p for p in l.splitlines() if p.endswith("/Test Game")][0]
 adb("pull", top, "/tmp/all")
 ok(sha("/tmp/all/default.xbe") == sha("/tmp/game.iso.xbe") and os.path.getsize("/tmp/all/media.bin") == 3 << 20, "everything extracted")
@@ -52,3 +52,4 @@ tap("Data$"); find(r"^Second\.XBE$"); find('^Extract "Data"|^Extract &quot;Data'
 adb("shell", "input", "keyevent", "4"); find("^Extract everything$"); ok(True, "one file, and back")
 time.sleep(8); ok(b"FATAL" not in adb("logcat", "-d", "-s", "AndroidRuntime:E") and adb("shell", "pidof", PKG).strip(), "no crash")
 adb("shell", "settings", "put", "system", "user_rotation", "1"); adb("shell", "settings", "put", "system", "accelerometer_rotation", "0"); time.sleep(3); find("^Test Game$"); shot("landscape")
+adb("shell", "input", "swipe", "600", "900", "600", "200"); time.sleep(1); find(r"^media\.bin$"); shot("landscape-list"); ok(True, "on its side")
