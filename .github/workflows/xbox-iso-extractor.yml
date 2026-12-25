@@ -1,0 +1,36 @@
+name: Xbox ISO Extractor (Android)
+on:
+  workflow_dispatch:
+  push:
+    paths: ['xbox-iso-extractor/**', '.github/workflows/xbox-iso-extractor.yml']
+permissions:
+  contents: read
+jobs:
+  apk:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: '17' }
+      - name: The disc reader's tests
+        run: |
+          mkdir /tmp/t
+          javac -d /tmp/t xbox-iso-extractor/src/com/requestahack/xisoextract/Xiso.java xbox-iso-extractor/test/XisoTest.java
+          java -Xmx3g -cp /tmp/t com.requestahack.xisoextract.XisoTest
+      - name: The APK
+        run: |
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-34" >/dev/null || true
+          bash xbox-iso-extractor/build.sh Xbox-ISO-Extractor-1.0.apk
+      - uses: actions/upload-artifact@v4
+        with: { name: xbox-iso-extractor-apk, path: Xbox-ISO-Extractor-1.0.apk }
+      - name: On a phone
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 34
+          arch: x86_64
+          target: google_apis
+          script: bash xbox-iso-extractor/test/phone.sh Xbox-ISO-Extractor-1.0.apk
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: screens, path: screens }
