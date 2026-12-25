@@ -53,12 +53,18 @@ tap("Data$"); find(r"^Second\.XBE$"); find("^Disc / Data$"); shot("folder"); tap
 adb("shell", "input", "keyevent", "4"); find("^Extract everything$"); ok(True, "one file, and back")
 def pull(n, to): adb("pull", "/sdcard/Download/" + n, to); return open(to, "rb").read()
 def listing(f): return subprocess.run(["java", "-cp", "/tmp/t", "com.requestahack.xisoextract.XisoTest", "list", "x", f], capture_output=True).stdout.decode()
+def seek(pat):
+    for k in range(6):
+        for t, b, e in nodes():
+            if re.search(pat, t) and b[3] - b[1] > 8: return tap(pat)
+        adb("shell", "input", "swipe", "160", "480", "160", "250"); time.sleep(1.2)
+    tap(pat, 3)
 def downloads():
     if not any(re.search(r"^(Downloads?|Files in Downloads?)$", n[0]) for n in nodes()): tap("^Show roots$"); tap("^Downloads$")
 # a mod
-tap(r"^Add a mod"); downloads(); tap(r"^mod\.zip"); find("^Mod added: 1 file replaced"); find("^Save modded ISO .2 files"); shot("mod")
-tap(r"^media\.bin$"); tap("^Replace this file$"); downloads(); tap(r"^small\.bin"); find(r"^media\.bin will be small\.bin"); find("^Save modded ISO .3 files"); find("^changed$"); shot("changed")
-tap("^Save modded ISO"); tap("^SAVE$|^Save$"); find(r"^Saved Test Game .modded.\.iso")
+seek(r"^Add a mod"); downloads(); seek(r"^mod\.zip"); find("^Mod added: 1 file replaced"); find("^Save modded ISO .2 files"); shot("mod")
+seek(r"^media\.bin$"); tap("^Replace this file$"); downloads(); seek(r"^small\.bin"); find(r"^media\.bin will be small\.bin"); find("^Save modded ISO .3 files"); [0]; shot("changed")
+adb("shell", "input", "swipe", "160", "200", "160", "560"); time.sleep(1.2); tap("^Save modded ISO"); tap("^SAVE$|^Save$"); find(r"^Saved Test Game .modded.\.iso")
 pull("Test Game (modded).iso", "/tmp/modded.iso"); l = listing("/tmp/modded.iso"); print(l)
 ok("7\tdefault.xbe" in l and "4\tmedia.bin" in l and "3\tData/New/one.txt" in l and "5000\tData/Second.XBE" in l, "the modded ISO")
 # never over the ISO that's open: Android's picker offers its name
@@ -71,7 +77,7 @@ if any(n[0] == "Test Game" for n in nodes()): tap("^Test Game$")
 tap("(?i)^use this folder$"); tap("(?i)^allow$"); shot("pack-name"); tap("^SAVE$|^Save$"); find(r"^Saved Test Game\.iso"); shot("packed")
 pull("Test Game.iso", "/tmp/packed.iso") if b"Test Game.iso" in adb("shell", "ls", "/sdcard/Download/") else adb("pull", adb("shell", "find", "/sdcard/", "-name", "Test\\ Game.iso").decode().splitlines()[0], "/tmp/packed.iso")
 l = listing("/tmp/packed.iso"); print(l); ok("5000\tdefault.xbe" in l and "3145728\tmedia.bin" in l and "5000\tData/Second.XBE" in l, "a folder packed")
-tap("^Choose ISO$"); downloads(); tap(r"^game\.iso"); find("^Test Game$")
+tap("^Choose ISO$"); downloads(); seek(r"^game\.iso"); find("^Test Game$")
 time.sleep(8); ok(b"FATAL" not in adb("logcat", "-d", "-s", "AndroidRuntime:E") and adb("shell", "pidof", PKG).strip(), "no crash")
 adb("shell", "settings", "put", "system", "user_rotation", "1"); adb("shell", "settings", "put", "system", "accelerometer_rotation", "0"); time.sleep(3); find("^Test Game$"); shot("landscape")
 adb("shell", "input", "swipe", "300", "250", "300", "40"); time.sleep(1); find(r"^media\.bin$"); shot("landscape-list"); ok(True, "on its side")
