@@ -184,6 +184,7 @@ class GameActivity : Activity(), OnScreenController.ControllerListener {
       }
     })
     showBar()
+    syncPause()
     val name = quest
     if (name == null) {
       send("t" to "quest", "name" to "")
@@ -289,7 +290,9 @@ class GameActivity : Activity(), OnScreenController.ControllerListener {
 
   /** The game stops while a menu is open or the app isn't in front. */
   private fun syncPause() {
-    session?.setActive(!paused && menus == 0)
+    // the page keeps running while a menu is open: the cheats' answers come through it
+    session?.setActive(!paused)
+    send("t" to "pause", "on" to (menus > 0))
   }
 
   private fun opened() {

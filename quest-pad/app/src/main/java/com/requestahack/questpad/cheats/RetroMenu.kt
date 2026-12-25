@@ -448,7 +448,7 @@ class RetroMenu(val activity: Activity, root: (RetroMenu) -> MenuPage) :
       }
       val h = Holder(text(16f, Color.WHITE), text(12f, DIM), text(15f, Color.WHITE), arrow("◀", "Less"), arrow("▶", "More"))
       h.value.gravity = Gravity.END
-      h.value.maxWidth = dp(330)
+      h.value.maxWidth = minOf(dp(330), activity.resources.displayMetrics.widthPixels * 2 / 5)
       val names = LinearLayout(activity).apply {
         orientation = LinearLayout.VERTICAL
         addView(h.label)

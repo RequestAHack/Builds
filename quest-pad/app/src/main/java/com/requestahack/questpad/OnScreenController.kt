@@ -258,7 +258,13 @@ class OnScreenController @JvmOverloads constructor(
         editPaint.textAlign = Paint.Align.CENTER
         editPaint.color = Color.argb(220, 255, 255, 255)
         editPaint.setShadowLayer(3f * density, 0f, 1f * density, Color.BLACK)
-        canvas.drawText(hint, width / 2f, height * 0.42f, editPaint)
+        // upright it takes more than one line
+        val lines = mutableListOf("")
+        for (word in hint.split(' ')) {
+          if (editPaint.measureText("${lines.last()} $word") > width * 0.92f) lines += word
+          else lines[lines.lastIndex] = "${lines.last()} $word".trim()
+        }
+        lines.forEachIndexed { i, l -> canvas.drawText(l, width / 2f, height * 0.42f + i * editPaint.textSize * 1.3f, editPaint) }
         editPaint.clearShadowLayer()
       }
     }

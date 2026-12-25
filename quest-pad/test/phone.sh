@@ -4,7 +4,7 @@ PKG=com.requestahack.questpad; n=0
 shot() { n=$((n+1)); adb exec-out screencap -p > s.png; python3 - "$n-$1" <<'P'
 import sys,base64,io
 from PIL import Image
-i=Image.open('s.png').convert('RGB'); i.thumbnail((640,760)); b=io.BytesIO(); i.save(b,'JPEG',quality=60)
+i=Image.open('s.png').convert('RGB'); i.thumbnail((560,620)); b=io.BytesIO(); i.save(b,'JPEG',quality=60)
 print('SHOT',sys.argv[1],base64.b64encode(b.getvalue()).decode())
 P
 }
@@ -15,27 +15,37 @@ print((int(m[1])+int(m[3]))//2,(int(m[2])+int(m[4]))//2) if m else None" "$1"); 
 at() { adb logcat -d -s QuestPad:I | grep ' pad ' | tail -1 | grep -oE " $1=[0-9]+,[0-9]+" | cut -d= -f2 | tr , ' '; }
 pad() { set -- $(at $1) ${2:-500}; adb shell input swipe $1 $2 $1 $2 $3; }
 walk() { set -- $(at DPAD) $1 $2 $3; adb shell input swipe $(($1+$3)) $(($2+$4)) $(($1+$3)) $(($2+$4)) $5; }
+back() { adb shell uiautomator dump /sdcard/u.xml >/dev/null 2>&1; xy=$(adb shell cat /sdcard/u.xml | python3 -c "
+import re,sys
+m=re.search(r'content-desc=\"Return to game\"[^>]*bounds=\"\[(\d+),(\d+)\]\[(\d+),(\d+)\]',sys.stdin.read())
+print((int(m[1])+int(m[3]))//2,(int(m[2])+int(m[4]))//2) if m else None"); [ "$xy" = None ] && adb shell input keyevent BACK || adb shell input tap $xy; sleep 1; }
 cheats() { adb logcat -d -s QuestPad:I | grep 'cheats: ' | tail -${1:-1}; }
-adb install -r "$1"; adb logcat -G 16M; adb logcat -c
+adb shell wm size 540x1170; adb shell wm density 210; adb install -r "$1"; adb logcat -G 16M; adb logcat -c
 adb shell am start -W -n $PKG/.MainActivity; sleep 4
 adb push test.qst /sdcard/Android/data/$PKG/files/quests/Islands_of_Zelda.qst
 adb shell am force-stop $PKG; adb shell am start -W -n $PKG/.MainActivity; sleep 4; shot list
-find_tap "Islands of Zelda"; sleep 45; shot loading; sleep 60; shot started
-for i in 1 2; do pad START; sleep 3; shot start$i; done
-pad A; sleep 1; pad A; sleep 1; pad START; sleep 4; shot named
-pad START; sleep 8; shot begin; walk 100 0 700; sleep 1; shot walked
-pad CHEATS; sleep 3; shot cheats; cheats
-find_tap "Start or Continue"; sleep 2; shot search; find_tap "Start New Search|Start or Restart|Restart Cheat|Start Search"; sleep 12; shot searching; cheats
-adb logcat -d | tail -40 | cut -c1-200; find_tap "Not Equal to Before"; sleep 10; echo "PAUSED: changed while the menu was open"; cheats
-find_tap "Equal to Before"; sleep 8; cheats
-adb shell input keyevent BACK; sleep 1; find_tap "Memory Editor"; sleep 3; shot editor
-adb shell input keyevent BACK; sleep 1; adb shell input keyevent BACK; sleep 3; shot back
-walk 0 100 700; sleep 1; pad FAST_FORWARD 2000; shot fast; pad MENU; sleep 2; shot menu; find_tap "On-Screen Overlay"; sleep 2; shot overlay
+find_tap "Islands of Zelda"; sleep 40; shot started
+walk 34 0 120; sleep 1; pad A 120; sleep 1; pad A 120; sleep 1; shot named; pad START; sleep 3; shot picked; pad START; sleep 10; shot begin
+walk 34 0 500; sleep 1; shot walked
+pad CHEATS; sleep 3; cheats; find_tap "Start or Continue"; sleep 1; for i in 1 2; do find_tap "▶"; done; sleep 1; shot search
+find_tap "Start or Restart"; sleep 8; shot searching; cheats
+find_tap "Not Equal to Before"; sleep 5; echo "PAUSED: changed while the menu was open"; cheats 2
+find_tap "Start or Restart"; sleep 8
+for i in 1 2 3; do
+  back; walk 34 0 500; pad CHEATS; sleep 2; find_tap "Greater Than Before"; sleep 4; cheats
+  back; walk -34 0 300; pad CHEATS; sleep 2; find_tap "Less Than Before"; sleep 4; cheats
+  back; sleep 1; pad CHEATS; sleep 2; find_tap '(?<=text=")Equal to Before(?=")'; sleep 4; cheats
+done
+shot found; adb shell input swipe 270 900 270 200 300; sleep 2; shot found2; find_tap "Match Address"; sleep 1; shot match; find_tap "Browse Address"; sleep 3; shot editor
+adb shell input keyevent BACK; sleep 1; find_tap "Match Address"; sleep 1; find_tap "Create Code"; sleep 1
+adb shell input keyevent BACK; sleep 1; adb shell input swipe 270 900 270 100 200; sleep 1; adb shell input swipe 270 900 270 100 200; sleep 2; shot list2; find_tap "Cheat #0"; sleep 1; shot details
+back; sleep 1; shot back
+walk 0 34 700; sleep 1; pad FAST_FORWARD 2000; shot fast; pad MENU; sleep 2; shot menu; find_tap "On-Screen Overlay"; sleep 2; shot overlay
 find_tap "Edit On-Screen"; sleep 2; shot edit; find_tap Done; sleep 1
 adb shell settings put system accelerometer_rotation 0; adb shell settings put system user_rotation 1; sleep 6; shot sideways; pad START; sleep 3; shot sideways-start
 adb shell settings put system user_rotation 0; sleep 3
-if false && [ -n "$ONLINE" ]; then
+if [ -n "$ONLINE" ]; then
   adb shell am force-stop $PKG; adb shell am start -W -n $PKG/.MainActivity --es online "$ONLINE"; sleep 120; shot online
-  pad START; sleep 5; pad A; sleep 1; pad A; sleep 1; pad START; sleep 4; pad START; sleep 12; shot online-play
+  walk 34 0 120; sleep 1; pad A 120; sleep 1; pad START; sleep 4; pad START; sleep 15; shot online-play; walk 34 0 600; shot online-walk
 fi
 echo LOGS; adb logcat -d | grep -E " (QuestPad|Isolated Web Content|GeckoConsole|AndroidRuntime|Gecko) *:" | cut -c1-230 | (head -150; echo ...; tail -60)

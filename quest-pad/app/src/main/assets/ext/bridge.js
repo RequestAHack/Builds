@@ -14,13 +14,52 @@ script.textContent = "(" + function () {
   const quest = new Promise(r => give = r); // {name, bytes}, or null: none chosen
   const chunks = [];
   const tell = m => document.dispatchEvent(new CustomEvent("questpad-app", { detail: JSON.stringify(m) }));
+  // The game runs on this page's timers and frames: held back, it stands still.
+  let paused = false, held = [];
+  const later = (start, stop, startName, stopName) => {
+    window[startName] = (f, ...rest) => {
+      if (typeof f !== "function") return start(f, ...rest);
+      const id = start((...a) => paused ? held.push({ id, stopName, go: () => f(...a) }) : f(...a), ...rest);
+      return id;
+    };
+    window[stopName] = id => {
+      held = held.filter(h => h.id !== id || h.stopName !== stopName);
+      stop(id);
+    };
+  };
+  later(window.setTimeout.bind(window), window.clearTimeout.bind(window), "setTimeout", "clearTimeout");
+  later(window.requestAnimationFrame.bind(window), window.cancelAnimationFrame.bind(window), "requestAnimationFrame", "cancelAnimationFrame");
+  const sounds = [];
+  for (const name of ["AudioContext", "webkitAudioContext"]) {
+    if (!window[name]) continue;
+    window[name] = class extends window[name] {
+      constructor(...a) { super(...a); sounds.push(this); }
+    };
+  }
+  function pause(on) {
+    if (on === paused) return;
+    paused = on;
+    for (const s of sounds) (on ? s.suspend() : s.resume()).catch(() => {});
+    if (on) return;
+    const go = held;
+    held = [];
+    for (const h of go) {
+      try { h.go(); } catch (e) { reportError(e); }
+    }
+  }
+  /** Sound may start only once the player has done something: the pad's buttons count. */
+  let soundSaid = "";
+  function wakeSound() {
+    for (const s of sounds) if (s.state === "suspended" && !paused) s.resume().catch(() => {});
+    const now = sounds.map(s => s.state).join();
+    if (now !== soundSaid) console.log("questpad: sound " + (soundSaid = now));
+  }
   let worker = null, workerCode;
   const code = new Promise(r => workerCode = r);
   /** The cheat engine beside the game, over its memory. */
   async function startWorker() {
     const w = new Worker(URL.createObjectURL(new Blob([await code], { type: "text/javascript" })));
     w.onerror = e => console.error("questpad: cheat engine: " + e.message);
-    let ticks = 0; setInterval(() => { console.log("questpad: timer ticks " + ticks); ticks = 0; }, 5000); setInterval(() => ticks++, 10);
     w.onmessage = e => tell({ t: "cheat", ...e.data });
     w.postMessage({ op: "memory", memory: Module.wasmMemory });
     worker = w;
@@ -43,8 +82,10 @@ script.textContent = "(" + function () {
   };
   document.addEventListener("questpad", e => {
     const m = JSON.parse(e.detail);
-    if (m.t === "key" || m.t === "cheat") console.log("questpad: page got " + e.detail.slice(0, 90));
-    if (m.t === "key") {
+    if (m.t === "pause") {
+      pause(m.on);
+    } else if (m.t === "key") {
+      wakeSound();
       const [key, keyCode] = KEYS[m.code];
       document.dispatchEvent(new KeyboardEvent(m.down ? "keydown" : "keyup",
         { bubbles: true, cancelable: true, code: m.code, key, keyCode, which: keyCode }));
@@ -95,7 +136,6 @@ script.remove();
 
 const port = browser.runtime.connectNative("questpad");
 port.onMessage.addListener(m => {
-  if (m.t === "key" || m.t === "cheat") console.log("questpad: ext got " + m.t);
   document.dispatchEvent(new CustomEvent("questpad", { detail: JSON.stringify(m) }));
 });
 document.addEventListener("questpad-app", e => port.postMessage(JSON.parse(e.detail)));
