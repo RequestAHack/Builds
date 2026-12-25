@@ -16,14 +16,14 @@ jobs:
       - name: The disc reader's tests
         run: |
           mkdir /tmp/t
-          javac -d /tmp/t xbox-iso-extractor/src/com/requestahack/xisoextract/Xiso.java xbox-iso-extractor/test/XisoTest.java
+          javac -d /tmp/t xbox-iso-extractor/src/com/requestahack/xisoextract/Xiso.java xbox-iso-extractor/src/com/requestahack/xisoextract/Pack.java xbox-iso-extractor/test/XisoTest.java
           java -Xmx3g -cp /tmp/t com.requestahack.xisoextract.XisoTest
       - name: The APK
         run: |
           yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-34" >/dev/null || true
-          bash xbox-iso-extractor/build.sh Xbox-ISO-Extractor-1.0.apk
+          bash xbox-iso-extractor/build.sh Xbox-ISO-Extractor-1.1.apk
       - uses: actions/upload-artifact@v4
-        with: { name: xbox-iso-extractor-apk, path: Xbox-ISO-Extractor-1.0.apk }
+        with: { name: xbox-iso-extractor-apk, path: Xbox-ISO-Extractor-1.1.apk }
       - name: Let the emulator use the processor's own virtualization
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm.rules
@@ -34,7 +34,7 @@ jobs:
           api-level: 34
           arch: x86_64
           target: google_apis
-          script: bash xbox-iso-extractor/test/phone.sh Xbox-ISO-Extractor-1.0.apk
+          script: bash xbox-iso-extractor/test/phone.sh Xbox-ISO-Extractor-1.1.apk
       - uses: actions/upload-artifact@v4
         if: always()
         with: { name: screens, path: screens }

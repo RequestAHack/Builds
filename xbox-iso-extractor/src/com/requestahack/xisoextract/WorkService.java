@@ -28,7 +28,7 @@ public class WorkService extends Service {
         nm.createNotificationChannel(new NotificationChannel(CHANNEL, "Saving files", NotificationManager.IMPORTANCE_LOW));
         Notification n = new Notification.Builder(this, CHANNEL)
             .setSmallIcon(android.R.drawable.stat_sys_download)
-            .setContentTitle("Extracting from the ISO")
+            .setContentTitle("Working on your Xbox files")
             .setOngoing(true)
             .setContentIntent(PendingIntent.getActivity(this, 0, new Intent(this, MainActivity.class), PendingIntent.FLAG_IMMUTABLE))
             .build();

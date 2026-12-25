@@ -18,14 +18,16 @@ import java.util.Set;
 /** Reads the file system of an original Xbox disc image (XDVDFS). No Android in here. */
 final class Xiso {
     static final int SECTOR = 2048;
-    private static final byte[] MAGIC = "MICROSOFT*XBOX*MEDIA".getBytes(StandardCharsets.US_ASCII);
+    static final byte[] MAGIC = "MICROSOFT*XBOX*MEDIA".getBytes(StandardCharsets.US_ASCII);
     /** Where the game's part starts: a trimmed image (XISO), or a full disc image. */
     private static final long[] STARTS = {0L, 0x18300000L};
     private static final int MAX_DIR = 16 << 20, MAX_DEPTH = 64, MAX_ENTRIES = 500_000;
 
     static final class Entry {
-        String name;
+        /** name: safe to save under; raw: as the disc has it. */
+        String name, raw;
         boolean dir;
+        int attr;
         long offset, size;
         final List<Entry> children = new ArrayList<>();
     }
@@ -69,7 +71,7 @@ final class Xiso {
         start = found;
         ByteBuffer b = le(head);
         root = new Entry();
-        root.name = "";
+        root.name = root.raw = "";
         root.dir = true;
         root.offset = at(u32(b, 0x14));
         root.size = u32(b, 0x18);
@@ -123,7 +125,9 @@ final class Xiso {
             if (left != 0 && left != 0xFFFF) todo.add(left * 4);
             if (right != 0 && right != 0xFFFF) todo.add(right * 4);
             Entry e = new Entry();
-            e.name = safe(new String(t, o + 14, n, StandardCharsets.ISO_8859_1));
+            e.raw = new String(t, o + 14, n, StandardCharsets.ISO_8859_1);
+            e.name = safe(e.raw);
+            e.attr = t[o + 12] & 0xFF;
             e.dir = (t[o + 12] & 0x10) != 0;
             e.offset = at(u32(b, o + 4));
             e.size = u32(b, o + 8);
@@ -183,6 +187,14 @@ final class Xiso {
         int n = 0;
         for (Entry c : e.children) n += files(c);
         return n;
+    }
+
+    /** Every file's size and path, a line each. */
+    static void listing(Entry d, String path, StringBuilder to) {
+        for (Entry c : d.children) {
+            if (c.dir) listing(c, path + c.raw + "/", to);
+            else to.append(c.size).append('\t').append(path).append(c.raw).append('\n');
+        }
     }
 
     /** Every .xbe with its path in the disc ("a/b.xbe"). */
