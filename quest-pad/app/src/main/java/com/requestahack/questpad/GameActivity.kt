@@ -7,9 +7,12 @@ import android.content.Intent
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.os.SystemClock
 import android.util.Base64
 import android.util.Log
 import android.view.Gravity
+import android.view.InputDevice
+import android.view.MotionEvent
 import android.view.View
 import android.view.WindowInsets
 import android.view.WindowInsetsController
@@ -212,6 +215,7 @@ class GameActivity : Activity(), OnScreenController.ControllerListener {
       "engine" -> {
         CheatCore.send = { port?.postMessage(it) }
         Log.i(TAG, "engine ${m.optString("id")}")
+        pad.postDelayed(::wakeSound, 1500)
         if (cheats.start(title, m.optString("id"))) {
           Toast.makeText(this, "The game engine was updated, so your cheats are off. Search for them again.", Toast.LENGTH_LONG).show()
         } else if (cheats.autoApply) {
@@ -219,6 +223,26 @@ class GameActivity : Activity(), OnScreenController.ControllerListener {
           pad.postDelayed({ if (now === session) cheats.apply() }, AUTO_APPLY_MS)
         }
       }
+    }
+  }
+
+  /**
+   * The browser lets a page make sound only once it has been touched, and the
+   * pad's touches never reach it. So it gets one, which the page is told to
+   * keep from the game.
+   */
+  private fun wakeSound() {
+    send("t" to "touch")
+    val s = session
+    val at = SystemClock.uptimeMillis() + 300
+    for ((action, delay) in listOf(MotionEvent.ACTION_DOWN to 300L, MotionEvent.ACTION_UP to 360L)) {
+      pad.postDelayed({
+        if (s !== session) return@postDelayed
+        val e = MotionEvent.obtain(at, SystemClock.uptimeMillis(), action, 4f, view.height - 4f, 0)
+        e.source = InputDevice.SOURCE_TOUCHSCREEN
+        s?.panZoomController?.onTouchEvent(e)
+        e.recycle()
+      }, delay)
     }
   }
 

@@ -54,6 +54,17 @@ script.textContent = "(" + function () {
     const now = sounds.map(s => s.state).join();
     if (now !== soundSaid) console.log("questpad: sound " + (soundSaid = now));
   }
+  /** The app's one touch, for the sound: the game doesn't get to see it. */
+  function ownTouch() {
+    const names = ["touchstart", "touchend", "pointerdown", "pointerup", "mousemove", "mousedown", "mouseup", "click"];
+    const eat = e => { if (e.isTrusted) e.stopImmediatePropagation(); };
+    for (const n of names) window.addEventListener(n, eat, true);
+    setTimeout(() => {
+      for (const n of names) window.removeEventListener(n, eat, true);
+      wakeSound();
+      setTimeout(wakeSound, 1000);
+    }, 1500);
+  }
   let worker = null, workerCode;
   const code = new Promise(r => workerCode = r);
   /** The cheat engine beside the game, over its memory. */
@@ -82,7 +93,9 @@ script.textContent = "(" + function () {
   };
   document.addEventListener("questpad", e => {
     const m = JSON.parse(e.detail);
-    if (m.t === "pause") {
+    if (m.t === "touch") {
+      ownTouch();
+    } else if (m.t === "pause") {
       pause(m.on);
     } else if (m.t === "key") {
       wakeSound();

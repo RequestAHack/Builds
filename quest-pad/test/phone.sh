@@ -25,7 +25,7 @@ adb shell am start -W -n $PKG/.MainActivity; sleep 4
 adb push test.qst /sdcard/Android/data/$PKG/files/quests/Islands_of_Zelda.qst
 adb shell am force-stop $PKG; adb shell am start -W -n $PKG/.MainActivity; sleep 4; shot list
 find_tap "Islands of Zelda"; sleep 40; shot started
-walk 34 0 120; sleep 1; pad A 120; sleep 1; pad A 120; sleep 1; shot named; pad START; sleep 3; shot picked; pad START; sleep 10; shot begin
+walk 34 0 120; sleep 1; pad A 120; sleep 1; pad A 120; sleep 1; shot named; pad START; sleep 3; shot picked; pad START; sleep 6; walk 0 34 200; sleep 6; shot begin
 walk 34 0 500; sleep 1; shot walked
 pad CHEATS; sleep 3; cheats; find_tap "Start or Continue"; sleep 1; for i in 1 2; do find_tap "▶"; done; sleep 1; shot search
 find_tap "Start or Restart"; sleep 8; shot searching; cheats
@@ -36,10 +36,12 @@ for i in 1 2 3; do
   back; walk -34 0 300; pad CHEATS; sleep 2; find_tap "Less Than Before"; sleep 4; cheats
   back; sleep 1; pad CHEATS; sleep 2; find_tap '(?<=text=")Equal to Before(?=")'; sleep 4; cheats
 done
-shot found; adb shell input swipe 270 900 270 200 300; sleep 2; shot found2; find_tap "Match Address"; sleep 1; shot match; find_tap "Browse Address"; sleep 3; shot editor
-adb shell input keyevent BACK; sleep 1; find_tap "Match Address"; sleep 1; find_tap "Create Code"; sleep 1
-adb shell input keyevent BACK; sleep 1; adb shell input swipe 270 900 270 100 200; sleep 1; adb shell input swipe 270 900 270 100 200; sleep 2; shot list2; find_tap "Cheat #0"; sleep 1; shot details
-back; sleep 1; shot back
+shot found; adb shell input swipe 270 900 270 200 300; sleep 2; shot found2; find_tap "Match Address"; sleep 1; find_tap "Browse Address"; sleep 3; shot editor
+adb shell input keyevent BACK; sleep 1; find_tap "Matches to the List"; sleep 1; adb shell input keyevent BACK; sleep 1
+adb shell input swipe 270 900 270 100 200; sleep 2; shot list2
+for i in 0 1 2 3; do find_tap "Cheat #$i:"; sleep 1; find_tap "Enabled"; sleep 1; [ $i = 0 ] && shot details; adb shell input keyevent BACK; sleep 1; done
+shot enabled; find_tap "Apply Changes"; sleep 1; back; walk 34 0 100; shot frozen1; walk 34 0 900; shot frozen2; walk -34 0 900; shot frozen3
+walk 0 34 400; shot frozen-down
 walk 0 34 700; sleep 1; pad FAST_FORWARD 2000; shot fast; pad MENU; sleep 2; shot menu; find_tap "On-Screen Overlay"; sleep 2; shot overlay
 find_tap "Edit On-Screen"; sleep 2; shot edit; find_tap Done; sleep 1
 adb shell settings put system accelerometer_rotation 0; adb shell settings put system user_rotation 1; sleep 6; shot sideways; pad START; sleep 3; shot sideways-start
