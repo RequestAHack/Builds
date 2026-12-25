@@ -1,4 +1,7 @@
-plugins { id 'com.android.application' }
+plugins {
+    id 'com.android.application'
+    id 'org.jetbrains.kotlin.android'
+}
 android {
     namespace 'com.requestahack.questpad'
     compileSdk 36
@@ -23,6 +26,11 @@ android {
 }
 def gv = project.property('geckoview')
 dependencies {
+    implementation 'androidx.annotation:annotation:1.9.1'
     arm64Implementation "org.mozilla.geckoview:geckoview-arm64-v8a:${gv}"
     x64Implementation "org.mozilla.geckoview:geckoview-x86_64:${gv}"
 }
+kotlin { compilerOptions { jvmTarget = org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17 } }
+// GeckoView's own libraries ask for the very newest SDK to build against;
+// nothing of that is used here, and it needs a newer build plugin.
+tasks.configureEach { if (name.startsWith('check') && name.endsWith('AarMetadata')) enabled = false }

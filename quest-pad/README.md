@@ -1,10 +1,15 @@
 # Quest Pad (unofficial)
 
 An Android app that runs [ZQuest Classic](https://zquestclassic.com)'s web player
-(web.zquestclassic.com) with an on-screen pad arranged after RetroArch's retropad,
-and opens your own `.qst` files in it. It needs internet. The game engine is the
-ZQuest Classic team's and is loaded from their site; this app is not made or
+(web.zquestclassic.com) with an on-screen retropad and RetroArch-style cheats
+over it, and opens your own `.qst` files. It needs internet. The game engine is
+the ZQuest Classic team's and is loaded from their site; this app is not made or
 supported by them.
+
+The pad, its layout editor and the cheat menus are from hakuX Cheats, which is
+based on [hakuX](https://github.com/rfandango/hakuX), changed for this app. The
+cheat engine (`app/src/main/assets/ext/engine.js`) follows hakuX Cheats' own.
+Licence: GPL-3.0-or-later (`LICENSE`).
 
 `build-key.jks` signs the builds so that a newer one installs over an older one. It
 is public: it shows nothing about who made an APK. Only install ones from this

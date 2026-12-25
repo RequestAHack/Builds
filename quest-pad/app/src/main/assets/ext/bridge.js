@@ -13,6 +13,26 @@ script.textContent = "(" + function () {
   let give;
   const quest = new Promise(r => give = r); // {name, bytes}, or null: none chosen
   const chunks = [];
+  const tell = m => document.dispatchEvent(new CustomEvent("questpad-app", { detail: JSON.stringify(m) }));
+  let worker = null, workerCode;
+  const code = new Promise(r => workerCode = r);
+  /** The cheat engine beside the game, over its memory. */
+  async function startWorker() {
+    const w = new Worker(URL.createObjectURL(new Blob([await code], { type: "text/javascript" })));
+    w.onerror = e => console.error("questpad: cheat engine: " + e.message);
+    w.onmessage = e => tell({ t: "cheat", ...e.data });
+    w.postMessage({ op: "memory", memory: Module.wasmMemory });
+    worker = w;
+    let id = window.TARGET || "";
+    try {
+      const wasm = document.querySelector('link[rel=preload][href$=".wasm"]');
+      if (wasm) {
+        const h = (await fetch(wasm.href, { method: "HEAD" })).headers;
+        id = h.get("etag") || h.get("last-modified") || h.get("content-length") || id;
+      }
+    } catch (e) { console.warn("questpad: " + e); }
+    tell({ t: "engine", id });
+  }
   const KEYS = {
     KeyZ: ["z", 90], KeyX: ["x", 88], KeyQ: ["q", 81], KeyW: ["w", 87], KeyA: ["a", 65], KeyS: ["s", 83],
     KeyD: ["d", 68], KeyC: ["c", 67], Enter: ["Enter", 13], Space: [" ", 32], Escape: ["Escape", 27],
@@ -25,6 +45,11 @@ script.textContent = "(" + function () {
       const [key, keyCode] = KEYS[m.code];
       document.dispatchEvent(new KeyboardEvent(m.down ? "keydown" : "keyup",
         { bubbles: true, cancelable: true, code: m.code, key, keyCode, which: keyCode }));
+    } else if (m.t === "cheat") {
+      if (worker) worker.postMessage(m);
+      else tell({ t: "cheat", id: m.id, error: "The game hasn't started yet." });
+    } else if (m.t === "worker") {
+      workerCode(m.code);
     } else if (m.t === "chunk") {
       chunks.push(Uint8Array.from(atob(m.data), c => c.charCodeAt(0)));
     } else if (m.t === "quest") {
@@ -54,6 +79,7 @@ script.textContent = "(" + function () {
           FS.writeFile("/questpad/" + q.name, q.bytes);
           console.log("questpad: wrote " + q.name + " " + q.bytes.length);
         }
+        startWorker().catch(e => console.error("questpad: " + e));
         return r;
       };
       zc = v;
@@ -68,4 +94,7 @@ const port = browser.runtime.connectNative("questpad");
 port.onMessage.addListener(m => {
   document.dispatchEvent(new CustomEvent("questpad", { detail: JSON.stringify(m) }));
 });
-port.postMessage({ t: "ready" });
+document.addEventListener("questpad-app", e => port.postMessage(JSON.parse(e.detail)));
+fetch(browser.runtime.getURL("engine.js")).then(r => r.text()).then(code => {
+  document.dispatchEvent(new CustomEvent("questpad", { detail: JSON.stringify({ t: "worker", code }) }));
+});

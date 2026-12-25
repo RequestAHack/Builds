@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+  <string name="overlay_editor_hint">Drag a control to move it. Pinch, or drag the corner of the selected one, to resize it.</string>
+  <string name="overlay_editor_pick">Tap a control</string>
+  <string name="overlay_editor_smaller">−</string>
+  <string name="overlay_editor_larger">+</string>
+  <string name="overlay_editor_hide">Hide</string>
+  <string name="overlay_editor_show">Show</string>
+  <string name="overlay_editor_opacity">Opacity %1$d%%</string>
+  <string name="overlay_editor_size_all">All %1$d%%</string>
+  <string name="overlay_editor_size_mixed">All</string>
+  <string name="overlay_editor_opacity_all">All: opacity %1$d%%</string>
+  <string name="overlay_editor_opacity_mixed">All: opacity</string>
+  <string name="overlay_editor_reset">Reset</string>
+  <string name="overlay_editor_preset">Preset</string>
+  <string name="overlay_editor_cancel">Cancel</string>
+  <string name="overlay_editor_done">Done</string>
+  <string name="overlay_editor_fold">▲</string>
+  <string name="overlay_editor_fold_desc">Fold the editor bar away</string>
+  <string name="overlay_editor_tools">▼  Tools</string>
+</resources>
