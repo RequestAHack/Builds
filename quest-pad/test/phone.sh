@@ -25,7 +25,7 @@ adb shell am start -W -n $PKG/.MainActivity; sleep 4
 adb push test.qst /sdcard/Android/data/$PKG/files/quests/Islands_of_Zelda.qst
 adb shell am force-stop $PKG; adb shell am start -W -n $PKG/.MainActivity; sleep 4; shot list
 find_tap "Islands of Zelda"; sleep 40; shot started
-walk 34 0 300; sleep 1; pad A 300; sleep 1; pad A 300; sleep 1; shot named; pad START; sleep 3; shot picked; pad START; sleep 6; walk 0 34 400; sleep 6; shot begin
+walk 34 0 300; sleep 1; pad A 300; sleep 1; pad A 300; sleep 1; shot named; pad START; sleep 3; shot picked; pad START; sleep 6; walk 0 34 400; sleep 6; shot begin; adb shell input tap 270 200; sleep 2; adb shell input tap 60 20; sleep 2; shot tapped
 walk 34 0 500; sleep 1; shot walked
 pad CHEATS; sleep 3; cheats; find_tap "Start or Continue"; sleep 1; for i in 1 2; do find_tap "▶"; done; sleep 1; shot search
 find_tap "Start or Restart"; sleep 8; shot searching; cheats
@@ -42,12 +42,14 @@ adb shell input swipe 270 900 270 100 200; sleep 2; shot list2
 for i in 0 1 2 3; do find_tap "Cheat #$i:"; sleep 1; find_tap "Enabled"; sleep 1; [ $i = 0 ] && shot details; adb shell input keyevent BACK; sleep 1; done
 shot enabled; find_tap "Apply Changes"; sleep 1; back; walk 34 0 100; shot frozen1; walk 34 0 900; shot frozen2; walk -34 0 900; shot frozen3
 walk 0 34 400; shot frozen-down
-walk 0 34 700; sleep 1; pad FAST_FORWARD 2000; shot fast; pad MENU; sleep 2; shot menu; find_tap "On-Screen Overlay"; sleep 2; shot overlay
-find_tap "Edit On-Screen"; sleep 2; shot edit; find_tap Done; sleep 1
+walk 0 34 700; sleep 1; pad FAST_FORWARD 2000; shot fast; pad MODE; sleep 1; walk 34 0 600; shot analog; walk 34 34 600 & sleep 1; shot analog-held; wait; pad MENU; sleep 2; shot menu; find_tap "On-Screen Overlay"; sleep 2; shot overlay
+back; pad MENU; sleep 2; find_tap "Move and Resize"; sleep 2; shot edit; set -- $(at DPAD); adb shell input swipe $1 $2 $(($1+40)) $(($2-60)) 600; sleep 1; for i in 1 2 3; do find_tap "−"; done; shot edited; find_tap Done; sleep 2; shot edit-done; pad MODE; sleep 1; shot dpad-moved
 adb shell settings put system accelerometer_rotation 0; adb shell settings put system user_rotation 1; sleep 6; shot sideways; pad START; sleep 3; shot sideways-start
 adb shell settings put system user_rotation 0; sleep 3
 if [ -n "$ONLINE" ]; then
   adb shell am force-stop $PKG; adb shell am start -W -n $PKG/.MainActivity --es online "$ONLINE"; sleep 120; shot online
   walk 34 0 300; sleep 1; pad A 300; sleep 1; pad START; sleep 4; pad START; sleep 15; pad A; sleep 5; shot online-a; pad START; sleep 5; pad START; sleep 8; shot online-play; walk 34 0 600; shot online-walk
 fi
-echo LOGS; adb logcat -d | grep -E " (QuestPad|Isolated Web Content|GeckoConsole|AndroidRuntime|Gecko) *:" | cut -c1-230 | (head -150; echo ...; tail -60)
+adb shell cmd connectivity airplane-mode enable; adb shell svc wifi disable; adb shell svc data disable; sleep 5; adb shell ping -c1 -W2 1.1.1.1 | tail -2
+adb shell am force-stop $PKG; adb shell am start -W -n $PKG/.MainActivity; sleep 4; find_tap "Islands of Zelda"; sleep 45; shot offline; pad START; sleep 8; walk 0 34 400; sleep 6; shot offline-play; walk 34 0 500; shot offline-walk
+echo LOGS; adb logcat -d | grep -E " (QuestPad|Isolated Web Content|GeckoConsole|AndroidRuntime|Gecko) *:" | cut -c1-230 | grep -vE "Tried to read an invalid|Reading|optimizer" | (head -90; echo ...; tail -90)

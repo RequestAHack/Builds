@@ -90,6 +90,9 @@ class OnScreenController @JvmOverloads constructor(
    */
   var drawGate: ((Long) -> Boolean)? = null
 
+  /** Touches that land on no control go to what is below. */
+  var passTouches = false
+
   private var listener: ControllerListener? = null
   private val painter = ControlPainter()
   private var layout: OverlayLayout? = null
@@ -124,8 +127,38 @@ class OnScreenController @JvmOverloads constructor(
     }
 
   /** Not drawn and not touchable while playing. */
-  private fun off(s: ControlSpec) = !s.visible || (minimal && (s.id != ControlId.MENU || jewelHidden)) ||
+  private fun off(s: ControlSpec) = !s.visible || otherMode(s) || (minimal && (s.id != ControlId.MENU || jewelHidden)) ||
     (tucked && s.id != ControlId.HIDE)
+
+  /** The analog stick stands where the D-pad was; the mode button changes over, and it is kept. */
+  private val padPrefs = context.getSharedPreferences("pad", Context.MODE_PRIVATE)
+  private var analog = padPrefs.getBoolean("analog", false)
+    set(value) {
+      field = value
+      padPrefs.edit().putBoolean("analog", value).apply()
+      resetAllInputs()
+      invalidate()
+    }
+
+  /** In a layout with the mode button: the one of the two that isn't in use. Editing, the D-pad stands for both. */
+  private fun otherMode(s: ControlSpec): Boolean {
+    if (s.id != ControlId.LEFT_STICK && s.id != ControlId.DPAD) return false
+    if (layout?.controls?.containsKey(ControlId.MODE) != true) return false
+    return if (editing || !analog) s.id == ControlId.LEFT_STICK else s.id == ControlId.DPAD
+  }
+
+  /** There the stick has the D-pad's place, size and look. */
+  private fun pairSticks() {
+    val c = layout?.controls ?: return
+    val pad = c[ControlId.DPAD] ?: return
+    val stick = c[ControlId.LEFT_STICK] ?: return
+    if (ControlId.MODE !in c) return
+    stick.cx = pad.cx
+    stick.cy = pad.cy
+    stick.radius = pad.radius
+    stick.visible = pad.visible
+    stick.opacity = pad.opacity
+  }
 
   /** The overlay's own hide button was tapped: only it shows, to bring the rest back. */
   private var tucked = false
@@ -228,12 +261,13 @@ class OnScreenController @JvmOverloads constructor(
   override fun onDraw(canvas: Canvas) {
     super.onDraw(canvas)
     val l = layout ?: return
+    pairSticks()
     if (editing) {
       drawEditBackdrop(canvas)
     }
     val cached = !editing && Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && canvas.isHardwareAccelerated
     for (s in l.controls.values) {
-      if (!editing && off(s)) {
+      if (if (editing) otherMode(s) else off(s)) {
         continue
       }
       // Each control at its own opacity; editing, a hidden one stays faint
@@ -296,6 +330,7 @@ class OnScreenController @JvmOverloads constructor(
     ControlKind.DPAD -> Look(s.cx, s.cy, s.radius, dpadBits != 0, 0f, 0f, dpadBits)
     ControlKind.MENU -> Look(s.cx, s.cy, s.radius, menuPressed, 0f, 0f, 0)
     ControlKind.FAST -> Look(s.cx, s.cy, s.radius, fastForward, 0f, 0f, 0)
+    ControlKind.MODE -> Look(s.cx, s.cy, s.radius, analog, 0f, 0f, 0)
     ControlKind.HIDE -> Look(s.cx, s.cy, s.radius, tucked, 0f, 0f, 0)
     else -> Look(s.cx, s.cy, s.radius, s.id in held, 0f, 0f, 0)
   }
@@ -342,6 +377,7 @@ class OnScreenController @JvmOverloads constructor(
       ControlKind.DPAD -> painter.draw(canvas, s, dpadBits != 0, dpad = dpadBits, preset = p)
       ControlKind.MENU -> painter.draw(canvas, s, menuPressed, preset = p)
       ControlKind.FAST -> painter.draw(canvas, s, fastForward, preset = p)
+      ControlKind.MODE -> painter.draw(canvas, s, analog, preset = p)
       ControlKind.HIDE -> painter.draw(canvas, s, tucked, preset = p)
       else -> painter.draw(canvas, s, s.id in held, preset = p)
     }
@@ -416,7 +452,8 @@ class OnScreenController @JvmOverloads constructor(
       invalidate()
     } else {
       if (event.actionMasked == MotionEvent.ACTION_DOWN && hit(event.x, event.y) == null) {
-        return false // on the picture: the game's own menus take taps
+        // beside the controls: the page's only when its own bar or menu is to be used
+        if (passTouches) return false
       }
       val before = shown()
       playTouch(event)
@@ -513,6 +550,7 @@ class OnScreenController @JvmOverloads constructor(
         fastWas = fastForward
         onFastForward?.invoke(true)
       }
+      ControlKind.MODE -> analog = !analog
       ControlKind.HIDE -> tuck()
       ControlKind.CHEATS -> post { onCheatsButton?.invoke() }
       ControlKind.FACE -> pressFaces(pointer, facesAt(x, y).ifEmpty { listOf(id) })
@@ -592,7 +630,7 @@ class OnScreenController @JvmOverloads constructor(
     release(id)
     val next = hit(x, y) ?: return
     if (next.kind != ControlKind.STICK && next.kind != ControlKind.DPAD && next.kind != ControlKind.MENU &&
-      next.kind != ControlKind.FAST && next.kind != ControlKind.HIDE && next.kind != ControlKind.CHEATS && next !in held
+      next.kind != ControlKind.FAST && next.kind != ControlKind.HIDE && next.kind != ControlKind.CHEATS && next.kind != ControlKind.MODE && next !in held
     ) {
       press(next, pointer)
     }
@@ -813,6 +851,7 @@ class OnScreenController @JvmOverloads constructor(
     var best: ControlId? = null
     var bestScore = Float.MAX_VALUE
     for (s in l.controls.values) {
+      if (otherMode(s)) continue
       val reach = s.radius * ControlPainter.reach(s.id.kind)
       val score = max(abs(x - s.cx), abs(y - s.cy)) / reach
       if (score <= 1f && score < bestScore) {
@@ -909,6 +948,7 @@ class OnScreenController @JvmOverloads constructor(
 
   /** Keeps the layout for the next game and the next edit. */
   fun saveLayout() {
+    pairSticks()
     val l = layout ?: return
     OverlayStore.save(context, l, width.toFloat(), height.toFloat())
   }

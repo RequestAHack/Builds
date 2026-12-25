@@ -7,7 +7,7 @@ import org.json.JSONObject
 import java.io.File
 
 /** How a control is drawn and how it takes touches. */
-enum class ControlKind { FACE, GEM, PILL, STICK, DPAD, TRIGGER, CLICK, MENU, FAST, HIDE, CHEATS }
+enum class ControlKind { FACE, GEM, PILL, STICK, DPAD, TRIGGER, CLICK, MENU, FAST, HIDE, CHEATS, MODE }
 
 /**
  * The overlay's looks and arrangements, each with a layout of its own:
@@ -44,6 +44,8 @@ enum class ControlId(val kind: ControlKind, val label: String, val title: String
   HIDE(ControlKind.HIDE, "", "Hide controls"),
   /** The Cheats menu, where it was left. */
   CHEATS(ControlKind.CHEATS, "", "Cheats shortcut"),
+  /** The D-pad becomes an analog stick in the same place, and back. */
+  MODE(ControlKind.MODE, "", "D-pad / analog"),
 }
 
 /**
@@ -186,7 +188,7 @@ object OverlayStore {
     put(ControlId.X, fx, cy - d, u * 0.082f)
     put(ControlId.Y, fx - d, cy, u * 0.082f)
     put(ControlId.DPAD, u * 0.24f, cy, u * 0.2f)
-    put(ControlId.LEFT_STICK, u * 0.24f, cy, u * 0.18f, false)
+    put(ControlId.LEFT_STICK, u * 0.24f, cy, u * 0.2f)
     put(ControlId.RIGHT_STICK, w / 2, cy, u * 0.1f, false)
     val row = cy - u * 0.33f
     put(ControlId.WHITE, u * 0.12f, row, u * 0.07f)
@@ -200,6 +202,7 @@ object OverlayStore {
     val y = maxOf(top + u * 0.07f, row - u * 0.2f)
     put(ControlId.FAST_FORWARD, u * 0.08f, y, u * 0.05f)
     put(ControlId.CHEATS, u * 0.22f, y, u * 0.05f)
+    put(ControlId.MODE, w / 2, y, u * 0.05f)
     put(ControlId.HIDE, w - u * 0.22f, y, u * 0.05f)
     put(ControlId.MENU, w - u * 0.08f, y, u * 0.05f)
     return OverlayLayout(c, preset)
@@ -258,7 +261,7 @@ object OverlayStore {
     put(ControlId.A, 0.925f, 0.77f, face)
     put(ControlId.Y, 0.775f, 0.77f, face)
     put(ControlId.X, 0.85f, 0.64f, face)
-    put(ControlId.LEFT_STICK, 0.335f, 0.78f, 0.125f)
+    put(ControlId.LEFT_STICK, 0.13f, 0.75f, 0.17f)
     put(ControlId.DPAD, 0.13f, 0.75f, 0.17f)
     put(ControlId.RIGHT_STICK, 0.652f, 0.77f, 0.115f)
     put(ControlId.BACK, 0.45f, 0.95f, 0.042f)
@@ -272,10 +275,11 @@ object OverlayStore {
     val small = 0.0463f
     put(ControlId.FAST_FORWARD, 0.03f, 0.055f, small)
     put(ControlId.CHEATS, 0.095f, 0.055f, small)
+    put(ControlId.MODE, 0.16f, 0.055f, small)
     put(ControlId.MENU, 0.9f, 0.055f, small)
     put(ControlId.HIDE, 0.97f, 0.055f, small)
     // a quest has no use for these; the editor can show them
-    for (id in listOf(ControlId.LEFT_STICK, ControlId.RIGHT_STICK, ControlId.LEFT_STICK_CLICK, ControlId.RIGHT_STICK_CLICK)) {
+    for (id in listOf(ControlId.RIGHT_STICK, ControlId.LEFT_STICK_CLICK, ControlId.RIGHT_STICK_CLICK)) {
       c.getValue(id).visible = false
     }
     return OverlayLayout(c, OverlayPreset.RETROPAD)

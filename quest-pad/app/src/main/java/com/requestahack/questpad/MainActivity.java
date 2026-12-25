@@ -34,7 +34,7 @@ public final class MainActivity extends Activity {
         page.setPadding(pad, pad, pad, pad);
         TextView title = text("Quest Pad", 28);
         page.addView(title);
-        page.addView(text("Plays ZQuest Classic / Zelda Classic quests. Unofficial; needs internet.", 14));
+        page.addView(text("Plays ZQuest Classic / Zelda Classic quests. Unofficial; needs internet the first time.", 14));
         page.addView(button("Add a quest (.qst)", v -> pick()));
         page.addView(button("Browse quests online", v -> play(null, null)));
         list = new LinearLayout(this);

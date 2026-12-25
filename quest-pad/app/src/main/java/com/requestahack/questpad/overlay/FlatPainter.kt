@@ -55,6 +55,26 @@ internal class FlatPainter {
         c.drawCircle(s.cx - r * 0.12f, s.cy - r * 0.12f, r * 0.32f, p)
         c.drawLine(s.cx + r * 0.13f, s.cy + r * 0.13f, s.cx + r * 0.46f, s.cy + r * 0.46f, p)
       }
+      ControlKind.MODE -> {
+        // what a tap changes to: pressed (analog now) a small D-pad, else a stick
+        disc(c, s.cx, s.cy, r, false)
+        line(r * 0.12f)
+        if (pressed) {
+          val a = r * 0.17f
+          val b = r * 0.5f
+          path.reset()
+          path.moveTo(s.cx - a, s.cy - b)
+          for ((x, y) in listOf(a to -b, a to -a, b to -a, b to a, a to a, a to b, -a to b, -a to a, -b to a, -b to -a, -a to -a)) {
+            path.lineTo(s.cx + x, s.cy + y)
+          }
+          path.close()
+          c.drawPath(path, p)
+        } else {
+          c.drawCircle(s.cx, s.cy, r * 0.5f, p)
+          p.style = Paint.Style.FILL
+          c.drawCircle(s.cx, s.cy, r * 0.24f, p)
+        }
+      }
       ControlKind.HIDE -> {
         disc(c, s.cx, s.cy, r, false)
         // a chevron: down, the controls go; up, they come back

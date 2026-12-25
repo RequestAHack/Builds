@@ -32,6 +32,7 @@ class CheatSession(private val context: Context) {
     file = File(context.filesDir, "cheats/$key.cht")
     reload()
     val before = prefs.getString("engine_$key", null)
+    if (engine.isEmpty()) return false // offline: the same one as last time
     prefs.edit().putString("engine_$key", engine).apply()
     val stale = before != null && before != engine && cheats.any { it.enabled }
     if (stale) {

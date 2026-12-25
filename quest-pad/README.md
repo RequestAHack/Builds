@@ -2,7 +2,8 @@
 
 An Android app that runs [ZQuest Classic](https://zquestclassic.com)'s web player
 (web.zquestclassic.com) with an on-screen retropad and RetroArch-style cheats
-over it, and opens your own `.qst` files. It needs internet. The game engine is
+over it, and opens your own `.qst` files. It needs internet the first time; the site keeps
+itself for offline play after that. The game engine is
 the ZQuest Classic team's and is loaded from their site; this app is not made or
 supported by them.
 

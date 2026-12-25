@@ -67,6 +67,25 @@ script.textContent = "(" + function () {
   }
   let worker = null, workerCode;
   const code = new Promise(r => workerCode = r);
+  /**
+   * The site's service worker keeps what passes through it for playing offline.
+   * On the first visit it starts too late to see the engine: ask for that again.
+   */
+  async function keepForOffline() {
+    const sw = navigator.serviceWorker;
+    if (!sw) return;
+    await sw.ready;
+    if (!sw.controller) await new Promise(r => sw.addEventListener("controllerchange", r, { once: true }));
+    navigator.storage?.persist?.().catch(() => {});
+    const urls = [location.href, ...performance.getEntriesByType("resource").map(e => e.name)];
+    let had = 0, got = 0;
+    for (const u of new Set(urls)) {
+      if (!/^https:\/\/(web|data)\.zquestclassic\.com\//.test(u) || /\.data$|\/sw\.js$/.test(u)) continue;
+      if (await caches.match(u, { ignoreSearch: true })) { had++; continue; }
+      try { await (await fetch(u)).arrayBuffer(); got++; } catch (e) { console.log("questpad: not kept " + u); }
+    }
+    console.log("questpad: ready for offline, had " + had + ", got " + got);
+  }
   /** The cheat engine beside the game, over its memory. */
   async function startWorker() {
     const w = new Worker(URL.createObjectURL(new Blob([await code], { type: "text/javascript" })));
@@ -75,15 +94,16 @@ script.textContent = "(" + function () {
     w.postMessage({ op: "memory", memory: Module.wasmMemory });
     worker = w;
     console.log("questpad: worker, memory " + Module.wasmMemory.buffer.byteLength);
-    let id = window.TARGET || "";
+    let id = "";
     try {
       const wasm = document.querySelector('link[rel=preload][href$=".wasm"]');
       if (wasm) {
         const h = (await fetch(wasm.href, { method: "HEAD" })).headers;
         id = h.get("etag") || h.get("last-modified") || h.get("content-length") || id;
       }
-    } catch (e) { console.warn("questpad: " + e); }
+    } catch (e) { console.log("questpad: offline"); }
     tell({ t: "engine", id });
+    setTimeout(() => keepForOffline().catch(e => console.warn("questpad: " + e)), 15000);
   }
   const KEYS = {
     KeyZ: ["z", 90], KeyX: ["x", 88], KeyQ: ["q", 81], KeyW: ["w", 87], KeyA: ["a", 65], KeyS: ["s", 83],

@@ -32,6 +32,7 @@ import com.requestahack.questpad.overlay.OverlayPreset
 import com.requestahack.questpad.overlay.OverlayStore
 import java.io.File
 import java.io.IOException
+import kotlin.math.hypot
 import kotlin.math.roundToInt
 import org.json.JSONObject
 import org.mozilla.geckoview.AllowOrDeny
@@ -250,7 +251,13 @@ class GameActivity : Activity(), OnScreenController.ControllerListener {
     port?.postMessage(JSONObject().apply { for ((k, v) in kv) put(k, v) })
   }
 
+  /** The engine's own menu is worked by touch; back on the pad, touches beside it do nothing again. */
+  private fun engineMenu(open: Boolean) {
+    pad.passTouches = open || bar
+  }
+
   private fun showBar() {
+    engineMenu(false)
     send("t" to "bar", "show" to bar)
     view.requestLayout()
   }
@@ -278,6 +285,7 @@ class GameActivity : Activity(), OnScreenController.ControllerListener {
   }
 
   override fun onButtonPressed(button: Button) {
+    engineMenu(false)
     codeOf(button)?.let { key(it, true) }
   }
 
@@ -290,11 +298,14 @@ class GameActivity : Activity(), OnScreenController.ControllerListener {
 
   override fun onStickMoved(stick: Stick, x: Float, y: Float) {
     if (stick != Stick.LEFT) return
-    // SDL's way in the pad this came from: down is positive
+    // eight ways, each an equal slice of the turn; down is positive
+    val far = hypot(x, y)
+    val part = if (far < 0.3f) 2f else 0.3827f * far
     val now = setOfNotNull(
-      "ArrowLeft".takeIf { x < -0.4f }, "ArrowRight".takeIf { x > 0.4f },
-      "ArrowUp".takeIf { y < -0.4f }, "ArrowDown".takeIf { y > 0.4f },
+      "ArrowLeft".takeIf { x < -part }, "ArrowRight".takeIf { x > part },
+      "ArrowUp".takeIf { y < -part }, "ArrowDown".takeIf { y > part },
     )
+    if (now.isNotEmpty()) engineMenu(false)
     for (c in this.stick - now) key(c, false)
     for (c in now - this.stick) key(c, true)
     this.stick = now
@@ -362,8 +373,10 @@ class GameActivity : Activity(), OnScreenController.ControllerListener {
     val items = listOf<Pair<String, () -> Unit>>(
       "Resume" to {},
       "Cheats" to { pad.postDelayed({ showCheats(emptyList()) }, 150) },
+      "Move and Resize Buttons" to { pad.postDelayed(::editControls, 150) },
       "On-Screen Overlay" to { pad.postDelayed(::showOverlayMenu, 150) },
       "Engine's own menu" to {
+        engineMenu(true)
         pad.postDelayed({
           key("Escape", true)
           pad.postDelayed({ key("Escape", false) }, 80)
