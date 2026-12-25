@@ -251,9 +251,16 @@ class GameActivity : Activity(), OnScreenController.ControllerListener {
     port?.postMessage(JSONObject().apply { for ((k, v) in kv) put(k, v) })
   }
 
+  /** For the few quests that use the mouse: touches beside the controls are its. Kept for each quest. */
+  private var touchGame: Boolean
+    get() = getSharedPreferences("touch", MODE_PRIVATE).getBoolean(touchKey(), false)
+    set(v) = getSharedPreferences("touch", MODE_PRIVATE).edit().putBoolean(touchKey(), v).apply()
+
+  private fun touchKey() = quest ?: intent.getStringExtra("online") ?: "web"
+
   /** The engine's own menu is worked by touch; back on the pad, touches beside it do nothing again. */
   private fun engineMenu(open: Boolean) {
-    pad.passTouches = open || bar
+    pad.passTouches = open || bar || touchGame
   }
 
   private fun showBar() {
@@ -381,6 +388,10 @@ class GameActivity : Activity(), OnScreenController.ControllerListener {
           key("Escape", true)
           pad.postDelayed({ key("Escape", false) }, 80)
         }, 300)
+      },
+      (if (touchGame) "Screen Touches as Mouse: ON" else "Screen Touches as Mouse: OFF") to {
+        touchGame = !touchGame
+        engineMenu(false)
       },
       (if (bar) "Hide website bar" else "Show website bar") to {
         bar = !bar

@@ -36,12 +36,23 @@ for i in 1 2 3; do
   back; walk -34 0 300; pad CHEATS; sleep 2; find_tap "Less Than Before"; sleep 4; cheats
   back; sleep 1; pad CHEATS; sleep 2; find_tap '(?<=text=")Equal to Before(?=")'; sleep 4; cheats
 done
-shot found; adb shell input swipe 270 900 270 200 300; sleep 2; shot found2; find_tap "Match Address"; sleep 1; find_tap "Browse Address"; sleep 3; shot editor
-adb shell input keyevent BACK; sleep 1; find_tap "Matches to the List"; sleep 1; adb shell input keyevent BACK; sleep 1
-adb shell input swipe 270 900 270 100 200; sleep 2; shot list2
-for i in 0 1 2 3; do find_tap "Cheat #$i:"; sleep 1; find_tap "Enabled"; sleep 1; [ $i = 0 ] && shot details; adb shell input keyevent BACK; sleep 1; done
-shot enabled; find_tap "Apply Changes"; sleep 1; back; walk 34 0 100; shot frozen1; walk 34 0 900; shot frozen2; walk -34 0 900; shot frozen3
-walk 0 34 400; shot frozen-down
+shot found; adb shell input swipe 270 900 270 200 300; sleep 2; shot found2; adb shell uiautomator dump /sdcard/u.xml >/dev/null 2>&1
+adb shell cat /sdcard/u.xml | python3 -c "
+import re,sys
+t=re.findall(r'text=\"([^\"]*)\"[^>]*bounds=\"\[(\d+),(\d+)\]\[(\d+),(\d+)\]',sys.stdin.read())
+for a,b in zip(t,t[1:]):
+    v=re.match(r'(\d+) ',b[0])
+    if a[0].startswith('Match Address') and v and int(v[1])>300000 and int(v[1])%10000==0 and int(a[2])<1000: print((int(a[1])+int(a[3]))//2,(int(a[2])+int(a[4]))//2)
+" > m.txt; cat m.txt
+while read x y; do adb shell input tap $x $y </dev/null; sleep 1; find_tap "Create Code" </dev/null; sleep 1; done < m.txt
+adb shell input keyevent BACK; sleep 1; adb shell input swipe 270 900 270 100 200; sleep 1; adb shell input swipe 270 900 270 100 200; sleep 2; shot list2
+adb shell uiautomator dump /sdcard/u.xml >/dev/null 2>&1; adb shell cat /sdcard/u.xml | python3 -c "
+import re,sys
+for m in re.finditer(r'text=\"Cheat #\d+:[^\"]*\"[^>]*bounds=\"\[(\d+),(\d+)\]\[(\d+),(\d+)\]',sys.stdin.read()): print((int(m[2])+int(m[4]))//2)
+" > m.txt
+while read y; do adb shell input tap 487 $y </dev/null; sleep 1; done < m.txt
+shot enabled; back; shot frozen1; walk 34 0 900; shot frozen2; walk -34 0 900; shot frozen3
+walk 0 34 400; shot frozen-down; pad CHEATS; sleep 2; find_tap "Delete All"; sleep 1; find_tap "OK"; sleep 1; back; walk -34 0 500; shot freed
 walk 0 34 700; sleep 1; pad FAST_FORWARD 2000; shot fast; pad MODE; sleep 1; walk 34 0 600; shot analog; walk 34 34 600 & sleep 1; shot analog-held; wait; pad MENU; sleep 2; shot menu; find_tap "On-Screen Overlay"; sleep 2; shot overlay
 back; pad MENU; sleep 2; find_tap "Move and Resize"; sleep 2; shot edit; set -- $(at DPAD); adb shell input swipe $1 $2 $(($1+40)) $(($2-60)) 600; sleep 1; for i in 1 2 3; do find_tap "−"; done; shot edited; find_tap Done; sleep 2; shot edit-done; pad MODE; sleep 1; shot dpad-moved
 adb shell settings put system accelerometer_rotation 0; adb shell settings put system user_rotation 1; sleep 6; shot sideways; pad START; sleep 3; shot sideways-start
