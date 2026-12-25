@@ -48,7 +48,7 @@ top = [p for p in l.splitlines() if p.endswith("/Test Game")][0]
 adb("pull", top, "/tmp/all")
 ok(sha("/tmp/all/default.xbe") == sha("/tmp/game.iso.xbe") and os.path.getsize("/tmp/all/media.bin") == 3 << 20, "everything extracted")
 ok(sorted(os.listdir("/tmp/all")) == ["Data", "Empty", "default.xbe", "media.bin"], "folders too")
-tap("Data$"); find(r"^Second\.XBE$"); find('^Extract "Data"|^Extract &quot;Data'); shot("folder"); tap(r"^Second\.XBE$"); tap("^SAVE$|^Save$"); find(r"^Saved Second\.XBE")
+tap("Data$"); find(r"^Second\.XBE$"); find("^Disc / Data$");Data'); shot("folder"); tap(r"^Second\.XBE$"); tap("^SAVE$|^Save$"); find(r"^Saved Second\.XBE")
 adb("shell", "input", "keyevent", "4"); find("^Extract everything$"); ok(True, "one file, and back")
 time.sleep(8); ok(b"FATAL" not in adb("logcat", "-d", "-s", "AndroidRuntime:E") and adb("shell", "pidof", PKG).strip(), "no crash")
 adb("shell", "settings", "put", "system", "user_rotation", "1"); adb("shell", "settings", "put", "system", "accelerometer_rotation", "0"); time.sleep(3); find("^Test Game$"); shot("landscape")
