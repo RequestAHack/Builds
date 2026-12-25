@@ -25,7 +25,7 @@ adb shell am start -W -n $PKG/.MainActivity; sleep 4
 adb push test.qst /sdcard/Android/data/$PKG/files/quests/Islands_of_Zelda.qst
 adb shell am force-stop $PKG; adb shell am start -W -n $PKG/.MainActivity; sleep 4; shot list
 find_tap "Islands of Zelda"; sleep 40; shot started
-walk 34 0 120; sleep 1; pad A 120; sleep 1; pad A 120; sleep 1; shot named; pad START; sleep 3; shot picked; pad START; sleep 6; walk 0 34 200; sleep 6; shot begin
+walk 34 0 300; sleep 1; pad A 300; sleep 1; pad A 300; sleep 1; shot named; pad START; sleep 3; shot picked; pad START; sleep 6; walk 0 34 400; sleep 6; shot begin
 walk 34 0 500; sleep 1; shot walked
 pad CHEATS; sleep 3; cheats; find_tap "Start or Continue"; sleep 1; for i in 1 2; do find_tap "▶"; done; sleep 1; shot search
 find_tap "Start or Restart"; sleep 8; shot searching; cheats
@@ -48,6 +48,6 @@ adb shell settings put system accelerometer_rotation 0; adb shell settings put s
 adb shell settings put system user_rotation 0; sleep 3
 if [ -n "$ONLINE" ]; then
   adb shell am force-stop $PKG; adb shell am start -W -n $PKG/.MainActivity --es online "$ONLINE"; sleep 120; shot online
-  walk 34 0 120; sleep 1; pad A 120; sleep 1; pad START; sleep 4; pad START; sleep 15; shot online-play; walk 34 0 600; shot online-walk
+  walk 34 0 300; sleep 1; pad A 300; sleep 1; pad START; sleep 4; pad START; sleep 15; pad A; sleep 5; shot online-a; pad START; sleep 5; pad START; sleep 8; shot online-play; walk 34 0 600; shot online-walk
 fi
 echo LOGS; adb logcat -d | grep -E " (QuestPad|Isolated Web Content|GeckoConsole|AndroidRuntime|Gecko) *:" | cut -c1-230 | (head -150; echo ...; tail -60)
