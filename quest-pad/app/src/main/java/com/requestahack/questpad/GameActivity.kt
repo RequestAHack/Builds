@@ -307,7 +307,7 @@ class GameActivity : Activity(), OnScreenController.ControllerListener {
     if (stick != Stick.LEFT) return
     // eight ways, each an equal slice of the turn; down is positive
     val far = hypot(x, y)
-    val part = if (far < 0.3f) 2f else 0.3827f * far
+    val part = if (far < 0.4f) 2f else 0.3827f * far
     val now = setOfNotNull(
       "ArrowLeft".takeIf { x < -part }, "ArrowRight".takeIf { x > part },
       "ArrowUp".takeIf { y < -part }, "ArrowDown".takeIf { y > part },

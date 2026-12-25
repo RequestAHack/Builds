@@ -103,6 +103,8 @@ class OnScreenController @JvmOverloads constructor(
   private val held = HashMap<ControlId, Int>()          /* button controls: the pointer holding each */
   private val stickPointer = intArrayOf(-1, -1)
   private val stickPos = arrayOf(PointF(), PointF())
+  /** What each stick's thumb is measured from: see landStick. */
+  private val stickFrom = arrayOf(PointF(), PointF())
   private var dpadPointer = -1
   private var dpadBits = 0
   private var menuPointer = -1
@@ -537,6 +539,7 @@ class OnScreenController @JvmOverloads constructor(
         val i = stickIndex(id)
         if (stickPointer[i] == -1) {
           stickPointer[i] = pointer
+          landStick(i, x, y)
           moveStick(i, x, y)
         }
       }
@@ -704,14 +707,31 @@ class OnScreenController @JvmOverloads constructor(
     }
   }
 
+  /**
+   * A thumb can't feel the stick's middle, so wherever it lands inside is the
+   * middle, and it steers from there. Only on the rim is landing a push that way.
+   */
+  private fun landStick(i: Int, x: Float, y: Float) {
+    val s = layout?.get(if (i == 0) ControlId.LEFT_STICK else ControlId.RIGHT_STICK) ?: return
+    val dx = x - s.cx
+    val dy = y - s.cy
+    val m = hypot(dx, dy)
+    val k = if (m > s.radius * STICK_RIM) s.radius * STICK_THROW / m else 0f
+    stickFrom[i].set(x - dx * k, y - dy * k)
+  }
+
   private fun moveStick(i: Int, x: Float, y: Float) {
     val s = layout?.get(if (i == 0) ControlId.LEFT_STICK else ControlId.RIGHT_STICK) ?: return
-    var dx = (x - s.cx) / s.radius
-    var dy = (y - s.cy) / s.radius
+    val from = stickFrom[i]
+    val push = s.radius * STICK_THROW
+    var dx = (x - from.x) / push
+    var dy = (y - from.y) / push
     val m = hypot(dx, dy)
     if (m > 1f) {
+      // past a full push: what it is measured from comes along, so turning back takes hold at once
       dx /= m
       dy /= m
+      from.set(x - dx * push, y - dy * push)
     }
     if (m < STICK_DEAD_ZONE) {
       dx = 0f
@@ -981,6 +1001,9 @@ class OnScreenController @JvmOverloads constructor(
 
   private companion object {
     const val STICK_DEAD_ZONE = 0.15f
+    /** How far the thumb goes for a full push, and where the rim begins, in the stick's radii. */
+    const val STICK_THROW = 0.5f
+    const val STICK_RIM = 0.7f
     /** Longer on the fast-forward button: it was held, not tapped. */
     const val FAST_HOLD_MS = 400L
     /** Two face buttons at once: the farther one's distance (in radii), and how evenly the finger lies. */
