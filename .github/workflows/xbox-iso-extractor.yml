@@ -24,6 +24,10 @@ jobs:
           bash xbox-iso-extractor/build.sh Xbox-ISO-Extractor-1.0.apk
       - uses: actions/upload-artifact@v4
         with: { name: xbox-iso-extractor-apk, path: Xbox-ISO-Extractor-1.0.apk }
+      - name: Let the emulator use the processor's own virtualization
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm.rules
+          sudo udevadm control --reload-rules; sudo udevadm trigger --name-match=kvm; sleep 2; ls -l /dev/kvm
       - name: On a phone
         uses: reactivecircus/android-emulator-runner@v2
         with:
