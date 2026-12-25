@@ -20,9 +20,11 @@ script.textContent = "(" + function () {
   async function startWorker() {
     const w = new Worker(URL.createObjectURL(new Blob([await code], { type: "text/javascript" })));
     w.onerror = e => console.error("questpad: cheat engine: " + e.message);
+    let ticks = 0; setInterval(() => { console.log("questpad: timer ticks " + ticks); ticks = 0; }, 5000); setInterval(() => ticks++, 10);
     w.onmessage = e => tell({ t: "cheat", ...e.data });
     w.postMessage({ op: "memory", memory: Module.wasmMemory });
     worker = w;
+    console.log("questpad: worker, memory " + Module.wasmMemory.buffer.byteLength);
     let id = window.TARGET || "";
     try {
       const wasm = document.querySelector('link[rel=preload][href$=".wasm"]');
@@ -41,6 +43,7 @@ script.textContent = "(" + function () {
   };
   document.addEventListener("questpad", e => {
     const m = JSON.parse(e.detail);
+    if (m.t === "key" || m.t === "cheat") console.log("questpad: page got " + e.detail.slice(0, 90));
     if (m.t === "key") {
       const [key, keyCode] = KEYS[m.code];
       document.dispatchEvent(new KeyboardEvent(m.down ? "keydown" : "keyup",
@@ -92,6 +95,7 @@ script.remove();
 
 const port = browser.runtime.connectNative("questpad");
 port.onMessage.addListener(m => {
+  if (m.t === "key" || m.t === "cheat") console.log("questpad: ext got " + m.t);
   document.dispatchEvent(new CustomEvent("questpad", { detail: JSON.stringify(m) }));
 });
 document.addEventListener("questpad-app", e => port.postMessage(JSON.parse(e.detail)));

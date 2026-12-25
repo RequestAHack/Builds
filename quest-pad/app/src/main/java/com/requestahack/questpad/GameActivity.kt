@@ -232,7 +232,7 @@ class GameActivity : Activity(), OnScreenController.ControllerListener {
 
   // ------------------------------------------------------------ the pad
 
-  private fun key(code: String, down: Boolean) = send("t" to "key", "code" to code, "down" to down)
+  private fun key(code: String, down: Boolean) = Log.i(TAG, "key $code $down ${port != null}").let { send("t" to "key", "code" to code, "down" to down) }
 
   private fun codeOf(b: Button): String? = when (b) {
     Button.A -> "KeyZ"

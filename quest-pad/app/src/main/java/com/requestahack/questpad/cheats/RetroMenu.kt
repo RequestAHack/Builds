@@ -283,6 +283,7 @@ class RetroMenu(val activity: Activity, root: (RetroMenu) -> MenuPage) :
       return
     }
     rows = page.rows()
+    android.util.Log.i("QuestPad", "menu ${page.title()} rows ${rows.size}")
     body.addView(list)
     (list.adapter as BaseAdapter).notifyDataSetChanged()
     list.setSelectionFromTop(page.at, page.offset)
