@@ -52,4 +52,4 @@ tap("Data$"); find(r"^Second\.XBE$"); find("^Disc / Data$"); shot("folder"); tap
 adb("shell", "input", "keyevent", "4"); find("^Extract everything$"); ok(True, "one file, and back")
 time.sleep(8); ok(b"FATAL" not in adb("logcat", "-d", "-s", "AndroidRuntime:E") and adb("shell", "pidof", PKG).strip(), "no crash")
 adb("shell", "settings", "put", "system", "user_rotation", "1"); adb("shell", "settings", "put", "system", "accelerometer_rotation", "0"); time.sleep(3); find("^Test Game$"); shot("landscape")
-adb("shell", "input", "swipe", "600", "900", "600", "200"); time.sleep(1); find(r"^media\.bin$"); shot("landscape-list"); ok(True, "on its side")
+adb("shell", "input", "swipe", "300", "250", "300", "40"); time.sleep(1); find(r"^media\.bin$"); shot("landscape-list"); ok(True, "on its side")
