@@ -1,6 +1,7 @@
 /* The console, stood in for: frames into the encoder's surface and sound,
  * the picture white and a 1 kHz beep for the first tenth of each second the
  * game has run. Behind the same calls as native/app/record_jni.c. */
+#include "native/core/denoise.h"
 #include "native/core/record.h"
 
 #define VK_USE_PLATFORM_ANDROID_KHR 1
@@ -317,10 +318,11 @@ FN(void, endSound)(JNIEnv *env, jclass cls) { nc_rec_end(); }
 FN(jlong, time)(JNIEnv *env, jclass cls, jlong t) { return nc_rec_time(t, NULL); }
 FN(void, encoded)(JNIEnv *env, jclass cls, jlong t) {}
 
+FN(void, voiceNew)(JNIEnv *env, jclass cls) { nc_denoise_reset(); }
 FN(void, voiceWhen)(JNIEnv *env, jclass cls, jboolean spoken, jboolean aloud) { nc_rec_voice_when(spoken, aloud); }
 
 /* a voice of its own in the microphone's stead: a 3 kHz beep with each flash */
-FN(void, voice)(JNIEnv *env, jclass cls, jshortArray pcm, jint n, jint percent, jlong at)
+FN(void, voice)(JNIEnv *env, jclass cls, jshortArray pcm, jint n, jint percent, jlong at, jboolean clean)
 {
     int16_t p[1024];
     pthread_mutex_lock(&g_mu);
@@ -330,7 +332,8 @@ FN(void, voice)(JNIEnv *env, jclass cls, jshortArray pcm, jint n, jint percent, 
         const int64_t s = s0 + i * 1000000000ll / 48000;
         p[i] = s >= 0 && s % 1000000000ll < 100000000ll ? (int16_t)(12000 * sin(2 * M_PI * 3000 * (double)(s % 1000000000ll) / 1e9)) : 0;
     }
-    nc_rec_voice(p, (unsigned)n, percent, at);
+    nc_denoise(p, (unsigned)n, clean);
+    nc_rec_voice(p, (unsigned)n, percent, at - NC_DENOISE_LATE * 1000000000ll / 48000);
 }
 
 FN(jint, sound)(JNIEnv *env, jclass cls, jobject buffer, jint max, jboolean game_on, jboolean last, jlong t)

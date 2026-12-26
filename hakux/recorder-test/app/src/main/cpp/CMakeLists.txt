@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.22)
 project(standin C)
-add_library(standin SHARED standin.c ${HAKUX}/native/core/record.c)
+add_library(standin SHARED standin.c ${HAKUX}/native/core/record.c ${HAKUX}/native/core/denoise.c)
 target_include_directories(standin PRIVATE ${HAKUX})
 target_link_libraries(standin android log vulkan)

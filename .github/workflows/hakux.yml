@@ -27,7 +27,7 @@ jobs:
       - name: The search's and the cheats' tests
         working-directory: src
         run: |
-          for t in "test_cheats native/core/cheats.c" "test_search native/core/search.c native/core/usercheats.c" "test_ptrscan native/core/ptrscan.c native/core/search.c native/core/usercheats.c" "test_record native/core/record.c"; do
+          for t in "test_cheats native/core/cheats.c" "test_search native/core/search.c native/core/usercheats.c" "test_ptrscan native/core/ptrscan.c native/core/search.c native/core/usercheats.c" "test_record native/core/record.c native/core/denoise.c"; do
             set -- $t; name=$1; shift
             gcc -std=gnu11 -g -fsanitize=address,undefined -Wall -Wextra -Werror -Wno-unused-parameter \
               -Wno-unused-function -I. -Itests/hle "$@" "tests/hle/$name.c" -lm -lpthread -o "/tmp/$name"
@@ -77,6 +77,11 @@ jobs:
         run: |
           cd src/android && sed -i '/^org.gradle.java.home=/d' gradle.properties
           bash ./gradlew --no-daemon -p "$GITHUB_WORKSPACE/builds/hakux/recorder-test" -Phakux="$GITHUB_WORKSPACE/src" assembleDebug
+      - name: The live services answer, with their own certificates
+        run: |
+          for h in live.twitch.tv fa723fc1b171.global-contribute.live-video.net; do
+            echo "$h: $(timeout 15 openssl s_client -connect $h:443 -servername $h -verify_hostname $h < /dev/null 2>/dev/null | grep 'Verify return code' | head -1)"
+          done
       - name: The recordings
         run: |
           export PATH="$ANDROID_HOME/platform-tools:$ANDROID_HOME/emulator:$PATH"
