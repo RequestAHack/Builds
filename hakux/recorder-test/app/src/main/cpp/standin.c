@@ -272,7 +272,9 @@ static void *sound(void *arg)
         const bool on = !g_paused;
         const int64_t at = game(t);
         pthread_mutex_unlock(&g_mu);
-        if (!on) {
+        static int64_t s_on;                /* as a phone's: its sound is back a while after the game is */
+        s_on = on ? s_on + 1 : 0;
+        if (!on || s_on < 5) {
             continue;
         }
         for (int i = 0; i < 480; i++) {
@@ -348,7 +350,13 @@ JNIEXPORT void JNICALL Java_test_recorder_Main_loadGame(JNIEnv *env, jobject o, 
 }
 
 FN(jboolean, ready)(JNIEnv *env, jclass cls) { return g_win != NULL; }
-FN(void, hold)(JNIEnv *env, jclass cls, jboolean on) { pause_game(on); }
+FN(void, hold)(JNIEnv *env, jclass cls, jboolean on)
+{
+    if (!on) {
+        nc_rec_await_sound();
+    }
+    pause_game(on);
+}
 
 FN(jboolean, begin)(JNIEnv *env, jclass cls, jobject surface, jint fps, jboolean live)
 {

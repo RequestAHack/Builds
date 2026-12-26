@@ -25,7 +25,7 @@ index c3867ea..71c0a47 100644
  
  Xbox Live through Insignia, and game fixes.
 diff --git a/android/app/build.gradle.kts b/android/app/build.gradle.kts
-index 6d3022c..d189a2b 100644
+index 6d3022c..c7146f9 100644
 --- a/android/app/build.gradle.kts
 +++ b/android/app/build.gradle.kts
 @@ -74,7 +74,10 @@ android {
@@ -35,7 +35,7 @@ index 6d3022c..d189a2b 100644
 -      resValue("string", "app_name", "hakuX")
 +      // an unofficial build: beside hakuX's own app, not in its place
 +      applicationIdSuffix = ".cheats"
-+      versionNameSuffix = "-cheats14"
++      versionNameSuffix = "-cheats15"
 +      resValue("string", "app_name", "hakuX Cheats")
        isMinifyEnabled = true
        proguardFiles(
@@ -3660,10 +3660,10 @@ index 2f1ba76..4aad0dd 100644
  }
 diff --git a/android/app/src/main/java/com/rfandango/haku_x/record/GameRecorder.kt b/android/app/src/main/java/com/rfandango/haku_x/record/GameRecorder.kt
 new file mode 100644
-index 0000000..52aed60
+index 0000000..65af69c
 --- /dev/null
 +++ b/android/app/src/main/java/com/rfandango/haku_x/record/GameRecorder.kt
-@@ -0,0 +1,623 @@
+@@ -0,0 +1,630 @@
 +package com.rfandango.haku_x.record
 +
 +import android.content.ContentValues
@@ -3701,7 +3701,8 @@ index 0000000..52aed60
 +class GameRecorder private constructor(
 +  private val context: Context, private val video: MediaCodec, private val surface: Surface,
 +  private val sound: MediaCodec?, private val out: Output?, val size: VideoSize, private val description: String,
-+  private val options: RecordOptions, private val gameSound: Boolean, stream: ((GameRecorder) -> LiveStream)?,
++  private val options: RecordOptions, private val gameSound: Boolean, private val bits: Int,
++  stream: ((GameRecorder) -> LiveStream)?,
 +  /** The recording before it, when it goes on from a savestate. */
 +  val session: RecordSession?,
 +) {
@@ -3866,6 +3867,8 @@ index 0000000..52aed60
 +    if (isVideo) videoSamples++
 +  }
 +
++  private val boosted get() = options.encoder?.video?.bitrateRange?.clamp(bits / 5 * 8) ?: bits
++
 +  /** A stream's picture smaller, or as it was. */
 +  private fun setBits(bits: Int) = ask(MediaCodec.PARAMETER_KEY_VIDEO_BITRATE, bits)
 +
@@ -3885,13 +3888,16 @@ index 0000000..52aed60
 +  private fun drainVideo() {
 +    val info = MediaCodec.BufferInfo()
 +    var last = -1L
++    var drained = 0
 +    val least = 600_000L / options.fps.coerceIn(1, 60) // 0.6 of a frame
 +    var checkSpace = 0L
 +    var endBy = 0L
 +    while (!abandoned) {
 +      val i = video.dequeueOutputBuffer(info, 20_000)
 +      if (i == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED) {
++        if (videoTrack >= 0) continue // said again: a track is one's for good
 +        val f = video.outputFormat
++        if (session != null) setBits(boosted) // an encoder just begun is sparing for a moment, and the piece before it was not
 +        profile = f.getByteBuffer("csd-0")?.let { avcProfile(f.getString(MediaFormat.KEY_MIME), it) }
 +        Log.i(TAG, "video: $f")
 +        live?.videoHeader(*listOfNotNull(header(f, "csd-0"), header(f, "csd-1")).toTypedArray())
@@ -3911,6 +3917,7 @@ index 0000000..52aed60
 +            live?.video(last / 1000, info.flags and MediaCodec.BUFFER_FLAG_KEY_FRAME != 0, copy(it, info))
 +            write(true, it, info)
 +          }
++          if (session != null && ++drained == options.fps * 3 / 2) setBits(bits)
 +        }
 +        val end = info.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM != 0
 +        video.releaseOutputBuffer(i, false)
@@ -4193,7 +4200,7 @@ index 0000000..52aed60
 +        if (sound == null && w.live) error("This phone's sound encoder can't be used now.") // the services want both
 +        out = game?.let { Output.open(context.applicationContext, fileName(it, stamp())) }
 +        val line = "${size.width}×${size.height}, ${e.compression.title}" + if (kept) "" else " (the profile wasn't taken)"
-+        return GameRecorder(context.applicationContext, video, surface, sound, out, size, line, o, gameSound, stream, session).also {
++        return GameRecorder(context.applicationContext, video, surface, sound, out, size, line, o, gameSound, w.bits, stream, session).also {
 +          runCatching { it.start(w.fps) }.onFailure { x ->
 +            it.live?.stop()
 +            throw x
@@ -7730,10 +7737,10 @@ index dfd48bd..5a4320a 100644
      hle_present_end(sx, sy, fxaa, upscale, g_dbg.average, key);
 diff --git a/native/app/record_jni.c b/native/app/record_jni.c
 new file mode 100644
-index 0000000..f612512
+index 0000000..e341e52
 --- /dev/null
 +++ b/native/app/record_jni.c
-@@ -0,0 +1,181 @@
+@@ -0,0 +1,184 @@
 +/*
 + * hakuX native core, app front end — recording the game to a video
 + * (com.rfandango.haku_x.record.RecordCore): the encoder's surface to the
@@ -7805,6 +7812,9 @@ index 0000000..f612512
 +/* The game waits (for a recording that goes on after a savestate's load), or no more. */
 +FN(void, hold)(JNIEnv *env, jclass cls, jboolean on)
 +{
++    if (!on) {
++        nc_rec_await_sound();
++    }
 +    nc_kernel_hold(NC_HOLD_RECORD, on);
 +}
 +
@@ -8772,10 +8782,10 @@ index 0000000..e4fd2f7
 +#endif
 diff --git a/native/core/record.c b/native/core/record.c
 new file mode 100644
-index 0000000..5499d02
+index 0000000..544922c
 --- /dev/null
 +++ b/native/core/record.c
-@@ -0,0 +1,368 @@
+@@ -0,0 +1,462 @@
 +/*
 + * hakuX native core — a recording's clock and sound (record.h).
 + */
@@ -8790,6 +8800,9 @@ index 0000000..5499d02
 +#define PAUSES 512u
 +#define LATE_NS 50000000ll              /* the sound is put right past this much on average */
 +#define GAP_NS 150000000ll              /* and at once past this */
++#define START_NS 300000000ll            /* the game's sound is back this long after it goes on, or there is none */
++#define SETTLE_NS 60000000ll            /* no more of it comes this long after a pause began */
++#define EDGE_NS 150000000ll             /* its end and the pause's are no further apart */
 +#define WAIT_NS 300000000ll             /* a block has come by this long after it was heard */
 +
 +enum { GAME, VOICE, LANES };
@@ -8821,6 +8834,16 @@ index 0000000..5499d02
 +    unsigned n;
 +    bool on;                            /* atomic */
 +    bool live;                          /* under mu */
++    /* The device plays the game's sound a while after the game makes it, and
++     * begins and ends when it likes: a pause is put where the sound ended,
++     * and is over with the first that comes again, so that none is missing
++     * and no silence is in between (under mu). */
++    bool wait;                          /* atomic: it goes on, no sound yet */
++    int64_t go_ns;                      /* since then */
++    bool expect;                        /* it will come, though none did before */
++    bool fitted;                        /* the last pause was put to the sound's end */
++    int64_t stop_ns;                    /* when the last pause really began */
++    int64_t sound_ns;                   /* atomic: the last sound came then; 0: none yet */
 +    uint64_t out;                       /* frames given; the consumer's */
 +    Lane lane[LANES];
 +    float open;                         /* the consumer's: how far the voice is let in now */
@@ -8843,10 +8866,14 @@ index 0000000..5499d02
 +    g.start = now_ns;
 +    g.n = 0;
 +    g.live = live;
++    g.expect = g.fitted = false;
++    __atomic_store_n(&g.wait, false, __ATOMIC_RELEASE);
++    __atomic_store_n(&g.sound_ns, 0, __ATOMIC_RELEASE);
 +    if (paused && !live) {
 +        g.from[0] = now_ns;
 +        g.to[0] = INT64_MAX;
 +        g.n = 1;
++        g.stop_ns = now_ns;
 +    }
 +    pthread_mutex_unlock(&g.mu);
 +    /* what a callback still running from the last recording put in goes too */
@@ -8873,13 +8900,43 @@ index 0000000..5499d02
 +    return __atomic_load_n(&g.on, __ATOMIC_ACQUIRE);
 +}
 +
++void nc_rec_await_sound(void)
++{
++    pthread_mutex_lock(&g.mu);
++    g.expect = true;
++    pthread_mutex_unlock(&g.mu);
++}
++
++bool nc_rec_waiting(void)
++{
++    return __atomic_load_n(&g.wait, __ATOMIC_ACQUIRE);
++}
++
++/* mu held: the pause is over at ns. */
++static void go_on(int64_t ns)
++{
++    g.to[g.n - 1] = ns > g.from[g.n - 1] ? ns : g.from[g.n - 1];
++    __atomic_store_n(&g.wait, false, __ATOMIC_RELEASE);
++}
++
++/* mu held: no sound came. */
++static void give_up(int64_t now_ns)
++{
++    if (g.wait && now_ns >= g.go_ns + START_NS) {
++        go_on(g.go_ns);
++    }
++}
++
 +void nc_rec_pause(bool on, int64_t now_ns)
 +{
 +    pthread_mutex_lock(&g.mu);
++    give_up(now_ns);
 +    const bool in = g.n && g.to[g.n - 1] == INT64_MAX;
 +    if (g.live) {
 +        /* the picture stands still, the time doesn't */
-+    } else if (on && !in) {
++    } else if (on && in) {
++        __atomic_store_n(&g.wait, false, __ATOMIC_RELEASE);     /* stopped again before any came */
++    } else if (on) {
 +        if (g.n == PAUSES) {            /* the first two as one: only times long past them are asked for */
 +            g.from[1] = g.from[0] + (g.from[1] - g.to[0]);
 +            memmove(g.from, g.from + 1, (PAUSES - 1) * sizeof(g.from[0]));
@@ -8888,8 +8945,17 @@ index 0000000..5499d02
 +        }
 +        g.from[g.n] = now_ns;
 +        g.to[g.n++] = INT64_MAX;
-+    } else if (!on && in) {
-+        g.to[g.n - 1] = now_ns;
++        g.stop_ns = now_ns;
++        g.fitted = false;
++    } else if (in && !g.wait) {
++        const int64_t s = __atomic_load_n(&g.sound_ns, __ATOMIC_ACQUIRE);
++        if (g.expect || (s && s > g.stop_ns - 200000000ll)) {
++            g.go_ns = now_ns;
++            __atomic_store_n(&g.wait, true, __ATOMIC_RELEASE);
++        } else {
++            go_on(now_ns);
++        }
++        g.expect = false;
 +    }
 +    pthread_mutex_unlock(&g.mu);
 +}
@@ -8897,6 +8963,7 @@ index 0000000..5499d02
 +int64_t nc_rec_time(int64_t mono_ns, bool *in_pause)
 +{
 +    pthread_mutex_lock(&g.mu);
++    give_up(mono_ns);
 +    bool in = mono_ns < g.start;
 +    int64_t t = in ? g.start : mono_ns, off = g.start;
 +    for (unsigned i = 0; i < g.n && t > g.from[i]; i++) {
@@ -8941,6 +9008,14 @@ index 0000000..5499d02
 +{
 +    Lane *l = &g.lane[GAME];
 +    Block *b;
++    if (nc_rec_waiting()) {             /* the first again: the time goes on with it */
++        pthread_mutex_lock(&g.mu);
++        if (g.wait) {
++            go_on(now_ns);
++        }
++        pthread_mutex_unlock(&g.mu);
++    }
++    __atomic_store_n(&g.sound_ns, now_ns, __ATOMIC_RELEASE);
 +    if (nc_rec_on()) {                  /* the loudest of the last few tenths of a second: it takes a while to come back */
 +        const float now = level(pcm, frames * 2, 1), held = get(&g.loud) * expf(-(float)frames / (0.25f * NC_REC_RATE));
 +        const float v = now > held ? now : held;
@@ -9130,8 +9205,37 @@ index 0000000..5499d02
 +    }
 +}
 +
++/* The consumer's: a pause that has begun is put where the game's sound, as it
++ * is given, ends. */
++static void fit(int64_t now_ns)
++{
++    pthread_mutex_lock(&g.mu);
++    if (!g.live && g.n && !g.fitted && !g.wait && g.to[g.n - 1] == INT64_MAX && now_ns - g.stop_ns >= SETTLE_NS) {
++        g.fitted = true;
++        const int64_t s = __atomic_load_n(&g.sound_ns, __ATOMIC_ACQUIRE);
++        const Lane *l = &g.lane[GAME];
++        uint64_t end = g.out + l->silence;
++        for (uint32_t i = l->tail, h = __atomic_load_n(&l->head, __ATOMIC_ACQUIRE); i != h; i++) {
++            end += l->ring[i % BLOCKS].frames - (i == l->tail && l->placed ? l->used : 0);
++        }
++        int64_t t = g.from[g.n - 1] - g.start;
++        for (unsigned i = 0; i + 1 < g.n; i++) {
++            t -= g.to[i] - g.from[i];
++        }
++        const int64_t by = (int64_t)(end * 1000000ull / (NC_REC_RATE / 1000)) - t, at = g.from[g.n - 1] + by;
++        if (s && s > g.stop_ns - 200000000ll && by > -EDGE_NS && by < EDGE_NS && at < now_ns &&
++            at >= (g.n > 1 ? g.to[g.n - 2] : g.start)) {
++            g.from[g.n - 1] = at;
++        }
++    }
++    pthread_mutex_unlock(&g.mu);
++}
++
 +unsigned nc_rec_pull(int16_t *out, unsigned max, bool game, bool last, int64_t now_ns)
 +{
++    if (game) {
++        fit(now_ns);
++    }
 +    const int64_t t = nc_rec_time(now_ns, NULL) - (last ? 0 : WAIT_NS);
 +    const uint64_t to = t > 0 ? (uint64_t)t * (NC_REC_RATE / 1000) / 1000000ull : 0;
 +    if (to <= g.out) {
@@ -9146,10 +9250,10 @@ index 0000000..5499d02
 +}
 diff --git a/native/core/record.h b/native/core/record.h
 new file mode 100644
-index 0000000..046b81a
+index 0000000..4b2fe22
 --- /dev/null
 +++ b/native/core/record.h
-@@ -0,0 +1,64 @@
+@@ -0,0 +1,69 @@
 +/*
 + * hakuX native core — recording the game to a video (the in-game menu's
 + * Record Video): its clock and its sound. The picture is the presenter's
@@ -9182,6 +9286,11 @@ index 0000000..046b81a
 +bool nc_rec_on(void);
 +/* The emulation paused or resumed; any time. */
 +void nc_rec_pause(bool on, int64_t now_ns);
++/* The game's sound comes with the next resuming though none came before it
++ * (a savestate loaded): the time goes on with its first, as after any pause. */
++void nc_rec_await_sound(void);
++/* It goes on, and that first sound hasn't come: silence isn't it. */
++bool nc_rec_waiting(void);
 +/* A monotonic time as the recording's, in ns; one in a pause: the pause's.
 + * *in_pause (may be NULL): whether it was in one, or before the start. */
 +int64_t nc_rec_time(int64_t mono_ns, bool *in_pause);
@@ -9901,7 +10010,7 @@ index c013db3..a1254b8 100644
      } else {
          d->next_frame_time_us = start_us;
 diff --git a/native/dev/apu/out.c b/native/dev/apu/out.c
-index a7c29f4..72296bf 100644
+index a7c29f4..df5b17a 100644
 --- a/native/dev/apu/out.c
 +++ b/native/dev/apu/out.c
 @@ -11,6 +11,8 @@
@@ -9975,7 +10084,7 @@ index a7c29f4..72296bf 100644
          apu_inc(&g_out.short_callbacks);
          memset(stream + n, 0, (size_t)(bytes - n));
      }
-+    if (nc_rec_on()) {
++    if (nc_rec_on() && (n > 0 || !nc_rec_waiting())) {
 +        struct timespec ts;
 +        clock_gettime(CLOCK_MONOTONIC, &ts);
 +        nc_rec_sound((const int16_t *)stream, (unsigned)bytes / OUT_FRAME_BYTES,
@@ -10479,10 +10588,10 @@ index 0000000..ded3f04
 +}
 diff --git a/tests/hle/test_record.c b/tests/hle/test_record.c
 new file mode 100644
-index 0000000..fdd42fb
+index 0000000..93c6764
 --- /dev/null
 +++ b/tests/hle/test_record.c
-@@ -0,0 +1,514 @@
+@@ -0,0 +1,583 @@
 +/*
 + * hakuX native core — a recording's clock and sound (native/core/record.c).
 + */
@@ -10539,6 +10648,73 @@ index 0000000..fdd42fb
 +    for (unsigned k; (k = nc_rec_pull(g_out, 48000, true, last, t)); n += k) {
 +    }
 +    return n;
++}
++
++/* The device's sound begins and ends off the game's: the recording has every
++ * frame of it and nothing else, over menus and into the next piece. */
++static void test_edges(void)
++{
++    static int16_t all[48000 * 4], pcm[480 * 2];
++    for (int off = -8; off <= 60; off += 4) {
++        uint64_t n = 0, given = 0;
++        int16_t v = 1;
++        bool in;
++        int64_t t = T0;
++        nc_rec_begin(t, true, false);
++        nc_rec_await_sound();
++        for (int part = 0; part < 4; part++) {
++            nc_rec_pause(false, t);
++            HT_CHECK(nc_rec_waiting());
++            HT_CHECK(nc_rec_time(t + MS, &in) == nc_rec_time(t, NULL) && in);
++            for (int i = 0; i < 50; i++) {      /* half a second, heard from 40 ms on */
++                for (int k = 0; k < 480; k++) {
++                    pcm[k * 2] = pcm[k * 2 + 1] = v = (int16_t)(v % 30000 + 1);
++                }
++                nc_rec_sound(pcm, 480, t + (40 + i * 10) * MS);
++                given += 480;
++                for (unsigned k; (k = nc_rec_pull(g_out, 4096, true, false, t + (45 + i * 10) * MS)); n += k) {
++                    for (unsigned j = 0; j < k; j++) {
++                        all[n + j] = g_out[j * 2];
++                    }
++                }
++            }
++            const int64_t stop = t + (540 + off) * MS;
++            nc_rec_pause(true, stop);
++            for (int i = 0; i < 100; i++) {
++                for (unsigned k; (k = nc_rec_pull(g_out, 4096, true, false, stop + i * 5 * MS)); n += k) {
++                    for (unsigned j = 0; j < k; j++) {
++                        all[n + j] = g_out[j * 2];
++                    }
++                }
++            }
++            HT_CHECK(nc_rec_time(stop + 500 * MS, &in) == (int64_t)(given * 1000000 / 48) && in);
++            t = stop + 1000 * MS;
++        }
++        for (unsigned k; (k = nc_rec_pull(g_out, 4096, true, true, t)); n += k) {
++            for (unsigned j = 0; j < k; j++) {
++                all[n + j] = g_out[j * 2];
++            }
++        }
++        HT_CHECK(n == given);
++        bool whole = all[0] == 2;
++        for (uint64_t i = 1; i < n; i++) {
++            whole &= all[i] == all[i - 1] % 30000 + 1;
++        }
++        HT_CHECK(whole);
++    }
++    /* a game with no sound: the time goes on from when it did */
++    nc_rec_begin(T0, true, false);
++    nc_rec_await_sound();
++    nc_rec_pause(false, T0 + 100 * MS);
++    HT_CHECK(nc_rec_time(T0 + 200 * MS, NULL) == 0);
++    HT_CHECK(nc_rec_time(T0 + 450 * MS, NULL) == 350 * MS);
++    HT_CHECK(!nc_rec_waiting());
++    /* stopped again before any came */
++    nc_rec_pause(true, T0 + 500 * MS);
++    nc_rec_await_sound();
++    nc_rec_pause(false, T0 + 600 * MS);
++    nc_rec_pause(true, T0 + 620 * MS);
++    HT_CHECK(!nc_rec_waiting() && nc_rec_time(T0 + 2000 * MS, NULL) == 400 * MS);
 +}
 +
 +/* A sound of the game's (0) or the voice (1): silent, but for a mark every
@@ -10601,6 +10777,7 @@ index 0000000..fdd42fb
 +    nc_rec_sound(g_in, 480, T0);
 +    nc_rec_pause(true, T0 + 9900000);
 +    nc_rec_sound(g_in + 960, 480, T0 + 10 * MS);
++    HT_EQ_U32(nc_rec_pull(g_out, 48000, true, false, T0 + 100 * MS), 0);
 +    nc_rec_pause(false, T0 + 60000 * MS);
 +    nc_rec_sound(g_in + 1920, 480, T0 + 60010 * MS);
 +    HT_CHECK(pull(T0 + 60030 * MS, true) >= 1440);
@@ -10992,6 +11169,7 @@ index 0000000..fdd42fb
 +    HT_RUN(test_clock);
 +    HT_RUN(test_many_pauses);
 +    HT_RUN(test_sound);
++    HT_RUN(test_edges);
 +    HT_RUN(test_together);
 +    HT_RUN(test_voice_later);
 +    HT_RUN(test_full);
