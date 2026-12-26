@@ -6223,7 +6223,7 @@ index 0000000..0021892
 +}
 diff --git a/android/app/src/test/java/com/rfandango/haku_x/record/SessionTest.kt b/android/app/src/test/java/com/rfandango/haku_x/record/SessionTest.kt
 new file mode 100644
-index 0000000..a841228
+index 0000000..cbb9bd0
 --- /dev/null
 +++ b/android/app/src/test/java/com/rfandango/haku_x/record/SessionTest.kt
 @@ -0,0 +1,53 @@
@@ -6270,10 +6270,10 @@ index 0000000..a841228
 +    val sound = mutableListOf<Long>()
 +    x.piece(5_000_000, false)
 +    for (i in 0 until 500) x.picture(i * 16_667L)?.let { pictures += it }
-+    for (i in 0 until 400) x.sound(i * frame)?.let { sound += it }
++    for (i in 0 until 400) x.sound(i * 1024 * 1_000_000L / 48_000)?.let { sound += it }
 +    x.piece(3_000_000, true)
 +    for (i in 0 until 180) x.picture(5_000 + i * 16_667L)?.let { pictures += it }
-+    for (i in 0 until 140) x.sound(i * frame)?.let { sound += it }
++    for (i in 0 until 140) x.sound(i * 1024 * 1_000_000L / 48_000)?.let { sound += it }
 +    assertEquals(300 + 180, pictures.size)
 +    assertTrue(pictures.zipWithNext().all { (a, b) -> b - a in 4_000..22_000 })
 +    assertTrue(sound.zipWithNext().all { (a, b) -> b - a in frame..frame + 1 })

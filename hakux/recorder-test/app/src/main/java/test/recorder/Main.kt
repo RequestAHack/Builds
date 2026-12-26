@@ -77,7 +77,8 @@ class Main : Activity() {
 
   /**
    * As the app does it with savestates (NativeCoreActivity.keepRecording, goOnRecording): saved after 3.4 s,
-   * 2.7 more, loaded; 1.3 s, saved again and loaded at once; 1.7 s, the first loaded; 4.1 s. 7.5 s are left.
+   * 2.7 more, loaded; 1.3 s, saved again and loaded at once; 1.7 s, the first loaded; 2.15 s, saved
+   * and loaded at once; 1.95 s. 7.5 s in three pieces are left.
    */
   private fun rewind(name: String, o: RecordOptions) {
     try {
@@ -111,7 +112,9 @@ class Main : Activity() {
       load(save())
       play(1700)
       load(first)
-      play(4100)
+      play(2150)
+      load(save())
+      play(1950)
       val at = r.length
       val s = r.pieces()!!
       val t = System.nanoTime()
