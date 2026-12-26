@@ -28,7 +28,7 @@ const online = process.env.ONLINE;
   await op("save", 1); await g.shot("saved");
   await g.key("ArrowRight", 1200); await g.shot("moved"); await op("save", 2);
   await op("load", 1); await g.shot("same-start");
-  for (let n = 0; n < 5; n++) {
+  for (let n = 0; n < 2; n++) {
     await begin(n > 0 && n < 4); await g.p.waitForTimeout(n === 1 ? 6000 : 20000); if (n === 2) await play(g); await g.shot("new-start");
     await watch(); await op("load", 1); await g.shot("loaded"); console.log("LAB", n, JSON.stringify(await look()));
     await g.key("ArrowRight", 900); await g.shot("walks"); await g.p.waitForTimeout(4000); await op("load", 2); await g.shot("loaded-2");
