@@ -6983,10 +6983,10 @@ index 35877b3..c775eb2 100644
    "${CMAKE_CURRENT_SOURCE_DIR}/app/vklayer.c"
 diff --git a/native/core/denoise.c b/native/core/denoise.c
 new file mode 100644
-index 0000000..587c958
+index 0000000..f45fed7
 --- /dev/null
 +++ b/native/core/denoise.c
-@@ -0,0 +1,247 @@
+@@ -0,0 +1,257 @@
 +/*
 + * hakuX native core — steady noise out of the microphone (denoise.h).
 + *
@@ -7033,6 +7033,7 @@ index 0000000..587c958
 +    float power[BINS], least[PARTS][BINS], prior[BINS], held[BINS];
 +    unsigned hops, part;
 +    float known[BINS], heard[BINS];     /* the level's own noise and prior */
++    float longer[3][BINS];              /* the least of the last blocks of PARTS parts */
 +    float hiss;                         /* the de-esser's dB now */
 +    float gain[BINS], talk;             /* as given last; how much of a voice there is, 0 to 1 */
 +    float level[2];                     /* of the frames that make up what goes out */
@@ -7154,7 +7155,16 @@ index 0000000..587c958
 +        /* For the level, the most a noise has been in the last minute: a phone
 +         * that has turned a talker down turns an air conditioner up again once
 +         * they stop, and that is no voice. */
-+        d.known[b] = d.hops <= 6 ? 0 : d.hops < PARTS * PART ? noise : fmaxf(noise, d.known[b] * KNOWN);
++        const unsigned block = d.hops / (PARTS * PART) % 3;
++        if (d.hops % (PARTS * PART) == 0) {
++            d.longer[block][b] = INFINITY;
++        }
++        if (d.hops > START) {
++            d.longer[block][b] = fminf(d.longer[block][b], d.power[b]);
++        }
++        /* (1.6: the least of longer is less.) It has to go on for over five seconds: nobody holds a note that long */
++        const float stays = d.hops < 3 * PARTS * PART ? 0 : fminf(d.longer[0][b], fminf(d.longer[1][b], d.longer[2][b]));
++        d.known[b] = d.hops <= 6 ? 0 : d.hops < PARTS * PART ? noise * 1.4f : fmaxf(stays * 1.6f, d.known[b] * KNOWN);
 +        if (d.hops >= START) {
 +            const float g = gain_of(now, fmaxf(d.known[b], 1) * BIAS * 2.6f, d.heard[b], 0);
 +            d.heard[b] = g * g * now;
@@ -9294,10 +9304,10 @@ index 0000000..ded3f04
 +}
 diff --git a/tests/hle/test_record.c b/tests/hle/test_record.c
 new file mode 100644
-index 0000000..85c1627
+index 0000000..fdd42fb
 --- /dev/null
 +++ b/tests/hle/test_record.c
-@@ -0,0 +1,512 @@
+@@ -0,0 +1,514 @@
 +/*
 + * hakuX native core — a recording's clock and sound (native/core/record.c).
 + */
@@ -9675,12 +9685,13 @@ index 0000000..85c1627
 +{
 +    nc_denoise_reset();
 +    double sum[8] = {0};
++    float heard[8] = {0};
 +    for (int i = 0; i < 800; i++) {
 +        int16_t p[480];
 +        for (int j = 0; j < 480; j++) {
 +            p[j] = i % 100 < 10 || (i >= 300 && i < 600) ? (int16_t)(12000 * sinf((float)(i * 480 + j) * 0.39f)) : 0;
 +        }
-+        clean(p, 3);
++        heard[i / 100] = fmaxf(heard[i / 100], clean(p, 3));
 +        for (int j = 0; j < 480; j++) {
 +            sum[i / 100] += (double)p[j] * p[j];
 +        }
@@ -9688,6 +9699,7 @@ index 0000000..85c1627
 +    static const int at[] = {1, 2, 7};          /* and after a tone of three seconds */
 +    for (int k = 0; k < 3; k++) {
 +        HT_CHECK(sqrt(sum[at[k]] / 4800) > 0.8 * 8485);
++        HT_CHECK(heard[at[k]] > 5000);              /* nor is a gate deaf to it */
 +    }
 +}
 +
