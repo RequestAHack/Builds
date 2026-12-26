@@ -9,8 +9,8 @@ android {
         applicationId 'com.requestahack.questpad'
         minSdk 26
         targetSdk 35
-        versionCode 7
-        versionName "1.4"
+        versionCode 8
+        versionName "1.5"
     }
     ndkVersion '29.0.14206865'
     externalNativeBuild { cmake { path 'src/main/cpp/CMakeLists.txt'; version '3.22.1' } }

@@ -40,6 +40,7 @@ import com.requestahack.questpad.overlay.ControlId
 import com.requestahack.questpad.overlay.OverlayEditorBar
 import com.requestahack.questpad.overlay.OverlayPreset
 import com.requestahack.questpad.overlay.OverlayStore
+import com.requestahack.questpad.overlay.SteerOptions
 import com.requestahack.questpad.record.GamePicture
 import com.requestahack.questpad.record.GameRecorder
 import com.requestahack.questpad.record.LiveMenu
@@ -53,7 +54,6 @@ import com.requestahack.questpad.record.RecordOptions
 import com.requestahack.questpad.record.VoiceRows
 import java.io.File
 import java.io.IOException
-import kotlin.math.hypot
 import kotlin.math.roundToInt
 import org.json.JSONObject
 import org.mozilla.geckoview.AllowOrDeny
@@ -354,32 +354,8 @@ class GameActivity : Activity(), OnScreenController.ControllerListener {
     codeOf(button)?.let { key(it, false) }
   }
 
-  /* The left stick, where a layout shows it, is the arrows. */
-  private var stick = emptySet<String>()
-
-  override fun onStickMoved(stick: Stick, x: Float, y: Float) {
-    if (stick != Stick.LEFT) return
-    // eight ways, each an equal slice of the turn; down is positive
-    val far = hypot(x, y)
-    val part = if (far < 0.4f) 2f else 0.3827f * far
-    val now = if (pad.fourWays) fourWays(x, y, far) else setOfNotNull(
-      "ArrowLeft".takeIf { x < -part }, "ArrowRight".takeIf { x > part },
-      "ArrowUp".takeIf { y < -part }, "ArrowDown".takeIf { y > part },
-    )
-    if (now.isNotEmpty()) engineMenu(false)
-    for (c in this.stick - now) key(c, false)
-    for (c in now - this.stick) key(c, true)
-    this.stick = now
-  }
-
-  /** One way at a time; the one held is kept a little past the border to the next. */
-  private fun fourWays(x: Float, y: Float, far: Float): Set<String> {
-    if (far < 0.4f) return emptySet()
-    val pull = mapOf("ArrowLeft" to -x, "ArrowRight" to x, "ArrowUp" to -y, "ArrowDown" to y)
-    val held = stick.singleOrNull()
-    if (held != null && pull.getValue(held) > 0.57f * far) return stick // within 55 degrees of it
-    return setOf(pull.maxByOrNull { it.value }!!.key)
-  }
+  /** The left stick comes as the D-pad's buttons; a quest has no use for the right one. */
+  override fun onStickMoved(stick: Stick, x: Float, y: Float) = Unit
 
   /** How many ways the quest lets Link walk (0: not known yet), and what the player set for it (0: by the quest). */
   private var questWays = 0
@@ -476,6 +452,7 @@ class GameActivity : Activity(), OnScreenController.ControllerListener {
           pad.postDelayed({ key("Escape", false) }, 80)
         }, 300)
       },
+      "Controller Sensitivity" to { pad.postDelayed({ showRetroMenu(SteerMenu(SteerOptions(this), pad)::root) }, 150) },
       ("D-Pad Directions: " + when (chosenWays) {
         4 -> "4"
         8 -> "8"

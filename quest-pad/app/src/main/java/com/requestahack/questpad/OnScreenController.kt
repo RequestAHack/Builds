@@ -24,8 +24,9 @@ import com.requestahack.questpad.overlay.ControlSpec
 import com.requestahack.questpad.overlay.OverlayLayout
 import com.requestahack.questpad.overlay.OverlayPreset
 import com.requestahack.questpad.overlay.OverlayStore
+import com.requestahack.questpad.overlay.Steer
+import com.requestahack.questpad.overlay.SteerOptions
 import kotlin.math.abs
-import kotlin.math.atan2
 import kotlin.math.ceil
 import kotlin.math.cos
 import kotlin.math.floor
@@ -753,6 +754,8 @@ class OnScreenController @JvmOverloads constructor(
 
   override fun onDetachedFromWindow() {
     removeCallbacks(beating)
+    removeCallbacks(turnDpad)
+    removeCallbacks(turnStick)
     removeCallbacks(retryRedraw)
     wantedSince = 0L
     resetAllInputs()
@@ -786,19 +789,22 @@ class OnScreenController @JvmOverloads constructor(
    * A thumb can't feel the stick's middle, so wherever it lands inside is the
    * middle, and it steers from there. Only on the rim is landing a push that way.
    */
+  private fun throwOf(i: Int) = if (i == 0) stickSteer.tune.travel / 100f else STICK_THROW
+
   private fun landStick(i: Int, x: Float, y: Float) {
     val s = layout?.get(if (i == 0) ControlId.LEFT_STICK else ControlId.RIGHT_STICK) ?: return
     val dx = x - s.cx
     val dy = y - s.cy
     val m = hypot(dx, dy)
-    val k = if (m > s.radius * STICK_RIM) s.radius * STICK_THROW / m else 0f
+    val throwTo = throwOf(i)
+    val k = if (m > s.radius * maxOf(STICK_RIM, throwTo)) s.radius * throwTo / m else 0f
     stickFrom[i].set(x - dx * k, y - dy * k)
   }
 
   private fun moveStick(i: Int, x: Float, y: Float) {
     val s = layout?.get(if (i == 0) ControlId.LEFT_STICK else ControlId.RIGHT_STICK) ?: return
     val from = stickFrom[i]
-    val push = s.radius * STICK_THROW
+    val push = s.radius * throwOf(i)
     var dx = (x - from.x) / push
     var dy = (y - from.y) / push
     val m = hypot(dx, dy)
@@ -808,63 +814,85 @@ class OnScreenController @JvmOverloads constructor(
       dy /= m
       from.set(x - dx * push, y - dy * push)
     }
-    if (m < STICK_DEAD_ZONE) {
+    if (i == 1 && m < STICK_DEAD_ZONE) {
       dx = 0f
       dy = 0f
     }
     stickPos[i].set(dx, dy)
-    listener?.onStickMoved(if (i == 0) Stick.LEFT else Stick.RIGHT, dx, dy)
+    if (i == 0) steerStick() else listener?.onStickMoved(Stick.RIGHT, dx, dy)
   }
 
   private fun releaseStick(i: Int) {
     stickPointer[i] = -1
     stickPos[i].set(0f, 0f)
-    listener?.onStickMoved(if (i == 0) Stick.LEFT else Stick.RIGHT, 0f, 0f)
+    if (i == 1) {
+      listener?.onStickMoved(Stick.RIGHT, 0f, 0f)
+      return
+    }
+    removeCallbacks(turnStick)
+    stickSteer.reset()
+    arrows(stickBits, 0)
+    stickBits = 0
   }
 
-  /* Eight ways: 45-degree sectors around the axes; the middle is neutral. */
+  /* The D-pad's and the left stick's arrows, as the player set their sensitivity. */
+  private val steerOptions = SteerOptions(context)
+  private val dpadSteer = Steer(steerOptions.tune(false))
+  private val stickSteer = Steer(steerOptions.tune(true))
+  private var dpadAt = PointF()
+  private val turnDpad = Runnable { steerDpad() }
+  private val turnStick = Runnable { steerStick() }
+  private var stickBits = 0
+
+  /** The settings have changed. */
+  fun retune() {
+    resetAllInputs()
+    dpadSteer.tune = steerOptions.tune(false)
+    stickSteer.tune = steerOptions.tune(true)
+  }
+
+  /** The analog stands where the D-pad does, or in a layout without that button is the only one. */
+  val usesAnalog: Boolean get() = place(ControlId.LEFT_STICK) != null && place(ControlId.DPAD) == null
+
+  fun steerRadius(): Float = (layout?.controls?.get(ControlId.DPAD) ?: layout?.controls?.get(ControlId.LEFT_STICK))?.radius ?: (width * 0.2f)
+
   private fun moveDpad(x: Float, y: Float) {
+    dpadAt.set(x, y)
+    steerDpad()
+  }
+
+  private fun steerDpad() {
+    removeCallbacks(turnDpad)
     val s = layout?.get(ControlId.DPAD) ?: return
-    val dx = x - s.cx
-    val dy = y - s.cy
-    var bits = 0
-    if (hypot(dx, dy) > s.radius * 0.22f) {
-      val deg = Math.toDegrees(atan2(dy, dx).toDouble()).toFloat() // 0 right, 90 down
-      // Four ways, the direction held is kept a little past the border, so that a thumb there doesn't make it flicker.
-      val sector = if (fourWays) {
-        val now = when (dpadBits) {
-          ControlPainter.DPAD_RIGHT -> 0
-          ControlPainter.DPAD_DOWN -> 2
-          ControlPainter.DPAD_LEFT -> 4
-          ControlPainter.DPAD_UP -> 6
-          else -> -1
-        }
-        val off = if (now < 0) 180f else abs(((deg - now * 45f + 540f) % 360f) - 180f)
-        if (off < 55f) now else (((deg + 360f + 45f) % 360f) / 90f).toInt() * 2
-      } else (((deg + 360f + 22.5f) % 360f) / 45f).toInt()
-      bits = when (sector) {
-        0 -> ControlPainter.DPAD_RIGHT
-        1 -> ControlPainter.DPAD_RIGHT or ControlPainter.DPAD_DOWN
-        2 -> ControlPainter.DPAD_DOWN
-        3 -> ControlPainter.DPAD_DOWN or ControlPainter.DPAD_LEFT
-        4 -> ControlPainter.DPAD_LEFT
-        5 -> ControlPainter.DPAD_LEFT or ControlPainter.DPAD_UP
-        6 -> ControlPainter.DPAD_UP
-        else -> ControlPainter.DPAD_UP or ControlPainter.DPAD_RIGHT
-      }
-    }
-    setDpad(bits)
+    val was = dpadBits
+    setDpad(dpadSteer.step((dpadAt.x - s.cx) / s.radius, (dpadAt.y - s.cy) / s.radius, fourWays, SystemClock.uptimeMillis()))
+    if (dpadBits != was) redrawWanted()
+    if (dpadSteer.waiting) postDelayed(turnDpad, 8)
+  }
+
+  private fun steerStick() {
+    removeCallbacks(turnStick)
+    val k = stickSteer.tune.travel / 100f
+    val now = stickSteer.step(stickPos[0].x * k, stickPos[0].y * k, fourWays, SystemClock.uptimeMillis())
+    arrows(stickBits, now)
+    stickBits = now
+    if (stickSteer.waiting) postDelayed(turnStick, 8)
   }
 
   private fun setDpad(bits: Int) {
-    val changed = bits xor dpadBits
-    if (changed == 0) return
-    for ((bit, button) in DPAD_BUTTONS) {
-      if (changed and bit != 0) {
-        if (bits and bit != 0) listener?.onButtonPressed(button) else listener?.onButtonReleased(button)
-      }
+    if (bits == 0) {
+      removeCallbacks(turnDpad)
+      dpadSteer.reset()
     }
+    arrows(dpadBits, bits)
     dpadBits = bits
+  }
+
+  /** The old ones up first: never two that the thumb isn't on. */
+  private fun arrows(was: Int, now: Int) {
+    if (was == now) return
+    for ((bit, button) in DPAD_BUTTONS) if (was and bit != 0 && now and bit == 0) listener?.onButtonReleased(button)
+    for ((bit, button) in DPAD_BUTTONS) if (now and bit != 0 && was and bit == 0) listener?.onButtonPressed(button)
   }
 
   private fun stickIndex(id: ControlId) = if (id == ControlId.LEFT_STICK) 0 else 1
