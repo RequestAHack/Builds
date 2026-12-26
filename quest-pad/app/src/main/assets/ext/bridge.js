@@ -296,6 +296,9 @@ script.textContent = "(" + function () {
     }
     want.forEach((args, i) => {
       if (left[i] === null) return;
+      // till the phone lets it be heard, a timer of the page's asks for the sound: the one of the output that is gone, too
+      const was = Module.SDL2.audio;
+      if (was && was.silenceTimer !== undefined) clearInterval(was.silenceTimer);
       readySpeakers(0);
       openSpeaker(...args);
     });
