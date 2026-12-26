@@ -1,11 +1,14 @@
 package com.requestahack.questpad.capture
 
 import android.annotation.SuppressLint
+import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.Color
 import android.graphics.Paint
 import android.graphics.Rect
+import android.media.AudioDeviceInfo
 import android.media.AudioFormat
+import android.media.AudioManager
 import android.media.AudioRecord
 import android.media.MediaCodec
 import android.media.MediaCodecInfo
@@ -270,9 +273,11 @@ class Capture(
         }
         if (rec == null) {
           val size = maxOf(9600, AudioRecord.getMinBufferSize(RATE, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT))
-          // meant for talking while the phone plays: it takes the phone's own sound out again
+          // On the loudspeaker the source meant for calls takes the phone's own sound out again. On
+          // headphones there is none to hear, and the plain microphone sounds fuller.
+          val alone = headphones()
           rec = try {
-            AudioRecord(MediaRecorder.AudioSource.VOICE_COMMUNICATION, RATE, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT, size)
+            AudioRecord(if (alone) MediaRecorder.AudioSource.MIC else MediaRecorder.AudioSource.VOICE_COMMUNICATION, RATE, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT, size)
           } catch (e: Exception) {
             null
           }
@@ -284,9 +289,9 @@ class Capture(
             failedMic?.invoke()
             continue
           }
-          if (AcousticEchoCanceler.isAvailable()) AcousticEchoCanceler.create(rec.audioSessionId)?.enabled = true
+          if (!alone && AcousticEchoCanceler.isAvailable()) AcousticEchoCanceler.create(rec.audioSessionId)?.enabled = true
           rec.startRecording()
-          Log.i(TAG, "mic on")
+          Log.i(TAG, "mic on, headphones $alone")
         }
         val n = rec.read(b, 0, b.size)
         if (n > 0) voice.put(b, n)
@@ -297,6 +302,12 @@ class Capture(
   }
 
   var failedMic: (() -> Unit)? = null
+
+  private fun headphones() = (surface.context.getSystemService(Context.AUDIO_SERVICE) as AudioManager)
+    .getDevices(AudioManager.GET_DEVICES_OUTPUTS).any {
+      it.type in listOf(AudioDeviceInfo.TYPE_WIRED_HEADPHONES, AudioDeviceInfo.TYPE_WIRED_HEADSET, AudioDeviceInfo.TYPE_USB_HEADSET,
+        AudioDeviceInfo.TYPE_BLUETOOTH_A2DP, AudioDeviceInfo.TYPE_BLE_HEADSET)
+    }
 
   /** Mixes and compresses by the clock: silence where nothing came, so that sound and picture keep together. */
   private fun sound() {
