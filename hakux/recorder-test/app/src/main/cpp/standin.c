@@ -322,7 +322,7 @@ FN(void, voiceNew)(JNIEnv *env, jclass cls) { nc_denoise_reset(); }
 FN(void, voiceWhen)(JNIEnv *env, jclass cls, jboolean spoken, jboolean aloud) { nc_rec_voice_when(spoken, aloud); }
 
 /* a voice of its own in the microphone's stead: a 3 kHz beep with each flash */
-FN(void, voice)(JNIEnv *env, jclass cls, jshortArray pcm, jint n, jint percent, jlong at, jboolean clean)
+FN(void, voice)(JNIEnv *env, jclass cls, jshortArray pcm, jint n, jint percent, jlong at, jint clean)
 {
     int16_t p[1024];
     pthread_mutex_lock(&g_mu);

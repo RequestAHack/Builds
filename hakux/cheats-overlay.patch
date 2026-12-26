@@ -1,5 +1,5 @@
 diff --git a/CHANGELOG.md b/CHANGELOG.md
-index c3867ea..1cea6c1 100644
+index c3867ea..4641515 100644
 --- a/CHANGELOG.md
 +++ b/CHANGELOG.md
 @@ -1,5 +1,20 @@
@@ -14,7 +14,7 @@ index c3867ea..1cea6c1 100644
 +- **duke-custom** — a third overlay preset, the Duke with a player's own arrangement
 +- **Controls** — every preset's layout saved to a file, and loaded from one
 +- **Memory editor** — the console's memory in hexadecimal, changed in place
-+- **Record video** — the game's own picture and sound as an MP4, without the on-screen controls and the menus: H.264, H.265 or AV1, its profile, the resolution, frame rate and bitrate; from the in-game menu, or the overlay's record button; and the player's voice over it, from the microphone, turned on and off by the overlay's button, let in only while they speak or always, without the hum of an air conditioner
++- **Record video** — the game's own picture and sound as an MP4, without the on-screen controls and the menus: H.264, H.265 or AV1, its profile, the resolution, frame rate and bitrate; from the in-game menu, or the overlay's record button; and the player's voice over it, from the microphone, turned on and off by the overlay's button, let in only while they speak or always, without the hum of an air conditioner, in four strengths, and from the earphones' own microphone when they have one
 +- **Go live** — the game to Twitch, Kick or any RTMP(S) server, without the controls and menus: the resolution, frame rate and bitrate, the player's voice, a coarser picture while the network is slow, a lost connection made again, a test mode for Twitch, and a video of it on the phone if wanted
 +- **No swipe up** — sliding a finger up the screen no longer opens the in-game menu: its button and Android's back do
 +- **On-screen overlay** — the retropad-fast-forward preset, after RetroArch's, beside the Duke's; menu → On-Screen Overlay
@@ -24,7 +24,7 @@ index c3867ea..1cea6c1 100644
  
  Xbox Live through Insignia, and game fixes.
 diff --git a/android/app/build.gradle.kts b/android/app/build.gradle.kts
-index 6d3022c..f95dd17 100644
+index 6d3022c..add63c2 100644
 --- a/android/app/build.gradle.kts
 +++ b/android/app/build.gradle.kts
 @@ -74,7 +74,10 @@ android {
@@ -34,7 +34,7 @@ index 6d3022c..f95dd17 100644
 -      resValue("string", "app_name", "hakuX")
 +      // an unofficial build: beside hakuX's own app, not in its place
 +      applicationIdSuffix = ".cheats"
-+      versionNameSuffix = "-cheats8"
++      versionNameSuffix = "-cheats9"
 +      resValue("string", "app_name", "hakuX Cheats")
        isMinifyEnabled = true
        proguardFiles(
@@ -3907,10 +3907,10 @@ index 0000000..189044f
 +}
 diff --git a/android/app/src/main/java/com/rfandango/haku_x/record/LiveMenu.kt b/android/app/src/main/java/com/rfandango/haku_x/record/LiveMenu.kt
 new file mode 100644
-index 0000000..9eaeb82
+index 0000000..bf2f02a
 --- /dev/null
 +++ b/android/app/src/main/java/com/rfandango/haku_x/record/LiveMenu.kt
-@@ -0,0 +1,144 @@
+@@ -0,0 +1,151 @@
 +package com.rfandango.haku_x.record
 +
 +import com.rfandango.haku_x.cheats.MenuPage
@@ -4026,8 +4026,8 @@ index 0000000..9eaeb82
 +    val modes = listOf("When I Speak", "Always On")
 +    val mode = if (options.voiceSpoken) 0 else 1
 +    fun flip() = setVoice(!on) { menu.refresh() }
-+    fun clean() {
-+      options.voiceClean = !options.voiceClean
++    fun clean(i: Int) {
++      options.voiceClean = i.coerceIn(RecordOptions.CLEAN.indices)
 +      menu.refresh()
 +    }
 +    fun volume(i: Int) {
@@ -4039,7 +4039,7 @@ index 0000000..9eaeb82
 +      menu.refresh()
 +    }
 +    return listOf(
-+      MenuRow("Microphone", "Your voice over the game's own sound, which is taken straight from the game.", if (on) "ON" else "OFF", step = { flip() }) { flip() },
++      MenuRow("Microphone", "Your voice over the game's own sound. In use: ${Microphone.which(menu.activity)}.", if (on) "ON" else "OFF", step = { flip() }) { flip() },
 +      MenuRow(
 +        "Microphone Mode",
 +        if (mode == 0) "Let in only while you speak: the room and the phone's speaker stay out."
@@ -4047,8 +4047,15 @@ index 0000000..9eaeb82
 +        modes[mode], step = { mode(1 - mode) },
 +      ) { menu.choose("Microphone Mode", modes, mode, ::mode) },
 +      MenuRow(
-+        "Noise Reduction", "Takes out what hums all the time: an air conditioner, a fan.", if (options.voiceClean) "ON" else "OFF", step = { clean() },
-+      ) { clean() },
++        "Noise Reduction", when (options.voiceClean) {
++          0 -> "Your microphone as it is."
++          1 -> "Turns an air conditioner or a fan down a little. The most natural voice."
++          2 -> "Turns an air conditioner or a fan well down."
++          3 -> "Takes an air conditioner or a fan out."
++          else -> "For a loud room. Your voice may sound thin."
++        },
++        RecordOptions.CLEAN[options.voiceClean], step = { clean(options.voiceClean + it) },
++      ) { menu.choose("Noise Reduction", RecordOptions.CLEAN, options.voiceClean, ::clean) },
 +      MenuRow("Microphone Volume", "How loud your voice is over the game.", "${volumes[at]}%", step = { volume(at + it) }) {
 +        menu.choose("Microphone Volume", volumes.map { "$it%" }, at, ::volume)
 +      },
@@ -4406,10 +4413,10 @@ index 0000000..e5bb975
 +}
 diff --git a/android/app/src/main/java/com/rfandango/haku_x/record/Microphone.kt b/android/app/src/main/java/com/rfandango/haku_x/record/Microphone.kt
 new file mode 100644
-index 0000000..5dfd6c0
+index 0000000..3141e46
 --- /dev/null
 +++ b/android/app/src/main/java/com/rfandango/haku_x/record/Microphone.kt
-@@ -0,0 +1,103 @@
+@@ -0,0 +1,122 @@
 +package com.rfandango.haku_x.record
 +
 +import android.Manifest
@@ -4428,7 +4435,7 @@ index 0000000..5dfd6c0
 +
 +/** The phone's microphone into a recording, from now until close: only then does it listen. */
 +internal class Microphone(
-+  private val context: Context, private val percent: () -> Int, private val spoken: () -> Boolean, private val clean: () -> Boolean,
++  private val context: Context, private val percent: () -> Int, private val spoken: () -> Boolean, private val clean: () -> Int,
 +  private val lost: (String) -> Unit,
 +) {
 +  @Volatile private var open = true
@@ -4455,6 +4462,8 @@ index 0000000..5dfd6c0
 +      if (aloud && AcousticEchoCanceler.isAvailable()) { // the game from the loudspeaker, as far as the phone can
 +        echo = runCatching { AcousticEchoCanceler.create(m.audioSessionId)?.apply { enabled = true } }.getOrNull()
 +      }
++      var own = wired(context)
++      m.preferredDevice = own // Android's choice, if there is none
 +      m.startRecording()
 +      if (m.recordingState != AudioRecord.RECORDSTATE_RECORDING) error("another app has it")
 +      val pcm = ShortArray(BLOCK)
@@ -4475,7 +4484,15 @@ index 0000000..5dfd6c0
 +          if (said in now - 500_000_000L..at) at = said
 +        }
 +        frames += n
-+        val out = if (blocks++ % 200 == 199) !headphones(context) else aloud // plugged in since, or out
++        var out = aloud
++        if (blocks++ % 200 == 199) { // plugged in since, or out
++          out = !headphones(context)
++          val now = wired(context)
++          if (now?.id != own?.id) {
++            own = now
++            m.preferredDevice = now
++          }
++        }
 +        if (only != spoken() || out != aloud) {
 +          only = spoken()
 +          aloud = out
@@ -4500,6 +4517,15 @@ index 0000000..5dfd6c0
 +    fun allowed(context: Context) =
 +      context.checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
 +
++    /** The one on the earphones' cable, by the player's mouth; null: they have none, or there are no such earphones. */
++    private fun wired(context: Context): AudioDeviceInfo? {
++      val all = (context.getSystemService(Context.AUDIO_SERVICE) as AudioManager).getDevices(AudioManager.GET_DEVICES_INPUTS)
++      return listOf(AudioDeviceInfo.TYPE_USB_HEADSET, AudioDeviceInfo.TYPE_WIRED_HEADSET, AudioDeviceInfo.TYPE_USB_DEVICE)
++        .firstNotNullOfOrNull { t -> all.firstOrNull { it.type == t } }
++    }
++
++    fun which(context: Context) = if (wired(context) != null) "your earphones' microphone" else "the phone's microphone"
++
 +    /** Whether the game is heard in headphones, where the microphone doesn't pick it up. */
 +    private fun headphones(context: Context): Boolean {
 +      val audio = context.getSystemService(Context.AUDIO_SERVICE) as AudioManager
@@ -4515,7 +4541,7 @@ index 0000000..5dfd6c0
 +}
 diff --git a/android/app/src/main/java/com/rfandango/haku_x/record/RecordCore.kt b/android/app/src/main/java/com/rfandango/haku_x/record/RecordCore.kt
 new file mode 100644
-index 0000000..7ed6dc7
+index 0000000..cec59df
 --- /dev/null
 +++ b/android/app/src/main/java/com/rfandango/haku_x/record/RecordCore.kt
 @@ -0,0 +1,52 @@
@@ -4550,8 +4576,8 @@ index 0000000..7ed6dc7
 +  /** What of the microphone's goes in: everything, or only speech; aloud: it hears the game from the loudspeaker. */
 +  @JvmStatic external fun voiceWhen(spoken: Boolean, aloud: Boolean)
 +
-+  /** The microphone's: n frames, 48 kHz mono, the first heard at that time (System.nanoTime's), so loud; clean: without its steady noise. */
-+  @JvmStatic external fun voice(pcm: ShortArray, n: Int, percent: Int, at: Long, clean: Boolean)
++  /** The microphone's: n frames, 48 kHz mono, the first heard at that time (System.nanoTime's), so loud; clean: how much of its steady noise goes, 0 to 4. */
++  @JvmStatic external fun voice(pcm: ShortArray, n: Int, percent: Int, at: Long, clean: Int)
 +
 +  /** Before a microphone's first. */
 +  @JvmStatic external fun voiceNew()
@@ -4661,10 +4687,10 @@ index 0000000..1fcd17b
 +}
 diff --git a/android/app/src/main/java/com/rfandango/haku_x/record/RecordOptions.kt b/android/app/src/main/java/com/rfandango/haku_x/record/RecordOptions.kt
 new file mode 100644
-index 0000000..cc08c00
+index 0000000..54a74da
 --- /dev/null
 +++ b/android/app/src/main/java/com/rfandango/haku_x/record/RecordOptions.kt
-@@ -0,0 +1,177 @@
+@@ -0,0 +1,178 @@
 +package com.rfandango.haku_x.record
 +
 +import android.content.Context
@@ -4814,13 +4840,13 @@ index 0000000..cc08c00
 +      prefs.edit().putBoolean("voice_spoken", v).apply()
 +    }
 +
-+  /** Its steady noise, a fan's or an air conditioner's, taken out. */
-+  @Volatile private var clean = prefs.getBoolean("voice_clean", true)
-+  var voiceClean: Boolean
++  /** How much of its steady noise, a fan's or an air conditioner's, is taken out: one of CLEAN's. */
++  @Volatile private var clean = prefs.getInt("voice_strength", if (prefs.getBoolean("voice_clean", true)) 3 else 0).coerceIn(CLEAN.indices)
++  var voiceClean: Int
 +    get() = clean
 +    set(v) {
 +      clean = v
-+      prefs.edit().putBoolean("voice_clean", v).apply()
++      prefs.edit().putInt("voice_strength", v).apply()
 +    }
 +
 +  /** How loud, in percent. */
@@ -4833,6 +4859,7 @@ index 0000000..cc08c00
 +    }
 +
 +  companion object {
++    val CLEAN = listOf("Off", "Low", "Medium", "High", "Maximum")
 +    val VOICE_VOLUMES = listOf(50, 100, 150, 200, 300, 400)
 +    val HEIGHTS = listOf(0, 480, 720, 1080, 1440)
 +    val MEGABITS = listOf(0, 3, 5, 8, 12, 16, 24, 35, 50)
@@ -6573,7 +6600,7 @@ index dfd48bd..0773175 100644
      hle_present_end(sx, sy, fxaa, upscale, g_dbg.average, key);
 diff --git a/native/app/record_jni.c b/native/app/record_jni.c
 new file mode 100644
-index 0000000..48cb8a9
+index 0000000..2a18049
 --- /dev/null
 +++ b/native/app/record_jni.c
 @@ -0,0 +1,132 @@
@@ -6647,9 +6674,9 @@ index 0000000..48cb8a9
 +    nc_denoise_reset();
 +}
 +
-+/* What the microphone heard from at on: n frames, mono; clean: without its steady noise. */
++/* What the microphone heard from at on: n frames, mono; clean: how much of its steady noise goes (denoise.h). */
 +FN(void, voice)(JNIEnv *env, jclass cls, jshortArray pcm, jint n, jint percent, jlong at,
-+                jboolean clean)
++                jint clean)
 +{
 +    jshort p[1024];
 +    for (jint i = 0, k; i < n; i += k) {
@@ -6724,10 +6751,10 @@ index 35877b3..c775eb2 100644
    "${CMAKE_CURRENT_SOURCE_DIR}/app/vklayer.c"
 diff --git a/native/core/denoise.c b/native/core/denoise.c
 new file mode 100644
-index 0000000..1a874cd
+index 0000000..3ef55bd
 --- /dev/null
 +++ b/native/core/denoise.c
-@@ -0,0 +1,157 @@
+@@ -0,0 +1,163 @@
 +/*
 + * hakuX native core — steady noise out of the microphone (denoise.h).
 + *
@@ -6750,11 +6777,14 @@ index 0000000..1a874cd
 +#define PART 24u                        /* hops: 256 ms */
 +#define SMOOTH 0.75f
 +#define BIAS 2.8f                       /* a noise's mean over its least */
-+#define OVER 1.6f                       /* taken for this much louder than it is */
-+#define FLOOR 0.03f                     /* -30 dB */
 +#define HOLD 0.9973f                    /* what a noise was is kept 4 s: phones turn a loud talker down, the noise too */
 +#define HELD_MOST 10.0f
 +#define START 24u                       /* hops: silent while the first of the noise is learnt (a quarter second) */
++
++/* By strength: a noise taken for this much louder than it is, and what is
++ * left of it: -10, -18, -30 and -44 dB. */
++static const struct { float over, least; } k_strength[NC_DENOISE_MOST + 1] = {
++    {1, 1}, {0.8f, 0.32f}, {1.2f, 0.126f}, {1.6f, 0.03f}, {3.0f, 0.006f}};
 +
 +static struct {
 +    bool ready;
@@ -6811,8 +6841,10 @@ index 0000000..1a874cd
 +    }
 +}
 +
-+static void frame(bool on)
++static void frame(int strength)
 +{
++    const bool on = strength > 0;
++    const float over = k_strength[strength].over, lowest = k_strength[strength].least;
 +    static float re[N], im[N];
 +    for (unsigned i = 0; i < N; i++) {
 +        re[i] = d.in[i] * d.win[i];
@@ -6840,10 +6872,10 @@ index 0000000..1a874cd
 +        /* not at the start, where a word said as the microphone opened is taken for noise for a moment */
 +        d.held[b] = d.hops <= 6 ? 0 : d.hops < PARTS * PART || noise > d.held[b] * HOLD ? noise : d.held[b] * HOLD;
 +        d.held[b] = fminf(d.held[b], noise * HELD_MOST);        /* a long held note has gone, and wasn't one */
-+        noise = fmaxf(d.held[b], 1) * BIAS * OVER;
++        noise = fmaxf(d.held[b], 1) * BIAS * over;
 +        const float ratio = fmaxf(now / noise - 1, 0);
 +        const float prior = 0.94f * d.prior[b] / noise + 0.06f * ratio;
-+        const float gain = d.hops < START && on ? 0 : fmaxf(FLOOR, prior / (1 + prior));
++        const float gain = d.hops < START && on ? 0 : fmaxf(lowest, prior / (1 + prior));
 +        d.prior[b] = gain * gain * now;
 +        if (on) {
 +            re[b] *= gain;
@@ -6871,8 +6903,9 @@ index 0000000..1a874cd
 +    memmove(d.in, d.in + HOP, HOP * sizeof(float));
 +}
 +
-+void nc_denoise(int16_t *pcm, unsigned n, bool on)
++void nc_denoise(int16_t *pcm, unsigned n, int strength)
 +{
++    strength = strength < 0 ? 0 : strength > NC_DENOISE_MOST ? NC_DENOISE_MOST : strength;
 +    if (!d.ready) {
 +        nc_denoise_reset();
 +    }
@@ -6881,16 +6914,16 @@ index 0000000..1a874cd
 +        pcm[i] = d.give[d.have];
 +        if (++d.have == HOP) {
 +            d.have = 0;
-+            frame(on);
++            frame(strength);
 +        }
 +    }
 +}
 diff --git a/native/core/denoise.h b/native/core/denoise.h
 new file mode 100644
-index 0000000..3abb244
+index 0000000..eeac5e6
 --- /dev/null
 +++ b/native/core/denoise.h
-@@ -0,0 +1,19 @@
+@@ -0,0 +1,22 @@
 +/*
 + * hakuX native core — a steady noise (a fan, an air conditioner) taken out of
 + * a microphone's sound: per band, what is there all the time is learnt, and
@@ -6906,8 +6939,11 @@ index 0000000..3abb244
 +
 +/* From here on: nothing known of the noise. */
 +void nc_denoise_reset(void);
-+/* n frames, 48 kHz mono, in place; on false: only late. One caller at a time. */
-+void nc_denoise(int16_t *pcm, unsigned n, bool on);
++/* n frames, 48 kHz mono, in place; strength 0: only late, up to
++ * NC_DENOISE_MOST: more of the noise goes, and more of a voice with it.
++ * One caller at a time. */
++#define NC_DENOISE_MOST 4
++void nc_denoise(int16_t *pcm, unsigned n, int strength);
 +
 +#endif
 diff --git a/native/core/ffwd.c b/native/core/ffwd.c
@@ -8870,10 +8906,10 @@ index 0000000..ded3f04
 +}
 diff --git a/tests/hle/test_record.c b/tests/hle/test_record.c
 new file mode 100644
-index 0000000..4825d75
+index 0000000..fe962a0
 --- /dev/null
 +++ b/tests/hle/test_record.c
-@@ -0,0 +1,399 @@
+@@ -0,0 +1,432 @@
 +/*
 + * hakuX native core — a recording's clock and sound (native/core/record.c).
 + */
@@ -9215,7 +9251,7 @@ index 0000000..4825d75
 +                said += (double)v * v;
 +                before += talk ? 0 : (double)hum * hum;
 +            }
-+            nc_denoise(mic, 480, true);
++            nc_denoise(mic, 480, 3);
 +            nc_rec_voice(mic, 480, 100, T0 + i * 10 * MS - NC_DENOISE_LATE * 1000000000ll / 48000);
 +            for (unsigned g; (g = nc_rec_pull(g_out, 480, false, false, T0 + i * 10 * MS)); done += g) {
 +                const unsigned at = (unsigned)(done / 480);
@@ -9248,7 +9284,7 @@ index 0000000..4825d75
 +        for (int j = 0; j < 480; j++) {
 +            p[j] = i % 100 < 10 || (i >= 300 && i < 600) ? (int16_t)(12000 * sinf((float)(i * 480 + j) * 0.39f)) : 0;
 +        }
-+        nc_denoise(p, 480, true);
++        nc_denoise(p, 480, 3);
 +        for (int j = 0; j < 480; j++) {
 +            sum[i / 100] += (double)p[j] * p[j];
 +        }
@@ -9259,8 +9295,41 @@ index 0000000..4825d75
 +    }
 +}
 +
++/* Each strength leaves less of a hum than the one before, and a voice over it. */
++static void test_strengths(void)
++{
++    float was = 2;
++    for (int n = 0; n <= NC_DENOISE_MOST; n++) {
++        double hum = 0, left = 0, voice = 0, kept = 0;
++        nc_denoise_reset();
++        float low = 0;
++        for (int i = 0; i < 1000; i++) {
++            int16_t p[480];
++            const bool talk = i > 500 && i % 60 < 25;
++            for (int j = 0; j < 480; j++) {
++                low += (noise() - low) * 0.12f;
++                const float h = low * 6000, v = talk ? 9000 * sinf((float)(i * 480 + j) * 0.05f) : 0;
++                p[j] = (int16_t)(h + v);
++                hum += i >= 300 && i < 500 ? (double)h * h : 0;
++                voice += (double)v * v;
++            }
++            nc_denoise(p, 480, n);
++            for (int j = 0; j < 480; j++) {
++                left += i >= 300 && i < 500 ? (double)p[j] * p[j] : 0;
++                kept += i > 500 && i % 60 < 28 ? (double)p[j] * p[j] : 0;
++            }
++        }
++        const float l = (float)sqrt(left / hum), v = (float)sqrt(kept / voice);
++        printf("  strength %d: %5.1f%% of the hum left, %3.0f%% of the voice\n", n, (double)l * 100, (double)v * 100);
++        HT_CHECK(l < was * 0.6f);
++        HT_CHECK(v > 0.85f);
++        was = l;
++    }
++}
++
 +int main(void)
 +{
++    HT_RUN(test_strengths);
 +    HT_RUN(test_at_once);
 +    HT_RUN(test_humming);
 +    HT_RUN(test_live);
