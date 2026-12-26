@@ -219,6 +219,11 @@ script.textContent = "(" + function () {
       }
       console.log("questpad: state put back, " + JSON.stringify([have, head.threads].map(l => l.filter(t => !stay.some(h => h[0] === t[0])).map(t => [t[0], t[5], t[6]]))) + " " + stay.length + " threads stayed of " + have.length + ", " + head.threads.length + " wanted");
     } finally { openGate(); }
+    // Those begun anew get going while the game still stands: it must not wait for one that isn't there yet.
+    const anew = Object.values(PThread.pthreads).filter(w => w.questpadAnew);
+    if (!anew.length) return;
+    for (let i = 0; i < 300 && anew.some(w => !Atomics.load(gate, w.questpadAt + RUNS)); i++) await sleep(20);
+    await sleep(250);
   }
   /** Threads to come need workers that are there: a new one gets ready only while the game lets the page breathe. */
   async function readyWorkers(n) {
