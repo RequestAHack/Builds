@@ -3005,10 +3005,10 @@ index 2f1ba76..41b3972 100644
  }
 diff --git a/android/app/src/main/java/com/rfandango/haku_x/record/GameRecorder.kt b/android/app/src/main/java/com/rfandango/haku_x/record/GameRecorder.kt
 new file mode 100644
-index 0000000..f09bff6
+index 0000000..56fd64d
 --- /dev/null
 +++ b/android/app/src/main/java/com/rfandango/haku_x/record/GameRecorder.kt
-@@ -0,0 +1,420 @@
+@@ -0,0 +1,422 @@
 +package com.rfandango.haku_x.record
 +
 +import android.content.ContentValues
@@ -3270,8 +3270,10 @@ index 0000000..f09bff6
 +        uri?.let { runCatching { context.contentResolver.delete(it, null, null) } }
 +        file?.delete()
 +      } else if (uri != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
++        val shown = ContentValues().apply { put(MediaStore.Video.Media.IS_PENDING, 0) }
++        val at: Uri = uri
 +        runCatching {
-+          context.contentResolver.update(uri, ContentValues().apply { put(MediaStore.Video.Media.IS_PENDING, 0) }, null, null)
++          context.contentResolver.update(at, shown, null, null)
 +        }.onFailure { Log.e(TAG, "the file stays hidden: ${it.message}") }
 +      }
 +    }
