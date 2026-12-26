@@ -77,7 +77,7 @@ i=Image.open('s.png').convert('RGB'); i.thumbnail((560,620)); b=io.BytesIO(); i.
 menu "Record Video"; shot record-page; find_tap "Microphone"; sleep 1; find_tap '(?<=text=")ON(?=")'; sleep 1; shot mic-on; find_tap "Start Recording"; sleep 2
 walk 34 0 1500; shot recording; walk 0 34 800; pad MENU 100; sleep 3; shot menu-while-recording; adb shell input keyevent BACK; sleep 1; walk -34 0 1500; walk 0 -34 800; walk 34 0 1000; sleep 2
 menu "Stop Recording"; sleep 4; rec 5; shot stopped; video first
-menu "Record Video"; find_tap "Shape"; sleep 1; find_tap "16:9"; sleep 1; find_tap "Pictures per"; sleep 1; find_tap '(?<=text=")30(?=")'; sleep 1; shot wide; find_tap "Start Recording"; sleep 2
+menu "Record Video"; find_tap "Microphone"; sleep 1; find_tap '(?<=text=")OFF(?=")'; sleep 1; find_tap "Shape"; sleep 1; find_tap "16:9"; sleep 1; find_tap "Pictures per"; sleep 1; find_tap '(?<=text=")30(?=")'; sleep 1; shot wide; find_tap "Start Recording"; sleep 2
 walk -34 0 1500; walk 0 34 800; walk 34 0 1500; sleep 6; menu "Stop Recording"; sleep 5; rec 3; video second
 adb logcat -d | grep -E "PixelCopy|MediaCodec|c2.android" | tail -5 | cut -c1-200
 echo LOGS; adb logcat -d | grep -E " (QuestPad|Isolated Web Content|AndroidRuntime|MediaCodec|ACodec|MPEG4Writer) *:" | grep -vE "Reading|Tried to read|key " | cut -c1-230 | tail -90

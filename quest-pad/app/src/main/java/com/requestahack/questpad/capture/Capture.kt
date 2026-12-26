@@ -20,6 +20,7 @@ import android.view.Surface
 import android.view.SurfaceView
 import java.nio.ByteBuffer
 import kotlin.concurrent.thread
+import kotlin.math.abs
 
 /** Where the compressed picture and sound go: a file, or a live stream. Called from two threads. */
 interface Sink {
@@ -328,10 +329,10 @@ class Capture(
             val to = codec.getInputBuffer(i)!!
             to.clear()
             for (k in 0 until BLOCK) {
-              val say = if (k < vn) v[k] * 1.6f else 0f
+              val say = if (k < vn) v[k] * 1.2f else 0f
               for (c in 0..1) {
                 val play = if (k * 2 + c < gn) g[k * 2 + c].toFloat() else 0f
-                to.putShort(java.lang.Short.reverseBytes((play + say).toInt().coerceIn(-32768, 32767).toShort()))
+                to.putShort(java.lang.Short.reverseBytes(soft(play + say)))
               }
             }
             codec.queueInputBuffer(i, 0, BLOCK * 4, done * 1_000_000 / RATE, if (ending) MediaCodec.BUFFER_FLAG_END_OF_STREAM else 0)
@@ -348,6 +349,15 @@ class Capture(
       codec.stop()
       codec.release()
     }
+  }
+
+  /** Loud voice over loud music bends towards the top, where cutting it off would crackle. */
+  private fun soft(x: Float): Short {
+    val a = abs(x)
+    if (a <= KNEE) return x.toInt().toShort()
+    val room = 32767f - KNEE
+    val y = KNEE + room * (1f - 1f / (1f + (a - KNEE) / room))
+    return (if (x < 0) -y else y).toInt().toShort()
   }
 
   private fun drain(codec: MediaCodec, info: MediaCodec.BufferInfo, all: Boolean) {
@@ -408,6 +418,7 @@ class Capture(
     const val TAG = "QuestPad"
     const val RATE = 48000
     const val BLOCK = 1024
+    const val KNEE = 24000f
     /** 40 ms of sound held against unevenness, and how far behind the clock it is mixed. */
     const val CUSHION = 1920
     const val LATE = 960
