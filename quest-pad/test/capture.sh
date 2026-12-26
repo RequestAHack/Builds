@@ -1,6 +1,6 @@
 #!/bin/bash
 # Uses the app on the running emulator: adds a quest, starts it, presses the pad, then the D-pad, save states and recording.
-SHORT=1; PKG=com.requestahack.questpad; n=0
+PKG=com.requestahack.questpad; n=0
 shot() { n=$((n+1)); adb exec-out screencap -p > s.png; python3 - "$n-$1" <<'P'
 import sys,base64,io
 from PIL import Image

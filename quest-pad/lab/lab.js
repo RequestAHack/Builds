@@ -7,6 +7,7 @@ exports.open = async (url, quest) => {
   const p = await c.newPage();
   p.on("console", m => { const t = m.text(); if (/questpad|LAB|abort|rror|assert/i.test(t)) console.log("  page:", t.slice(0, 300)); });
   p.on("pageerror", e => console.log("  pageerror:", String(e).slice(0, 300)));
+  await p.addInitScript(() => { window.__questpadTest = true; });
   await p.addInitScript("(" + page_fn + ")();");
   await p.goto(url, { waitUntil: "domcontentloaded" });
   const say = m => p.evaluate(d => document.dispatchEvent(new CustomEvent("questpad", { detail: d })), JSON.stringify(m));

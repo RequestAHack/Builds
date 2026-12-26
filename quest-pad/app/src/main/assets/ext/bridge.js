@@ -30,6 +30,20 @@ script.textContent = "(" + function () {
   };
   later(window.setTimeout.bind(window), window.clearTimeout.bind(window), "setTimeout", "clearTimeout");
   later(window.requestAnimationFrame.bind(window), window.cancelAnimationFrame.bind(window), "requestAnimationFrame", "cancelAnimationFrame");
+  const plainInterval = window.setInterval.bind(window);
+  window.setInterval = (f, ...rest) => plainInterval(typeof f === "function" ? (...a) => { if (!paused) f(...a); } : f, ...rest);
+  // The sound is made on this thread too, by the game's own code. Paused, it is
+  // silence, whether or not the phone has got round to stopping its speaker.
+  const making = Object.getOwnPropertyDescriptor(ScriptProcessorNode.prototype, "onaudioprocess");
+  Object.defineProperty(ScriptProcessorNode.prototype, "onaudioprocess", {
+    configurable: true,
+    enumerable: true,
+    get() { return this.questpadMakes || null; },
+    set(f) {
+      this.questpadMakes = f;
+      making.set.call(this, f && function (e) { if (!paused) return f.call(this, e); });
+    },
+  });
   const sounds = [];
   for (const name of ["AudioContext", "webkitAudioContext"]) {
     if (!window[name]) continue;
@@ -110,11 +124,14 @@ script.textContent = "(" + function () {
   }
   /** Paused, and the game itself asleep between two steps. */
   async function still() {
-    for (let i = 0; i < 60; i++) {
-      if (paused && held.length && sounds.every(s => s.state !== "running") && Asyncify.state === 0 && Asyncify.currData) return;
+    for (let i = 0; i < 120; i++) {
+      if (paused && held.length && Asyncify.state === 0 && Asyncify.currData) {
+        await sleep(40); // what the last sound woke has gone back to waiting
+        return;
+      }
       await sleep(25);
     }
-    throw new Error("The game is busy. Try again in a moment.");
+    throw new Error("The game is busy. Try again in a moment. [" + [paused, held.length, Asyncify.state, !!Asyncify.currData, sounds.map(s => s.state).join("/")] + "]");
   }
   async function takeState() {
     await still();
@@ -291,7 +308,7 @@ script.textContent = "(" + function () {
     if (/\.qst(\?|$)/i.test(u) && r.ok) r.clone().arrayBuffer().then(b => sayWays(new Uint8Array(b))).catch(() => {});
     return r;
   };
-  if (window.__questpadTest) Object.assign(window, { questpadLab: { takeState, putState, pause: on => pause(on), stateOp, diagonals, listen } });
+  if (window.__questpadTest) Object.assign(window, { questpadLab: { takeState, putState, pause: on => pause(on), stateOp, diagonals, listen, sounds: () => sounds } });
 
   /** Sound may start only once the player has done something: the pad's buttons count. */
   let soundSaid = "";
