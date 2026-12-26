@@ -1,5 +1,5 @@
 diff --git a/CHANGELOG.md b/CHANGELOG.md
-index c3867ea..4641515 100644
+index c3867ea..09dd0fa 100644
 --- a/CHANGELOG.md
 +++ b/CHANGELOG.md
 @@ -1,5 +1,20 @@
@@ -14,7 +14,7 @@ index c3867ea..4641515 100644
 +- **duke-custom** — a third overlay preset, the Duke with a player's own arrangement
 +- **Controls** — every preset's layout saved to a file, and loaded from one
 +- **Memory editor** — the console's memory in hexadecimal, changed in place
-+- **Record video** — the game's own picture and sound as an MP4, without the on-screen controls and the menus: H.264, H.265 or AV1, its profile, the resolution, frame rate and bitrate; from the in-game menu, or the overlay's record button; and the player's voice over it, from the microphone, turned on and off by the overlay's button, let in only while they speak or always, without the hum of an air conditioner, in four strengths, and from the earphones' own microphone when they have one
++- **Record video** — the game's own picture and sound as an MP4, without the on-screen controls and the menus: H.264, H.265 or AV1, its profile, the resolution, frame rate and bitrate; from the in-game menu, or the overlay's record button; and the player's voice over it, from the microphone, turned on and off by the overlay's button, behind a noise gate that opens as they speak or at a loudness they choose, without the hum of an air conditioner, in four strengths, and from the earphones' own microphone when they have one
 +- **Go live** — the game to Twitch, Kick or any RTMP(S) server, without the controls and menus: the resolution, frame rate and bitrate, the player's voice, a coarser picture while the network is slow, a lost connection made again, a test mode for Twitch, and a video of it on the phone if wanted
 +- **No swipe up** — sliding a finger up the screen no longer opens the in-game menu: its button and Android's back do
 +- **On-screen overlay** — the retropad-fast-forward preset, after RetroArch's, beside the Duke's; menu → On-Screen Overlay
@@ -24,7 +24,7 @@ index c3867ea..4641515 100644
  
  Xbox Live through Insignia, and game fixes.
 diff --git a/android/app/build.gradle.kts b/android/app/build.gradle.kts
-index 6d3022c..add63c2 100644
+index 6d3022c..8008d54 100644
 --- a/android/app/build.gradle.kts
 +++ b/android/app/build.gradle.kts
 @@ -74,7 +74,10 @@ android {
@@ -34,7 +34,7 @@ index 6d3022c..add63c2 100644
 -      resValue("string", "app_name", "hakuX")
 +      // an unofficial build: beside hakuX's own app, not in its place
 +      applicationIdSuffix = ".cheats"
-+      versionNameSuffix = "-cheats9"
++      versionNameSuffix = "-cheats10"
 +      resValue("string", "app_name", "hakuX Cheats")
        isMinifyEnabled = true
        proguardFiles(
@@ -3376,7 +3376,7 @@ index 2f1ba76..4aad0dd 100644
  }
 diff --git a/android/app/src/main/java/com/rfandango/haku_x/record/GameRecorder.kt b/android/app/src/main/java/com/rfandango/haku_x/record/GameRecorder.kt
 new file mode 100644
-index 0000000..189044f
+index 0000000..faa8cd9
 --- /dev/null
 +++ b/android/app/src/main/java/com/rfandango/haku_x/record/GameRecorder.kt
 @@ -0,0 +1,525 @@
@@ -3451,7 +3451,7 @@ index 0000000..189044f
 +    if (on == (microphone != null) || stopping) return
 +    microphone?.close()
 +    microphone = null
-+    if (on) microphone = Microphone(context, { options.voiceVolume }, { options.voiceSpoken }, { options.voiceClean }) { voiceTrouble = it }
++    if (on) microphone = Microphone(context, { options.voiceVolume }, { options.voiceGate }, { options.voiceClean }) { voiceTrouble = it }
 +  }
 +
 +  @Volatile private var stoppedAt = 0L
@@ -3907,10 +3907,10 @@ index 0000000..189044f
 +}
 diff --git a/android/app/src/main/java/com/rfandango/haku_x/record/LiveMenu.kt b/android/app/src/main/java/com/rfandango/haku_x/record/LiveMenu.kt
 new file mode 100644
-index 0000000..bf2f02a
+index 0000000..f9db55d
 --- /dev/null
 +++ b/android/app/src/main/java/com/rfandango/haku_x/record/LiveMenu.kt
-@@ -0,0 +1,151 @@
+@@ -0,0 +1,159 @@
 +package com.rfandango.haku_x.record
 +
 +import com.rfandango.haku_x.cheats.MenuPage
@@ -4023,8 +4023,9 @@ index 0000000..bf2f02a
 +    val on = voice()
 +    val volumes = RecordOptions.VOICE_VOLUMES
 +    val at = volumes.indexOf(options.voiceVolume).coerceAtLeast(0)
-+    val modes = listOf("When I Speak", "Always On")
-+    val mode = if (options.voiceSpoken) 0 else 1
++    val gates = RecordOptions.GATES
++    val gate = gates.indexOfFirst { it.first == options.voiceGate }.coerceAtLeast(0)
++    val heard = RecordCore.voiceLevels()
 +    fun flip() = setVoice(!on) { menu.refresh() }
 +    fun clean(i: Int) {
 +      options.voiceClean = i.coerceIn(RecordOptions.CLEAN.indices)
@@ -4034,18 +4035,25 @@ index 0000000..bf2f02a
 +      options.voiceVolume = volumes[i.coerceIn(volumes.indices)]
 +      menu.refresh()
 +    }
-+    fun mode(i: Int) {
-+      options.voiceSpoken = i == 0
++    fun gate(i: Int) {
++      options.voiceGate = gates[i.coerceIn(gates.indices)].first
 +      menu.refresh()
 +    }
 +    return listOf(
 +      MenuRow("Microphone", "Your voice over the game's own sound. In use: ${Microphone.which(menu.activity)}.", if (on) "ON" else "OFF", step = { flip() }) { flip() },
 +      MenuRow(
-+        "Microphone Mode",
-+        if (mode == 0) "Let in only while you speak: the room and the phone's speaker stay out."
-+        else "Everything it hears. Without headphones, that is the game from the speaker too.",
-+        modes[mode], step = { mode(1 - mode) },
-+      ) { menu.choose("Microphone Mode", modes, mode, ::mode) },
++        "Noise Gate",
++        when (options.voiceGate) {
++          0 -> "Always open: everything your microphone hears."
++          1 -> "Opens while you speak, by itself: the room and the phone's speaker stay out."
++          else -> "Opens only for what is at least this loud."
++        },
++        gates[gate].second, step = { gate(gate + it) },
++      ) { menu.choose("Noise Gate", gates.map { it.second }, gate, ::gate) },
++      if (heard == null) MenuRow("Your Levels", "How loud your room and your voice are, once you have recorded with the microphone on.")
++      else MenuRow(
++        "Your Levels", "The room is about %.0f dB, your voice up to %.0f dB. Choose a gate between the two. Tap to measure again.".format(heard[0], heard[1]),
++      ) { menu.refresh() },
 +      MenuRow(
 +        "Noise Reduction", when (options.voiceClean) {
 +          0 -> "Your microphone as it is."
@@ -4413,7 +4421,7 @@ index 0000000..e5bb975
 +}
 diff --git a/android/app/src/main/java/com/rfandango/haku_x/record/Microphone.kt b/android/app/src/main/java/com/rfandango/haku_x/record/Microphone.kt
 new file mode 100644
-index 0000000..3141e46
+index 0000000..9d3a26b
 --- /dev/null
 +++ b/android/app/src/main/java/com/rfandango/haku_x/record/Microphone.kt
 @@ -0,0 +1,122 @@
@@ -4435,7 +4443,7 @@ index 0000000..3141e46
 +
 +/** The phone's microphone into a recording, from now until close: only then does it listen. */
 +internal class Microphone(
-+  private val context: Context, private val percent: () -> Int, private val spoken: () -> Boolean, private val clean: () -> Int,
++  private val context: Context, private val percent: () -> Int, private val gate: () -> Int, private val clean: () -> Int,
 +  private val lost: (String) -> Unit,
 +) {
 +  @Volatile private var open = true
@@ -4471,7 +4479,7 @@ index 0000000..3141e46
 +      var frames = 0L
 +      RecordCore.voiceNew()
 +      var blocks = 0
-+      var only: Boolean? = null // as the core was told
++      var only: Int? = null // as the core was told
 +      while (open) {
 +        val n = m.read(pcm, 0, pcm.size)
 +        if (n < 0) error("reading it: $n")
@@ -4493,8 +4501,8 @@ index 0000000..3141e46
 +            m.preferredDevice = now
 +          }
 +        }
-+        if (only != spoken() || out != aloud) {
-+          only = spoken()
++        if (only != gate() || out != aloud) {
++          only = gate()
 +          aloud = out
 +          RecordCore.voiceWhen(only, aloud)
 +        }
@@ -4541,10 +4549,10 @@ index 0000000..3141e46
 +}
 diff --git a/android/app/src/main/java/com/rfandango/haku_x/record/RecordCore.kt b/android/app/src/main/java/com/rfandango/haku_x/record/RecordCore.kt
 new file mode 100644
-index 0000000..cec59df
+index 0000000..c6dbfca
 --- /dev/null
 +++ b/android/app/src/main/java/com/rfandango/haku_x/record/RecordCore.kt
-@@ -0,0 +1,52 @@
+@@ -0,0 +1,55 @@
 +package com.rfandango.haku_x.record
 +
 +import android.view.Surface
@@ -4573,8 +4581,11 @@ index 0000000..cec59df
 +  /** The encoder is done with the frame drawn at that time (System.nanoTime's). */
 +  @JvmStatic external fun encoded(mono: Long)
 +
-+  /** What of the microphone's goes in: everything, or only speech; aloud: it hears the game from the loudspeaker. */
-+  @JvmStatic external fun voiceWhen(spoken: Boolean, aloud: Boolean)
++  /** What of the microphone's goes in: everything (0), only speech (1), or what is as loud as so many dB (under 0); aloud: it hears the game from the loudspeaker. */
++  @JvmStatic external fun voiceWhen(gate: Int, aloud: Boolean)
++
++  /** {the room's level, the voice's} in dB lately, null: nothing heard yet. */
++  @JvmStatic external fun voiceLevels(): FloatArray?
 +
 +  /** The microphone's: n frames, 48 kHz mono, the first heard at that time (System.nanoTime's), so loud; clean: how much of its steady noise goes, 0 to 4. */
 +  @JvmStatic external fun voice(pcm: ShortArray, n: Int, percent: Int, at: Long, clean: Int)
@@ -4687,10 +4698,10 @@ index 0000000..1fcd17b
 +}
 diff --git a/android/app/src/main/java/com/rfandango/haku_x/record/RecordOptions.kt b/android/app/src/main/java/com/rfandango/haku_x/record/RecordOptions.kt
 new file mode 100644
-index 0000000..54a74da
+index 0000000..7d45139
 --- /dev/null
 +++ b/android/app/src/main/java/com/rfandango/haku_x/record/RecordOptions.kt
-@@ -0,0 +1,178 @@
+@@ -0,0 +1,182 @@
 +package com.rfandango.haku_x.record
 +
 +import android.content.Context
@@ -4831,13 +4842,13 @@ index 0000000..54a74da
 +    get() = prefs.getBoolean("voice", false)
 +    set(v) = prefs.edit().putBoolean("voice", v).apply()
 +
-+  /** Only while the player speaks; false: all the microphone hears. */
-+  @Volatile private var spoken = prefs.getBoolean("voice_spoken", true)
-+  var voiceSpoken: Boolean
-+    get() = spoken
++  /** Its noise gate: one of GATES' numbers (RecordCore.voiceWhen's). */
++  @Volatile private var gate = prefs.getInt("voice_gate", if (prefs.getBoolean("voice_spoken", true)) 1 else 0)
++  var voiceGate: Int
++    get() = gate
 +    set(v) {
-+      spoken = v
-+      prefs.edit().putBoolean("voice_spoken", v).apply()
++      gate = v
++      prefs.edit().putInt("voice_gate", v).apply()
 +    }
 +
 +  /** How much of its steady noise, a fan's or an air conditioner's, is taken out: one of CLEAN's. */
@@ -4859,6 +4870,10 @@ index 0000000..54a74da
 +    }
 +
 +  companion object {
++    val GATES = listOf(
++      0 to "Off", 1 to "Automatic", -50 to "Very Low (-50 dB)", -42 to "Low (-42 dB)", -35 to "Medium (-35 dB)",
++      -28 to "High (-28 dB)", -20 to "Very High (-20 dB)", -14 to "Maximum (-14 dB)",
++    )
 +    val CLEAN = listOf("Off", "Low", "Medium", "High", "Maximum")
 +    val VOICE_VOLUMES = listOf(50, 100, 150, 200, 300, 400)
 +    val HEIGHTS = listOf(0, 480, 720, 1080, 1440)
@@ -6600,10 +6615,10 @@ index dfd48bd..0773175 100644
      hle_present_end(sx, sy, fxaa, upscale, g_dbg.average, key);
 diff --git a/native/app/record_jni.c b/native/app/record_jni.c
 new file mode 100644
-index 0000000..2a18049
+index 0000000..9bb8f68
 --- /dev/null
 +++ b/native/app/record_jni.c
-@@ -0,0 +1,132 @@
+@@ -0,0 +1,143 @@
 +/*
 + * hakuX native core, app front end — recording the game to a video
 + * (com.rfandango.haku_x.record.RecordCore): the encoder's surface to the
@@ -6662,10 +6677,21 @@ index 0000000..2a18049
 +    hle_record_encoded(mono);
 +}
 +
-+/* What of it goes in: all, or what is spoken; aloud: the game comes from the loudspeaker (record.h). */
-+FN(void, voiceWhen)(JNIEnv *env, jclass cls, jboolean spoken, jboolean aloud)
++/* What of it goes in (gate: record.h's); aloud: the game comes from the loudspeaker (record.h). */
++FN(void, voiceWhen)(JNIEnv *env, jclass cls, jint gate, jboolean aloud)
 +{
-+    nc_rec_voice_when(spoken, aloud);
++    nc_rec_voice_when(gate, aloud);
++}
++
++/* {the room's level, the voice's} in dB, null: nothing heard yet */
++FN(jfloatArray, voiceLevels)(JNIEnv *env, jclass cls)
++{
++    jfloat v[2];
++    jfloatArray a = nc_rec_voice_levels(&v[0], &v[1]) ? (*env)->NewFloatArray(env, 2) : NULL;
++    if (a) {
++        (*env)->SetFloatArrayRegion(env, a, 0, 2, v);
++    }
++    return a;
 +}
 +
 +/* A microphone begins: nothing is known of its noise. */
@@ -7487,10 +7513,10 @@ index 0000000..e4fd2f7
 +#endif
 diff --git a/native/core/record.c b/native/core/record.c
 new file mode 100644
-index 0000000..a2a7ece
+index 0000000..971fce0
 --- /dev/null
 +++ b/native/core/record.c
-@@ -0,0 +1,317 @@
+@@ -0,0 +1,359 @@
 +/*
 + * hakuX native core — a recording's clock and sound (record.h).
 + */
@@ -7542,7 +7568,10 @@ index 0000000..a2a7ece
 +    float open;                         /* the consumer's: how far the voice is let in now */
 +    float loud;                         /* atomic: the game's level lately, held a while */
 +    /* the microphone's caller's */
-+    bool spoken, loudspeaker;           /* atomic */
++    int gate;                           /* atomic */
++    bool loudspeaker;                   /* atomic */
++    bool heard;                         /* atomic: these two are known */
++    float room_db, voice_db;            /* atomic */
 +    float noise, back;                  /* the room's level; the game's come back, of its own */
 +    unsigned over;                      /* blocks in a row too loud for either */
 +    int64_t until;
@@ -7570,7 +7599,7 @@ index 0000000..a2a7ece
 +        l->late = 0;
 +    }
 +    g.out = 0;
-+    g.open = __atomic_load_n(&g.spoken, __ATOMIC_RELAXED) ? 0 : 1;
++    g.open = __atomic_load_n(&g.gate, __ATOMIC_RELAXED) ? 0 : 1;
 +    __atomic_store_n(&g.on, true, __ATOMIC_RELEASE);
 +}
 +
@@ -7670,20 +7699,59 @@ index 0000000..a2a7ece
 +    return (int16_t)(v > 32767 ? 32767 : v < -32768 ? -32768 : v);
 +}
 +
-+void nc_rec_voice_when(bool spoken, bool loudspeaker)
++void nc_rec_voice_when(int gate, bool loudspeaker)
 +{
 +    __atomic_store_n(&g.loudspeaker, loudspeaker, __ATOMIC_RELAXED);
-+    __atomic_store_n(&g.spoken, spoken, __ATOMIC_RELAXED);
++    __atomic_store_n(&g.gate, gate, __ATOMIC_RELAXED);
 +    g.noise = 200;
 +    g.back = loudspeaker ? 0.3f : 0;
 +    g.over = 0;
 +    g.until = 0;
 +}
 +
++static void put(float *p, float v)
++{
++    __atomic_store(p, &v, __ATOMIC_RELAXED);
++}
++
++bool nc_rec_voice_levels(float *room, float *voice)
++{
++    *room = get(&g.room_db);
++    *voice = get(&g.voice_db);
++    return __atomic_load_n(&g.heard, __ATOMIC_ACQUIRE);
++}
++
++/* The quietest and the loudest of the last seconds. */
++static void measure(float db, float seconds)
++{
++    if (!__atomic_load_n(&g.heard, __ATOMIC_RELAXED)) {
++        put(&g.room_db, db);
++        put(&g.voice_db, db);
++        __atomic_store_n(&g.heard, true, __ATOMIC_RELEASE);
++        return;
++    }
++    const float room = get(&g.room_db), voice = get(&g.voice_db);
++    put(&g.room_db, db < room ? fmaxf(db, room - 60 * seconds) : fminf(db, room + 2 * seconds));
++    put(&g.voice_db, db > voice ? fminf(db, voice + 200 * seconds) : fmaxf(db, voice - seconds));
++}
++
 +/* Whether someone speaks in the block: it is louder than the room, and than
 + * the game as it has been coming back from the loudspeaker. */
 +static bool speaks(float v, float seconds, int64_t at)
 +{
++    const float db = 20 * log10f(fmaxf(v, 1) / 32768);
++    if (v >= 1) {                       /* not the silence before it runs */
++        measure(db, seconds);
++    }
++    const int gate = __atomic_load_n(&g.gate, __ATOMIC_RELAXED);
++    if (gate < 0) {                     /* opened by what is as loud, held by a little less */
++        const bool loud = db >= (float)gate, holds = at < g.until && db >= (float)gate - 3;
++        g.over = loud ? g.over + 1 : 0;
++        if (g.over >= 2 || holds) {
++            g.until = at + AFTER_NS / 2;
++        }
++        return at < g.until;
++    }
 +    const float game = __atomic_load_n(&g.loudspeaker, __ATOMIC_RELAXED) ? get(&g.loud) : 0;
 +    const float room = fmaxf(120, g.noise * 3), echo = game * g.back * 2;
 +    const bool over = v > room && v > echo;
@@ -7717,7 +7785,7 @@ index 0000000..a2a7ece
 +            b->pcm[i * 2] = b->pcm[i * 2 + 1] = clip(pcm[at + i] * percent / 100);
 +        }
 +        const bool talk = speaks(level(pcm + at, b->frames, 1), (float)b->frames / NC_REC_RATE, b->at);
-+        const bool in = talk || !__atomic_load_n(&g.spoken, __ATOMIC_RELAXED);
++        const bool in = talk || !__atomic_load_n(&g.gate, __ATOMIC_RELAXED);
 +        __atomic_store_n(&b->heard, in, __ATOMIC_RELAXED);
 +        for (uint32_t i = 1; talk && i <= BEFORE && i < l->head - __atomic_load_n(&l->tail, __ATOMIC_ACQUIRE); i++) {
 +            __atomic_store_n(&l->ring[(l->head - i) % BLOCKS].heard, true, __ATOMIC_RELAXED);
@@ -7810,10 +7878,10 @@ index 0000000..a2a7ece
 +}
 diff --git a/native/core/record.h b/native/core/record.h
 new file mode 100644
-index 0000000..2f9d3d0
+index 0000000..6107bac
 --- /dev/null
 +++ b/native/core/record.h
-@@ -0,0 +1,55 @@
+@@ -0,0 +1,60 @@
 +/*
 + * hakuX native core — recording the game to a video (the in-game menu's
 + * Record Video): its clock and its sound. The picture is the presenter's
@@ -7852,10 +7920,15 @@ index 0000000..2f9d3d0
 +
 +/* 48 kHz stereo played at now_ns: the audio callback's, never waits. */
 +void nc_rec_sound(const int16_t *pcm, unsigned frames, int64_t now_ns);
-+/* What of the microphone's goes in: all of it, or only while someone speaks.
-+ * loudspeaker: the game is heard from one, by the microphone too: it is told
-+ * from a voice by how loud it comes back. */
-+void nc_rec_voice_when(bool spoken, bool loudspeaker);
++/* What of the microphone's goes in. gate: NC_REC_GATE_OFF, all of it;
++ * NC_REC_GATE_AUTO, while someone speaks (loudspeaker: the game is heard from
++ * one, by the microphone too: it is told from a voice by how loud it comes
++ * back); under 0, what is at least that many dB (0 dB: the loudest there is). */
++enum { NC_REC_GATE_OFF, NC_REC_GATE_AUTO };
++void nc_rec_voice_when(int gate, bool loudspeaker);
++/* How loud the room and the voice have been lately, in dB before the
++ * percent; false: nothing heard yet. */
++bool nc_rec_voice_levels(float *room, float *voice);
 +/* 48 kHz mono whose first frame the microphone heard at at_ns, this many
 + * percent as loud. One caller at a time. */
 +void nc_rec_voice(const int16_t *pcm, unsigned frames, int percent, int64_t at_ns);
@@ -8906,10 +8979,10 @@ index 0000000..ded3f04
 +}
 diff --git a/tests/hle/test_record.c b/tests/hle/test_record.c
 new file mode 100644
-index 0000000..fe962a0
+index 0000000..1416b57
 --- /dev/null
 +++ b/tests/hle/test_record.c
-@@ -0,0 +1,432 @@
+@@ -0,0 +1,474 @@
 +/*
 + * hakuX native core — a recording's clock and sound (native/core/record.c).
 + */
@@ -9161,7 +9234,7 @@ index 0000000..fe962a0
 +    double in_said = 0, out_said = 0, out_rest = 0;
 +    unsigned n_rest = 0;
 +    nc_rec_begin(T0, false, true);
-+    nc_rec_voice_when(true, loudspeaker);
++    nc_rec_voice_when(NC_REC_GATE_AUTO, loudspeaker);
 +    uint64_t done = 0;
 +    static bool spoke[6100];
 +    for (int i = 0; i < 6000; i++) {
@@ -9214,7 +9287,7 @@ index 0000000..fe962a0
 +        HT_CHECK(said > 0.9f);
 +        HT_CHECK(rest < 30);
 +    }
-+    nc_rec_voice_when(false, false);
++    nc_rec_voice_when(NC_REC_GATE_OFF, false);
 +}
 +
 +/* An air conditioner by the microphone, as loud as a player's own was: a phone
@@ -9228,7 +9301,7 @@ index 0000000..fe962a0
 +        static bool spoke[4000];
 +        uint64_t done = 0;
 +        nc_rec_begin(T0, false, true);
-+        nc_rec_voice_when(k[n].gate, false);
++        nc_rec_voice_when(k[n].gate ? NC_REC_GATE_AUTO : NC_REC_GATE_OFF, false);
 +        nc_denoise_reset();
 +        for (int i = 0; i < 4000; i++) {
 +            const float s = (float)i / 100;
@@ -9271,7 +9344,7 @@ index 0000000..fe962a0
 +        HT_CHECK(kept > 0.75 && kept < 1.1);
 +        HT_CHECK(left < (k[n].gate ? 0.01 : 0.08) || k[n].hum < 100);
 +    }
-+    nc_rec_voice_when(false, false);
++    nc_rec_voice_when(NC_REC_GATE_OFF, false);
 +}
 +
 +/* A sound now and then, the first as the microphone opens: only that one may be lost. */
@@ -9327,8 +9400,50 @@ index 0000000..fe962a0
 +    }
 +}
 +
++/* Tones of a second, each 10 dB louder, with a room of -60 dB between: a gate
++ * lets in those as loud as it is and no others. */
++static void test_gate(void)
++{
++    for (int gate = -55; gate <= -15; gate += 10) {
++        double sum[6] = {0}, quiet = 0;
++        uint64_t done = 0;
++        nc_rec_voice_when(gate, false);
++        nc_rec_begin(T0, false, true);
++        for (int i = 0; i < 1500; i++) {
++            const int step = i / 250;                   /* -60 to -10 dB */
++            const float amp = 32768 * sqrtf(2) * powf(10, (float)(i % 250 < 100 ? -60 + step * 10 : -60) / 20);
++            int16_t mic[480];
++            for (int j = 0; j < 480; j++) {
++                mic[j] = (int16_t)(amp * sinf((float)(i * 480 + j) * 0.05f));
++            }
++            nc_rec_voice(mic, 480, 100, T0 + i * 10 * MS);
++            for (unsigned k; (k = nc_rec_pull(g_out, 480, false, false, T0 + i * 10 * MS)); done += k) {
++                const unsigned at = (unsigned)(done / 480);
++                for (unsigned j = 0; j < k; j++) {
++                    const double v = g_out[j * 2];
++                    if (at % 250 < 100) {
++                        sum[at / 250] += v * v;
++                    } else if (at % 250 > 150 && at % 250 < 230) {
++                        quiet += v * v;
++                    }
++                }
++            }
++        }
++        HT_CHECK(quiet == 0);
++        for (int s = 0; s < 6; s++) {
++            const double level = sqrt(sum[s] / 48000) / (32768 * pow(10, (-60 + s * 10) / 20.0));
++            HT_CHECK(-60 + s * 10 > gate ? level > 0.95 : level < 0.01);
++        }
++        float room, voice;
++        HT_CHECK(nc_rec_voice_levels(&room, &voice));
++        HT_CHECK(fabsf(room + 60) < 2 && voice < -9 && voice > -14);
++    }
++    nc_rec_voice_when(NC_REC_GATE_OFF, false);
++}
++
 +int main(void)
 +{
++    HT_RUN(test_gate);
 +    HT_RUN(test_strengths);
 +    HT_RUN(test_at_once);
 +    HT_RUN(test_humming);

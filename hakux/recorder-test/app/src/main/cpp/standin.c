@@ -319,7 +319,7 @@ FN(jlong, time)(JNIEnv *env, jclass cls, jlong t) { return nc_rec_time(t, NULL);
 FN(void, encoded)(JNIEnv *env, jclass cls, jlong t) {}
 
 FN(void, voiceNew)(JNIEnv *env, jclass cls) { nc_denoise_reset(); }
-FN(void, voiceWhen)(JNIEnv *env, jclass cls, jboolean spoken, jboolean aloud) { nc_rec_voice_when(spoken, aloud); }
+FN(void, voiceWhen)(JNIEnv *env, jclass cls, jint gate, jboolean aloud) { nc_rec_voice_when(gate, aloud); }
 
 /* a voice of its own in the microphone's stead: a 3 kHz beep with each flash */
 FN(void, voice)(JNIEnv *env, jclass cls, jshortArray pcm, jint n, jint percent, jlong at, jint clean)

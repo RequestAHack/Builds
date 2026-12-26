@@ -44,7 +44,9 @@ class Main : Activity() {
     o.apply { height = 480; fps = 30; sound = false }
     // the microphone alone, whose beeps are 3 kHz
     one("voice", fromMenu = false, stopPaused = false, o.apply { voice = true; voiceVolume = 100 })
-    o.voiceSpoken = false
+    o.voiceGate = -28
+    one("voice_gate", fromMenu = false, stopPaused = false, o)
+    o.voiceGate = 0
     one("voice_always", fromMenu = false, stopPaused = false, o)
     o.voice = false
     o.sound = true

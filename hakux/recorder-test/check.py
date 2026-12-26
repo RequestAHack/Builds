@@ -28,7 +28,7 @@ files = {re.sub(r' \d{4}-.*', '', os.path.basename(f)): f for f in glob.glob(fol
 print('recorded:', names)
 if 'FAILED' in log or 'DONE' not in log or 'none: saved false' not in log:
     bad.append('the run itself')
-if len(names) < 10 or set(names) - set(files):
+if len(names) < 11 or set(names) - set(files):
     bad.append(f'videos missing: {set(names) - set(files)}')
 files.update({os.path.basename(f)[:-4]: f for f in glob.glob('live*.flv') + glob.glob('again*.flv')})
 for n, f in sorted(files.items()):
