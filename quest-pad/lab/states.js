@@ -2,12 +2,13 @@ const { open, play } = require("./lab.js");
 const step = async (g, name, f, arg) => { const t = Date.now(); const r = await g.p.evaluate(f, arg).catch(e => "FAILED " + String(e).slice(0, 200)); console.log("LAB", name, Date.now() - t + "ms", JSON.stringify(r)); return r; };
 const pause = (g, on) => g.p.evaluate(o => questpadLab.pause(o), on);
 const save = (g, slot) => step(g, "save " + slot, async slot => {
-  const s = await questpadLab.takeState(); (window.st ||= {})[slot] = s; return [s.head.pages.length * 65536 / 1e6 + " MB", s.head.size, s.head.textures, s.head.threads, s.head.sp, s.head.sleep];
+  const s = await questpadLab.takeState(); (window.st ||= {})[slot] = s; return [s.head.pages.length * 65536 / 1e6 + " MB", s.head.size, s.head.textures, s.head.threads, s.head.sp, s.head.sleep, String(s.head.places)];
 }, slot);
 const load = (g, slot) => step(g, "load " + slot, async slot => { await questpadLab.putState(st[slot]); return "ok textures " + GL.textures.length; }, slot);
 (async () => {
   const url = "https://web.zquestclassic.com/play/?open=" + (process.env.Q || "/questpad/t.qst");
   let g = await open(url, "t.qst");
+  setInterval(() => g.p.evaluate(() => 1).then(() => 0), 60000).unref();
   await play(g);
   console.log("LAB threads", await g.p.evaluate(() => questpadLab.threadBlocks()));
   await pause(g, true); await g.p.waitForTimeout(300); await save(g, 1); await pause(g, false); await g.shot("saved1");
@@ -15,13 +16,15 @@ const load = (g, slot) => step(g, "load " + slot, async slot => { await questpad
   await pause(g, true); await g.p.waitForTimeout(300); await save(g, 2); await load(g, 1); await pause(g, false); await g.p.waitForTimeout(700); await g.shot("loaded1");
   await g.key("ArrowDown", 700); await g.shot("walks-on");
   await pause(g, true); await g.p.waitForTimeout(300); await load(g, 2); await pause(g, false); await g.p.waitForTimeout(700); await g.shot("loaded2");
+  let good = 0;
   for (let i = 0; i < 40; i++) {
     await g.key(["ArrowLeft", "ArrowUp", "ArrowRight", "ArrowDown", "Enter"][i % 5], 200 + i * 7);
     await pause(g, true); await g.p.waitForTimeout(60);
     const r = await g.p.evaluate(async s => { try { await questpadLab.putState(st[s]); return "ok"; } catch (e) { return String(e); } }, 1 + i % 2);
-    if (r !== "ok") console.log("LAB stress", i, r);
+    if (r !== "ok") console.log("LAB stress", i, r); else good++;
     await pause(g, false); await g.p.waitForTimeout(250);
   }
+  console.log("LAB stress loads that worked:", good, "of 40");
   await g.shot("after-40-loads"); await g.key("ArrowLeft", 800); await g.shot("and-walks");
   // kept on disk, then a new start of the engine
   await step(g, "store", async () => {

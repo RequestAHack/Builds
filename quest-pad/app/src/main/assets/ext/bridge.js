@@ -48,35 +48,91 @@ script.textContent = "(" + function () {
       try { h.go(); } catch (e) { reportError(e); }
     }
   }
-  // ---- save states: all of the engine's memory, taken and put back while the game stands still
+  // ---- save states: all of the engine's memory, taken and put back while everything stands still
   const PAGE = 65536;
-  /** Where the engine's own threads keep their stacks: a running thread's isn't to be touched. */
-  const threadBlocks = () => Object.keys(PThread.pthreads).map(Number).sort((a, b) => a - b).map(at => {
-    const high = new Uint32Array(Module.wasmMemory.buffer)[(at + 48) >> 2];
-    return [at, high];
-  });
-  /** Paused, and the game's main thread asleep between two steps. */
+  // The engine's own threads look at the clock on every round. There they are
+  // held while the gate is shut, each telling (as a number) where in its code it stands.
+  const gate = window.crossOriginIsolated ? new Int32Array(new SharedArrayBuffer(4 * 256)) : null; // 0: shut; then hits, place per worker
+  let workers = 0;
+  if (gate) {
+    const Plain = window.Worker, prefix = "(" + function () {
+      let gate, me;
+      self.addEventListener("message", e => {
+        if (!e.data || !e.data.questpadGate) return;
+        gate = e.data.questpadGate; me = e.data.me;
+        e.stopImmediatePropagation();
+      });
+      const now = performance.now.bind(performance);
+      performance.now = () => {
+        if (gate && Atomics.load(gate, 0)) {
+          let h = 7;
+          const at = new Error().stack.replace(/^.*?wasm/s, "");
+          for (let i = 0; i < at.length; i++) h = h * 31 + at.charCodeAt(i) | 0;
+          Atomics.store(gate, me, h || 1);
+          while (Atomics.load(gate, 0)) Atomics.wait(gate, 0, 1, 1000);
+          Atomics.store(gate, me, 0);
+        }
+        return now();
+      };
+    } + ")();";
+    window.Worker = class extends Plain {
+      constructor(url, opts) {
+        if (!opts || !/^em-pthread/.test(opts.name || "")) return new Plain(url, opts);
+        const code = prefix + (opts.type === "module" ? "await import(" : "importScripts(") + JSON.stringify(new URL(url, location.href).href) + ");";
+        super(URL.createObjectURL(new Blob([code], { type: "text/javascript" })), opts);
+        this.postMessage({ questpadGate: gate, me: ++workers });
+      }
+    };
+  }
+  const sleep = ms => new Promise(r => nativeTimeout(r, ms));
+  const openGate = () => { Atomics.store(gate, 0, 0); Atomics.notify(gate, 0); };
+  /** Where the engine's threads stand, by worker; the ones asleep inside the engine say 0. */
+  async function shutGate() {
+    Atomics.store(gate, 0, 1);
+    await sleep(60);
+    return Array.from(gate.slice(1, workers + 1));
+  }
+  /** The memory of each thread's own: its record, locals and stack. A running thread's isn't to be touched. */
+  const threadBlocks = () => Object.keys(PThread.pthreads).map(Number).sort((a, b) => a - b).map(at =>
+    [at, new Uint32Array(Module.wasmMemory.buffer)[(at + 48) >> 2]]);
+  /** Paused, and the game itself asleep between two steps. */
   async function still() {
     for (let i = 0; i < 60; i++) {
       if (paused && held.length && Asyncify.state === 0 && Asyncify.currData) return;
-      await new Promise(r => nativeTimeout(r, 25));
+      await sleep(25);
     }
     throw new Error("The game is busy. Try again in a moment.");
   }
   async function takeState() {
     await still();
+    const places = await shutGate();
+    try { return copyState(places); } finally { openGate(); }
+  }
+  function copyState(places) {
     const mem = new Uint8Array(Module.wasmMemory.buffer), words = new Float64Array(mem.buffer, 0, mem.length >> 3), pages = [];
     for (let p = 0; p < mem.length / PAGE; p++) {
       for (let i = p * PAGE / 8, e = i + PAGE / 8; i < e; i++) if (words[i] !== 0) { pages.push(p); break; }
     }
     const data = new Uint8Array(pages.length * PAGE);
     pages.forEach((p, i) => data.set(mem.subarray(p * PAGE, (p + 1) * PAGE), i * PAGE));
-    return { head: { size: mem.length, sp: stackSave(), sleep: Asyncify.currData, threads: threadBlocks(), textures: GL.textures.length, pages }, data };
+    return { head: { size: mem.length, sp: stackSave(), sleep: Asyncify.currData, threads: threadBlocks(), places, textures: GL.textures.length, pages }, data };
   }
   async function putState({ head, data }) {
     await still();
     const have = threadBlocks();
     if (String(have) !== String(head.threads)) throw new Error("threads " + have + " / " + head.threads);
+    let places;
+    for (let i = 0; ; i++) {
+      places = await shutGate();
+      if (String(places) === String(head.places)) break;
+      openGate();
+      if (i === 40) throw new Error("places " + places + " / " + head.places);
+      await sleep(3 + i % 7);
+    }
+    try { writeState(head, data, have); } finally { openGate(); }
+    return places;
+  }
+  function writeState(head, data, have) {
     if (Module.wasmMemory.buffer.byteLength < head.size) Module.wasmMemory.grow((head.size - Module.wasmMemory.buffer.byteLength) / PAGE);
     const mem = new Uint8Array(Module.wasmMemory.buffer), where = new Map(head.pages.map((p, i) => [p, i]));
     // in stretches between the threads' own blocks
@@ -93,7 +149,7 @@ script.textContent = "(" + function () {
     stackRestore(head.sp);
     Asyncify.currData = head.sleep;
   }
-  window.questpadLab = { takeState, putState, threadBlocks, pause: on => pause(on) };
+  window.questpadLab = { gate, workers: () => workers, takeState, putState, threadBlocks, pause: on => pause(on) };
 
   /** Sound may start only once the player has done something: the pad's buttons count. */
   let soundSaid = "";
