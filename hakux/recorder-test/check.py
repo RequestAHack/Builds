@@ -57,6 +57,7 @@ for n, f in sorted(files.items()):
         line += f"; beeps after flashes by {[round(x * 1000) for x in off]} ms"
         # the game flashes and beeps each second of its own time: so must the video, over the menu's pause too
         if not live and n != 'live' and not n.startswith('voice') and len(beep) > 1:
+            flash, beep = [[t for t in x if t > 0.2] for x in (flash, beep)]  # not one it began in
             apart = [max(abs(b - a - 1) for a, b in zip(x, x[1:])) for x in (flash, beep)]
             line += f"; over the pause {apart[0] * 1000:.0f} ms off in the picture, {apart[1] * 1000:.0f} in the sound"
             if apart[0] > 0.05 or apart[1] > 0.011:

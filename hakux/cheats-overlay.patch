@@ -6724,10 +6724,10 @@ index 35877b3..c775eb2 100644
    "${CMAKE_CURRENT_SOURCE_DIR}/app/vklayer.c"
 diff --git a/native/core/denoise.c b/native/core/denoise.c
 new file mode 100644
-index 0000000..789a4a6
+index 0000000..1a874cd
 --- /dev/null
 +++ b/native/core/denoise.c
-@@ -0,0 +1,155 @@
+@@ -0,0 +1,157 @@
 +/*
 + * hakuX native core — steady noise out of the microphone (denoise.h).
 + *
@@ -6753,6 +6753,7 @@ index 0000000..789a4a6
 +#define OVER 1.6f                       /* taken for this much louder than it is */
 +#define FLOOR 0.03f                     /* -30 dB */
 +#define HOLD 0.9973f                    /* what a noise was is kept 4 s: phones turn a loud talker down, the noise too */
++#define HELD_MOST 10.0f
 +#define START 24u                       /* hops: silent while the first of the noise is learnt (a quarter second) */
 +
 +static struct {
@@ -6838,6 +6839,7 @@ index 0000000..789a4a6
 +        }
 +        /* not at the start, where a word said as the microphone opened is taken for noise for a moment */
 +        d.held[b] = d.hops <= 6 ? 0 : d.hops < PARTS * PART || noise > d.held[b] * HOLD ? noise : d.held[b] * HOLD;
++        d.held[b] = fminf(d.held[b], noise * HELD_MOST);        /* a long held note has gone, and wasn't one */
 +        noise = fmaxf(d.held[b], 1) * BIAS * OVER;
 +        const float ratio = fmaxf(now / noise - 1, 0);
 +        const float prior = 0.94f * d.prior[b] / noise + 0.06f * ratio;
@@ -8868,10 +8870,10 @@ index 0000000..ded3f04
 +}
 diff --git a/tests/hle/test_record.c b/tests/hle/test_record.c
 new file mode 100644
-index 0000000..5f9468d
+index 0000000..4825d75
 --- /dev/null
 +++ b/tests/hle/test_record.c
-@@ -0,0 +1,398 @@
+@@ -0,0 +1,399 @@
 +/*
 + * hakuX native core — a recording's clock and sound (native/core/record.c).
 + */
@@ -9244,15 +9246,16 @@ index 0000000..5f9468d
 +    for (int i = 0; i < 800; i++) {
 +        int16_t p[480];
 +        for (int j = 0; j < 480; j++) {
-+            p[j] = i % 100 < 10 ? (int16_t)(12000 * sinf((float)(i * 480 + j) * 0.39f)) : 0;
++            p[j] = i % 100 < 10 || (i >= 300 && i < 600) ? (int16_t)(12000 * sinf((float)(i * 480 + j) * 0.39f)) : 0;
 +        }
 +        nc_denoise(p, 480, true);
 +        for (int j = 0; j < 480; j++) {
 +            sum[i / 100] += (double)p[j] * p[j];
 +        }
 +    }
-+    for (int s = 1; s < 8; s++) {
-+        HT_CHECK(sqrt(sum[s] / 4800) > 0.8 * 8485);
++    static const int at[] = {1, 2, 7};          /* and after a tone of three seconds */
++    for (int k = 0; k < 3; k++) {
++        HT_CHECK(sqrt(sum[at[k]] / 4800) > 0.8 * 8485);
 +    }
 +}
 +
