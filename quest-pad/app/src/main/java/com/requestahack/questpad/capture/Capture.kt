@@ -70,6 +70,8 @@ class Capture(
   private val surface: SurfaceView,
   private val settings: CaptureSettings,
   private val sink: Sink,
+  /** The second try, when the first gave no picture: H.264 as the phone likes it. */
+  private val plain: Boolean,
   private val failed: (String) -> Unit,
 ) {
   private val w = settings.width
@@ -99,7 +101,13 @@ class Capture(
   private val open = Object()
   @Volatile private var ready = false
   private val threads = mutableListOf<Thread>()
-  var frames = 0
+  /** Pictures drawn for the encoder, and those that came out of it. */
+  @Volatile var frames = 0
+    private set
+  @Volatile var encoded = 0
+    private set
+  /** What the last copy of the game's picture said, when it failed. */
+  @Volatile var trouble = ""
     private set
 
   /** Microseconds recorded so far. */
@@ -108,7 +116,7 @@ class Capture(
   private fun at(nanos: Long) = (nanos - began - gaps.sumOf { (end, long) -> if (nanos >= end) long else 0L }) / 1000
 
   fun start() {
-    val f = settings.profile
+    val f = if (plain) VideoFormat(MediaFormat.MIMETYPE_VIDEO_AVC, 0, 0, "H.264", "plain") else settings.profile
     fun format(withProfile: Boolean) = MediaFormat.createVideoFormat(f.mime, w, h).apply {
       setInteger(MediaFormat.KEY_COLOR_FORMAT, MediaCodecInfo.CodecCapabilities.COLOR_FormatSurface)
       setInteger(MediaFormat.KEY_BIT_RATE, settings.bitrate)
@@ -177,6 +185,7 @@ class Capture(
     turn = 1 - turn
     try {
       PixelCopy.request(surface, from, b, { result ->
+        if (result != PixelCopy.SUCCESS) trouble = "copy $result"
         if (result == PixelCopy.SUCCESS && going && pausedAt == 0L) guarded { draw(b) }
         again()
       }, video)
@@ -214,6 +223,7 @@ class Capture(
       val data = encoder.getOutputBuffer(i)!!
       if (info.size > 0 && info.flags and MediaCodec.BUFFER_FLAG_CODEC_CONFIG == 0 && waitOpen()) {
         // the surface stamps each picture with the clock it was drawn at
+        encoded++
         last = maxOf(last + 1, at(info.presentationTimeUs * 1000))
         info.presentationTimeUs = last
         sink.video(data, info)

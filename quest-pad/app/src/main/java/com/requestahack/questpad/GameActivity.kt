@@ -542,7 +542,7 @@ class GameActivity : Activity(), OnScreenController.ControllerListener {
       listOf(
         MenuRow("Start Recording", "Only the game: no buttons, no menus. It rests while a menu is open.") {
           menu.dismiss()
-          pad.postDelayed(::startRecording, 200)
+          pad.postDelayed({ startRecording() }, 200)
         },
         pick("Microphone", "Your voice over the game. You can also turn it on and off while recording.", onOff, c.mic, word) { on ->
           if (on) withMic { c.mic = it; menu.refresh() } else c.mic = false
@@ -578,18 +578,13 @@ class GameActivity : Activity(), OnScreenController.ControllerListener {
     micAnswer = null
   }
 
-  private fun startRecording() {
+  private fun startRecording(plain: Boolean = false) {
     val s = surface(view)
     if (capture != null || s == null || port == null) return
     if (captureSettings.mic && checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) captureSettings.mic = false
     try {
       val sink = FileSink(this, "Quest Pad " + java.text.SimpleDateFormat("yyyy-MM-dd HH.mm.ss", java.util.Locale.US).format(java.util.Date()))
-      val c = Capture(s, captureSettings, sink) { why ->
-        runOnUiThread {
-          Toast.makeText(this, "Recording: $why", Toast.LENGTH_LONG).show()
-          stopRecording()
-        }
-      }
+      val c = Capture(s, captureSettings, sink, plain) { why -> runOnUiThread { recordingFailed(why, plain) } }
       c.failedMic = {
         runOnUiThread {
           recordBar?.mic = false
@@ -602,13 +597,12 @@ class GameActivity : Activity(), OnScreenController.ControllerListener {
       c.start()
     } catch (e: Exception) {
       Log.e(TAG, "recording", e)
-      capture = null
-      Toast.makeText(this, "This phone can't record that way. Try another compression or resolution.", Toast.LENGTH_LONG).show()
+      recordingFailed("${e.javaClass.simpleName} ${e.message.orEmpty()}", plain)
       return
     }
     send("t" to "listen", "on" to true)
     syncRecording()
-    val b = RecordBar(this, ::flipMic, ::stopRecording)
+    val b = RecordBar(this, ::flipMic) { stopRecording() }
     b.mic = captureSettings.mic
     frame.addView(b, FrameLayout.LayoutParams(-2, -2, Gravity.TOP or Gravity.CENTER_HORIZONTAL))
     recordBar = b
@@ -616,10 +610,28 @@ class GameActivity : Activity(), OnScreenController.ControllerListener {
       if (recordBar !== b) return
       // upright it hangs just under the game
       b.translationY = if (frame.height > frame.width) view.height + 4 * resources.displayMetrics.density else 4 * resources.displayMetrics.density
-      b.time = (capture?.time() ?: 0) / 1000
+      val c = capture
+      b.time = (c?.time() ?: 0) / 1000
+      if (c != null && c.encoded == 0 && c.time() > 4_000_000) {
+        recordingFailed("no picture: ${c.frames} drawn, ${c.encoded} encoded ${c.trouble}", plain)
+        return
+      }
       b.postDelayed(::tick, 200)
     }
     tick()
+  }
+
+  /** Once more the plainest way; then say why, exactly. */
+  private fun recordingFailed(why: String, plain: Boolean) {
+    Log.w(TAG, "recording failed (plain $plain): $why")
+    stopRecording(quiet = true)
+    if (!plain) {
+      pad.postDelayed({ startRecording(true) }, 1500)
+      return
+    }
+    if (!isFinishing) AlertDialog.Builder(this).setTitle("The recording didn't work")
+      .setMessage("Try another resolution or compression. If it stays like this, a screenshot of this helps to fix it:\n\n[$why]\n${Build.MODEL}, Android ${Build.VERSION.RELEASE}, ${captureSettings.format} ${captureSettings.profile.profileName} ${captureSettings.height}p ${captureSettings.fps}")
+      .setPositiveButton("OK", null).show()
   }
 
   private fun flipMic() {
@@ -635,7 +647,7 @@ class GameActivity : Activity(), OnScreenController.ControllerListener {
     }
   }
 
-  private fun stopRecording() {
+  private fun stopRecording(quiet: Boolean = false) {
     val c = capture ?: return
     capture = null
     recordBar?.let(frame::removeView)
@@ -645,7 +657,7 @@ class GameActivity : Activity(), OnScreenController.ControllerListener {
     Thread {
       c.stop()
       runOnUiThread {
-        if (c.frames > 0) Toast.makeText(applicationContext, "Saved in Movies/Quest Pad: ${made?.name}", Toast.LENGTH_LONG).show()
+        if (!quiet && c.encoded > 0) Toast.makeText(applicationContext, "Saved in Movies/Quest Pad: ${made?.name}", Toast.LENGTH_LONG).show()
       }
     }.start()
   }
