@@ -15,6 +15,7 @@ script.textContent = "(" + function () {
   const chunks = [];
   const tell = m => document.dispatchEvent(new CustomEvent("questpad-app", { detail: JSON.stringify(m) }));
   // The game runs on this page's timers and frames: held back, it stands still.
+  let asked = false; // by the app: paused can be the page's own doing, for a moment
   let paused = false, held = [], stoodAt = 0, stood = 0;
   const nativeTimeout = window.setTimeout.bind(window);
   const realNow = performance.now.bind(performance);
@@ -62,6 +63,7 @@ script.textContent = "(" + function () {
   /** Always answered with the time from which it holds: the recording's clock goes by that. */
   function pause(on) {
     const at = realNow();
+    asked = on;
     if (on !== paused) stand(on);
     tell({ t: "paused", on, at, sent: realNow() });
   }
@@ -149,14 +151,14 @@ script.textContent = "(" + function () {
     Atomics.store(gate, 0, 0);
     Atomics.notify(gate, 0);
   };
-  /** The threads: [record, end of its stack, where its sleep is kept, stack pointer, what it runs, with what], the two in the middle 0 for those that wait. */
+  /** The threads: [record, end of its stack, where its sleep is kept, stack pointer, what it runs, with what, whether a loaded state began it], the third and fourth 0 for those that wait. */
   async function shutGate() {
     Atomics.store(gate, 0, 1);
     for (let i = 0; i < 200 && workers.some(w => gate[w.questpadAt + SLEEPING] && !gate[w.questpadAt + PARKED]); i++) await sleep(5);
     const u32 = new Uint32Array(Module.wasmMemory.buffer);
     return Object.entries(PThread.pthreads).map(([ptr, w]) => {
       const at = w.questpadAt, parked = gate[at + PARKED];
-      return [+ptr, u32[(+ptr + 48) >> 2], parked ? gate[at + DATA] : 0, parked ? gate[at + STACK] : 0, ...(w.questpadRuns || [0, 0])];
+      return [+ptr, u32[(+ptr + 48) >> 2], parked ? gate[at + DATA] : 0, parked ? gate[at + STACK] : 0, ...(w.questpadRuns || [0, 0]), w.questpadAnew ? 1 : 0];
     }).sort((a, b) => a[0] - b[0]);
   }
   /** Paused, and the game itself asleep between two steps. */
@@ -190,15 +192,20 @@ script.textContent = "(" + function () {
       speakers: speakers.map(x => x.args), events: eventsNow(), eventData: eventDataNow(), files: filesNow(), canvas: [GLctx.canvas.width, GLctx.canvas.height],
     }, data };
   }
-  async function putState({ head, data }) {
+  /** tries: how often the game has been started for this one state. */
+  async function putState({ head, data }, tries = 0) {
     await still();
     const old = JSEvents.eventHandlers;
     if (old.length !== head.events.length || old.some((h, i) => h.eventTypeString !== head.events[i][0] || h.callbackfunc !== head.events[i][1])) throw new Error("start");
     const have = await shutGate();
     try {
       // a thread that is the same in both goes on from where it is; the others are ended, or begin anew
-      const alike = (a, b) => a[0] === b[0] && a[1] === b[1] && !a[2] === !b[2] && a[4] === b[4] && a[5] === b[5];
+      const alike = (a, b) => a[0] === b[0] && a[1] === b[1] && !a[2] === !b[2] && a[4] === b[4] && a[5] === b[5] && !a[6] && !b[6]; // one begun anew waits elsewhere than one that wasn't
       const stay = have.filter(h => head.threads.some(t => alike(h, t)));
+      const all = have.length === head.threads.length && stay.length === have.length && !eventsNow().some((e, i) => e[2] !== head.events[i][2]);
+      // A start that came out like the state's takes it as it is. Another one takes it only when nothing was
+      // loaded into it yet; and if only the addresses differ, the next start is likely to have the same ones.
+      if (!all && (!tries || tries < 3 && have.length === head.threads.length && !head.threads.some(t => t[6]))) throw new Error("again");
       for (const [ptr] of have.filter(h => !stay.includes(h))) endThread(ptr);
       writeState(head, data, stay);
       for (const [ptr, , sleeping, stack] of head.threads.filter(t => stay.some(h => alike(h, t)))) {
@@ -212,7 +219,10 @@ script.textContent = "(" + function () {
       sameSpeakers(head.speakers);
       sameFiles(head.files);
       shift[0] += head.now - clock();
-      for (const t of head.threads) if (!stay.some(h => alike(h, t))) spawnThread({ pthread_ptr: t[0], startRoutine: t[4], arg: t[5], transferList: [] });
+      for (const t of head.threads) if (!stay.some(h => alike(h, t))) {
+        spawnThread({ pthread_ptr: t[0], startRoutine: t[4], arg: t[5], transferList: [] });
+        PThread.pthreads[t[0]].questpadAnew = true;
+      }
       console.log("questpad: state put back, " + stay.length + " threads stayed of " + have.length + ", " + head.threads.length + " wanted");
     } finally { openGate(); }
   }
@@ -296,6 +306,9 @@ script.textContent = "(" + function () {
     }
     want.forEach((args, i) => {
       if (left[i] === null) return;
+      // till the phone lets it be heard, a timer of the page's asks for the sound: the one of the output that is gone, too
+      const was = Module.SDL2.audio;
+      if (was && was.silenceTimer !== undefined) clearInterval(was.silenceTimer);
       readySpeakers(0);
       openSpeaker(...args);
     });
@@ -423,6 +436,16 @@ script.textContent = "(" + function () {
     }
     tell({ t: "states", all });
   }
+  /** After a start that was made for a state. */
+  async function loadWaiting() {
+    const m = JSON.parse(sessionStorage.getItem("questpad-load") || "null");
+    sessionStorage.removeItem("questpad-load");
+    if (!m) return;
+    for (let i = 0; i < 600 && !(Asyncify.currData && Object.keys(PThread.pthreads).length >= 8); i++) await sleep(100);
+    await sleep(2500); // the quest is being opened
+    if (!paused) stand(true);
+    try { await stateOp({ op: "load", ...m }); } finally { if (paused && !asked) stand(false); }
+  }
   async function stateOp(m) {
     const key = [questName, m.slot];
     try {
@@ -435,10 +458,17 @@ script.textContent = "(" + function () {
         const st = await inStates("readonly", o => o.get(key));
         if (!st) throw new Error("There is nothing in this slot.");
         if (st.engine !== engineId) throw new Error("The game engine was updated since, and old states don't fit it. Use the game's own save.");
-        await putState({ head: st.head, data: new Uint8Array(await new Response(st.pack.stream().pipeThrough(new DecompressionStream("gzip"))).arrayBuffer()) });
+        await putState({ head: st.head, data: new Uint8Array(await new Response(st.pack.stream().pipeThrough(new DecompressionStream("gzip"))).arrayBuffer()) }, m.tries);
       }
       tell({ t: "state", op: m.op, slot: m.slot });
     } catch (e) {
+      if (String(e) === "Error: again") {
+        console.log("questpad: state: the game starts again for it");
+        sessionStorage.setItem("questpad-load", JSON.stringify({ slot: m.slot, tries: (m.tries || 0) + 1 }));
+        tell({ t: "state", op: "again", slot: m.slot });
+        nativeTimeout(() => location.reload(), 300);
+        return;
+      }
       console.warn("questpad: state " + m.op + ": " + e);
       tell({ t: "state", op: m.op, slot: m.slot, error: /^Error: start/.test(String(e)) ? "The engine started a little differently this time. Close the quest, open it again and try once more." : String(e.message || e) });
     }
@@ -618,9 +648,9 @@ script.textContent = "(" + function () {
     tell({ t: "engine", id });
     engineId = id || localStorage.getItem("questpad-engine") || "";
     if (id) localStorage.setItem("questpad-engine", id);
-    questName = (await quest)?.name || new URLSearchParams(location.search).get("open") || "web";
+    questName = (await quest)?.name || questOf(way.get("open") || way.get("list") || "") || "web";
     navigator.storage?.persist?.().catch(() => {});
-    sayStates().catch(e => console.warn("questpad: states: " + e));
+    sayStates().then(loadWaiting).catch(e => console.warn("questpad: states: " + e));
     setTimeout(() => keepForOffline().catch(e => console.warn("questpad: " + e)), 15000);
   }
   const KEYS = {
@@ -645,6 +675,9 @@ script.textContent = "(" + function () {
       else tell({ t: "cheat", id: m.id, error: "The game hasn't started yet." });
     } else if (m.t === "state") {
       stateOp(m);
+    } else if (m.t === "begin") { // from the menu: another save of this quest, or a new one
+      const of = way.get("open") || way.get("list") || "", site = /^[a-z]/.test(questOf(of)) ? "quests/" + questOf(of) : questOf(of);
+      if (site) location.replace(location.pathname + (m.how === "new" ? "?open=" + encodeURIComponent(site) + "&new=1" : "?list=" + encodeURIComponent(site)));
     } else if (m.t === "listen") {
       listening = m.on;
       lines.clear();
@@ -666,6 +699,90 @@ script.textContent = "(" + function () {
       window.dispatchEvent(new Event("resize"));
     }
   });
+  // ---- the game's own saves: the engine shows all quests' in one list. Here each quest has its
+  // own: the others' files wait in a folder beside it, and come back when their quest is opened.
+  // The address says how: "open" is the engine's own word (it goes on from the quest's one save, or begins
+  // a new one); with "new" its saves are kept out of sight, so a new one is begun; "list" shows them all.
+  const way = new URLSearchParams(location.search);
+  const SAVES = "/local/saves", WAITING = "/local/questpad-saves";
+  const questOf = path => (/\/questpad\/.+\.qst/i.exec(path) || [])[0] // a file of the player's
+    || (/(?:^|\/)([a-z][a-z0-9]*\/[0-9]+)(?:\/|$)/.exec(path) || [])[1] // one of the site's: "purezc/618"
+    || (/[^\0]+\.qst/i.exec(path) || [""])[0];
+  /** The quest a save is of: its path stands near the start of the file, which is packed. */
+  function questOfSave(file) {
+    if (String.fromCharCode(...file.subarray(0, 4)) !== "slh!") return "";
+    const out = new Uint8Array(4078 + 4200);
+    let n = 4078;
+    for (let p = 4; p < file.length - 1 && n < out.length - 160;) {
+      const fl = file[p++];
+      for (let k = 0; k < 8 && p < file.length - 1; k++) {
+        if (fl >> k & 1) { out[n++] = file[p++]; continue; }
+        const at = file[p] | (file[p + 1] & 0xf0) << 4, len = (file[p + 1] & 15) + 3, back = (n - at & 4095) || 4096;
+        p += 2;
+        for (let j = 0; j < len; j++, n++) out[n] = out[n - back];
+      }
+    }
+    const text = String.fromCharCode(...out.subarray(4078, n)), path = /[ -~]*\.qst/i.exec(text);
+    return path ? questOf(path[0]) : "";
+  }
+  async function ownSaves(mine) {
+    const there = d => { try { return FS.isDir(FS.stat(d).mode); } catch { return false; } };
+    /** A folder's saves, as the engine's own list orders them. */
+    const names = d => {
+      const all = FS.readdir(d).filter(n => /\.sav$/i.test(n)).sort();
+      let order = [];
+      try { order = FS.readFile(d + "/order.txt", { encoding: "utf8" }).split(/\r?\n/).filter(n => all.includes(n)); } catch { /* none yet */ }
+      return [...new Set([...order, ...all])];
+    };
+    const list = (d, l) => FS.writeFile(d + "/order.txt", l.map(n => n + "\n").join(""));
+    if (!there(SAVES)) FS.mkdirTree(SAVES);
+    const here = names(SAVES), stay = [], away = new Map();
+    if (here.length && !localStorage.getItem("questpad-saves-kept")) { // once: as they were before
+      await inStates("readwrite", o => o.put({ at: Date.now(), files: here.map(n => [n, FS.readFile(SAVES + "/" + n)]) }, ["saves", "before"]));
+      localStorage.setItem("questpad-saves-kept", "1");
+    }
+    for (const n of here) {
+      const of = mine ? questOfSave(FS.readFile(SAVES + "/" + n)) : "";
+      if (!of || of === mine && !way.has("new")) stay.push(n); // one that can't be told stays in sight, with every quest
+      else away.set(of, [...(away.get(of) || []), n]);
+    }
+    const move = (from, to, l) => {
+      const had = there(to) ? names(to) : (FS.mkdirTree(to), []);
+      for (const n of l) {
+        let as = n;
+        for (let i = 2; had.includes(as); i++) as = n.replace(/\.sav$/i, "-" + i + ".sav");
+        FS.writeFile(to + "/" + as, FS.readFile(from + "/" + n));
+        FS.unlink(from + "/" + n);
+        had.push(as);
+      }
+      return had;
+    };
+    for (const [of, l] of away) list(WAITING + "/" + encodeURIComponent(of), move(SAVES, WAITING + "/" + encodeURIComponent(of), l));
+    let back = 0, all = stay;
+    list(SAVES, all);
+    for (const f of there(WAITING) ? FS.readdir(WAITING).filter(n => n[0] !== ".") : []) {
+      if (mine && (decodeURIComponent(f) !== mine || way.has("new"))) continue;
+      const l = names(WAITING + "/" + f);
+      if (!l.length) continue;
+      back += l.length;
+      list(SAVES, all = move(WAITING + "/" + f, SAVES, l));
+      list(WAITING + "/" + f, []);
+    }
+    if (away.size || back) await new Promise((yes, no) => FS.syncfs(false, e => e ? no(e) : yes()));
+    if (mine) {
+      const own = () => (way.has("new") && there(WAITING + "/" + encodeURIComponent(mine)) ? names(WAITING + "/" + encodeURIComponent(mine)).length : 0)
+        + names(SAVES).filter(n => questOfSave(FS.readFile(SAVES + "/" + n)) === mine).length;
+      let said = -1;
+      const say = () => { const n = own(); if (n !== said) tell({ t: "saves", count: said = n }); };
+      say();
+      plainInterval(() => { try { say(); } catch { /* one is being written */ } }, 5000);
+      if (said > 1 && way.has("open") && !way.has("new")) { // the engine would begin a new one
+        location.replace(location.pathname + "?list=" + encodeURIComponent(way.get("open")));
+        await new Promise(() => {});
+      }
+    }
+    console.log("questpad: saves of " + (mine || "all quests") + ": " + all.length + ", put aside " + (here.length - stay.length) + ", brought back " + back);
+  }
   // The page mounts its saves before it opens a quest: add the file right then.
   let zc;
   Object.defineProperty(window, "ZC", {
@@ -682,6 +799,7 @@ script.textContent = "(" + function () {
           console.log("questpad: wrote " + q.name + " " + q.bytes.length);
           sayWays(q.bytes);
         }
+        try { await ownSaves(q ? "/questpad/" + q.name : questOf(way.get("open") || way.get("list") || "")); } catch (e) { console.warn("questpad: saves: " + e); }
         watchSpeakers();
         startWorker().catch(e => console.error("questpad: " + e));
         return r;

@@ -78,7 +78,7 @@ public final class MainActivity extends Activity {
         list.addView(text(quests.isEmpty() ? "No quests yet. Tap Add a quest and pick a .qst file."
                 : "Your quests (hold one to remove it)", 16));
         for (File f : quests) {
-            Button b = button(Quests.title(f), v -> play(f, null));
+            Button b = button(Quests.title(f), v -> open(f));
             b.setOnLongClickListener(v -> {
                 new AlertDialog.Builder(this).setMessage("Remove " + Quests.title(f) + " from this list? Its saved games stay.")
                         .setPositiveButton("Remove", (x, y) -> { f.delete(); refresh(); })
@@ -89,10 +89,26 @@ public final class MainActivity extends Activity {
         }
     }
 
+    /** A quest with saved games: go on, or begin a new one. The game's page counts them (GameActivity). */
+    private void open(File f) {
+        int saves = getSharedPreferences("saves", MODE_PRIVATE).getInt(f.getName(), 0);
+        if (saves == 0) {
+            play(f, null);
+            return;
+        }
+        String[] ways = {saves == 1 ? "Continue your saved game" : "Choose from your " + saves + " saved games", "New game"};
+        new AlertDialog.Builder(this).setTitle(Quests.title(f)).setItems(ways, (d, i) -> play(f, null, i == 1)).show();
+    }
+
     private void play(File quest, String online) {
+        play(quest, online, false);
+    }
+
+    private void play(File quest, String online, boolean anew) {
         Intent i = new Intent(this, GameActivity.class);
         if (quest != null) i.putExtra("quest", quest.getName());
         if (online != null) i.putExtra("online", online);
+        i.putExtra("new", anew);
         startActivity(i);
     }
 

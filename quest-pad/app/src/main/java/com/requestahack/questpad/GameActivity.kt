@@ -191,6 +191,8 @@ class GameActivity : Activity(), OnScreenController.ControllerListener {
     view.setSession(s)
     val name = quest
     val url = SITE + if (name != null) "?open=/questpad/" + Uri.encode(name) else if (online != null) "?open=$online" else ""
+    val anew = if (i.getBooleanExtra("new", false) && url.contains("?open=")) "&new=1" else ""
+    saveCount = 0
     val title = name ?: online ?: "web"
     cheatMenu = CheatMenu(cheats, title.removeSuffix(".qst"), ::pickFile)
     engine.webExtensionController.ensureBuiltIn("resource://android/assets/ext/", "bridge@questpad.requestahack").accept({ ext ->
@@ -198,7 +200,7 @@ class GameActivity : Activity(), OnScreenController.ControllerListener {
         s.webExtensionController.setMessageDelegate(ext, object : WebExtension.MessageDelegate {
           override fun onConnect(p: WebExtension.Port) = connected(p, title)
         }, "questpad")
-        s.loadUri(url)
+        s.loadUri(url + anew)
       }
     }, { e -> Log.e(TAG, "bridge", e) })
   }
@@ -250,6 +252,11 @@ class GameActivity : Activity(), OnScreenController.ControllerListener {
         setWays()
       }
       "state" -> stateDone(m)
+      "saves" -> {
+        saveCount = m.optInt("count")
+        Log.i(TAG, "saves of this quest: $saveCount")
+        getSharedPreferences("saves", MODE_PRIVATE).edit().putInt(touchKey(), saveCount).apply()
+      }
       "states" -> {
         states.clear()
         val all = m.optJSONArray("all")
@@ -448,6 +455,7 @@ class GameActivity : Activity(), OnScreenController.ControllerListener {
       "Resume" to {},
       "Save State" to { pad.postDelayed({ showStates(true) }, 150) },
       "Load State" to { pad.postDelayed({ showStates(false) }, 150) },
+      "Saved Games of This Quest" to { pad.postDelayed(::showSaves, 150) },
       *video.toTypedArray(),
       "Cheats" to { pad.postDelayed({ showCheats(emptyList()) }, 150) },
       "Move and Resize Buttons" to { pad.postDelayed(::editControls, 150) },
@@ -491,6 +499,26 @@ class GameActivity : Activity(), OnScreenController.ControllerListener {
   private val states = java.util.TreeMap<Int, Kept>()
   private var stateMenu: RetroMenu? = null
 
+  /** The game's own saves of this quest, as many as the player likes. */
+  private var saveCount = 0
+
+  private fun showSaves() {
+    if (menus > 0 || isFinishing) return
+    if (CheatCore.send == null) {
+      Toast.makeText(this, "The game hasn't started yet.", Toast.LENGTH_SHORT).show()
+      return
+    }
+    opened()
+    fun go(how: String) = AlertDialog.Builder(this).setMessage("Leave this game? Save in it first, or progress since your last save is lost.")
+      .setPositiveButton(if (how == "new") "New Game" else "Choose") { _, _ ->
+        send("t" to "begin", "how" to how)
+      }.setNegativeButton("Cancel", null).show()
+    val title = if (saveCount == 1) "1 saved game" else "$saveCount saved games"
+    AlertDialog.Builder(this).setTitle("$title of this quest").setItems(
+      arrayOf("Choose a saved game (three to a page: press right for more)", "New game (the others stay)"),
+    ) { _, w -> go(if (w == 1) "new" else "list") }.setOnDismissListener { closed() }.show()
+  }
+
   private fun showStates(save: Boolean) {
     if (CheatCore.send == null) {
       Toast.makeText(this, "The game hasn't started yet.", Toast.LENGTH_SHORT).show()
@@ -517,6 +545,12 @@ class GameActivity : Activity(), OnScreenController.ControllerListener {
 
   private fun stateDone(m: JSONObject) {
     val slot = m.optInt("slot")
+    if (m.optString("op") == "again") { // now and then it fits only a new start of the game, which the page makes
+      Log.i(TAG, "state again $slot")
+      stateMenu?.dismiss()
+      Toast.makeText(this, "Starting the game again to load your state. A moment…", Toast.LENGTH_LONG).show()
+      return
+    }
     val save = m.optString("op") == "save"
     val wrong = m.optString("error")
     Log.i(TAG, "state ${m.optString("op")} $slot $wrong")
