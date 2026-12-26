@@ -158,6 +158,18 @@ static void turn(uint32_t i, VkImageLayout a, VkImageLayout b)
 }
 
 /* 1: drawn, 0: no image free, -1: failed */
+/* As the emulator does: a frame is shown two after it is made, and the ones
+ * made since the last one shown go on being shown after a savestate, but not
+ * after its load (hle_pbd_waiting, hle_record_loaded). Its number is its grey. */
+#define FRAME_NS (1000000000ll / 60)
+static bool g_queue;
+static int64_t g_shown, g_after;
+
+static float grey(int64_t n)
+{
+    return (30.0f + 5.0f * (float)(n % 16)) / 255.0f;
+}
+
 static int vk_frame(bool flash)
 {
     uint32_t i = 0;
@@ -175,7 +187,7 @@ static int vk_frame(bool flash)
     VkCommandBufferBeginInfo bi = {.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};
     vkBeginCommandBuffer(v.cb, &bi);
     turn(i, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
-    const float g = flash ? 1.0f : 0.1f;
+    const float g = flash ? 1.0f : g_queue ? grey(g_shown) : 0.1f;
     VkClearColorValue c = {.float32 = {g, g, g, 1}};
     VkImageSubresourceRange all = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
     vkCmdClearColorImage(v.cb, v.img[i], VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, &c, 1, &all);
@@ -215,7 +227,17 @@ static void *picture(void *arg)
         if (g_win && ((!g_paused && (g_fps != 30 || (t / (1000000000ll / 60)) % 2 == 0)) || (g_live && t - last > 100000000ll))) {
             last = t;
             ANativeWindow_Buffer b;
-            const bool flash = game(mono()) % 1000000000ll < 100000000ll;
+            int64_t now = game(mono());
+            if (g_queue) {
+                const int64_t n = now / FRAME_NS - 2;
+                if (n <= g_after) {
+                    pthread_mutex_unlock(&g_mu);
+                    continue;
+                }
+                g_shown = n;
+                now = n * FRAME_NS;
+            }
+            const bool flash = now % 1000000000ll < 100000000ll;
             if (v.sc) {
                 const int n = vk_frame(flash);
                 g_drawn += n > 0;
@@ -290,6 +312,27 @@ JNIEXPORT void JNICALL Java_test_recorder_Main_pauseGame(JNIEnv *env, jobject o,
     pause_game(on);
 }
 
+JNIEXPORT void JNICALL Java_test_recorder_Main_useQueue(JNIEnv *env, jobject o, jboolean on)
+{
+    g_queue = on;
+    g_after = 0;
+}
+
+FN(jint, waiting)(JNIEnv *env, jclass cls) { return g_queue ? 2 : 0; }
+
+FN(void, showWaiting)(JNIEnv *env, jclass cls)
+{
+    for (int i = 0; g_queue && i < 2; i++) {
+        pthread_mutex_lock(&g_mu);
+        if (g_win && v.sc) {
+            g_shown++;
+            g_drawn += vk_frame(g_shown * FRAME_NS % 1000000000ll < 100000000ll) > 0;
+        }
+        pthread_mutex_unlock(&g_mu);
+        sleep_to(mono() + 40000000ll);
+    }
+}
+
 /* The game stopped: where it is, and put back there (a savestate). */
 JNIEXPORT jlong JNICALL Java_test_recorder_Main_saveGame(JNIEnv *env, jobject o)
 {
@@ -300,6 +343,7 @@ JNIEXPORT void JNICALL Java_test_recorder_Main_loadGame(JNIEnv *env, jobject o, 
 {
     pthread_mutex_lock(&g_mu);
     g_game_ns = at;
+    g_after = at / FRAME_NS;
     pthread_mutex_unlock(&g_mu);
 }
 

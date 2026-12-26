@@ -1,5 +1,5 @@
 diff --git a/CHANGELOG.md b/CHANGELOG.md
-index c3867ea..c305064 100644
+index c3867ea..71c0a47 100644
 --- a/CHANGELOG.md
 +++ b/CHANGELOG.md
 @@ -1,5 +1,21 @@
@@ -15,7 +15,7 @@ index c3867ea..c305064 100644
 +- **Controls** — every preset's layout saved to a file, and loaded from one
 +- **Memory editor** — the console's memory in hexadecimal, changed in place
 +- **Record video** — the game's own picture and sound as an MP4, without the on-screen controls and the menus: H.264, H.265 or AV1, its profile, the resolution, frame rate and bitrate; from the in-game menu, or the overlay's record button; its button beats and a clock runs while it does; and the player's voice over it, from the microphone, turned on and off by the overlay's button, behind a noise gate that opens as they speak or at a loudness they choose, and never for a steady hum, without the hum of an air conditioner, in four strengths or as finely as they like, and from the earphones' own microphone when they have one
-+- **Recordings go back with a savestate** — loading a state saved while recording cuts everything after it out of the video, which goes on from there without a gap or a jump, as often as wanted
++- **Recordings go back with a savestate** — loading a state saved while recording cuts everything after it out of the video, which goes on from there without a gap or a jump, as often as wanted: the frames and the sound the game had under way when it was saved are kept, and what a load shows of the console's memory isn't recorded
 +- **Go live** — the game to Twitch, Kick or any RTMP(S) server, without the controls and menus: the resolution, frame rate and bitrate, the player's voice, a coarser picture while the network is slow, a lost connection made again, a test mode for Twitch, and a video of it on the phone if wanted
 +- **No swipe up** — sliding a finger up the screen no longer opens the in-game menu: its button and Android's back do
 +- **On-screen overlay** — the retropad-fast-forward preset, after RetroArch's, beside the Duke's; menu → On-Screen Overlay
@@ -55,7 +55,7 @@ index ecef0f7..6248640 100644
         (data/Updates.kt), installed by the system installer, which asks. -->
    <uses-permission android:name="android.permission.INTERNET" />
 diff --git a/android/app/src/main/java/com/rfandango/haku_x/NativeCoreActivity.kt b/android/app/src/main/java/com/rfandango/haku_x/NativeCoreActivity.kt
-index 93fc02f..7790bbf 100644
+index 93fc02f..0b33816 100644
 --- a/android/app/src/main/java/com/rfandango/haku_x/NativeCoreActivity.kt
 +++ b/android/app/src/main/java/com/rfandango/haku_x/NativeCoreActivity.kt
 @@ -1,6 +1,8 @@
@@ -341,7 +341,7 @@ index 93fc02f..7790bbf 100644
 +    val r = recorder?.takeIf { it.live == null } ?: return
 +    recorder = null
 +    recordOver()
-+    r.goBack(RecordSession.read(RecordSession.sidecar(File(path))), gameName())?.let {
++    r.goBack(RecordSession.read(RecordSession.sidecar(File(path))), gameName(), ends = true)?.let {
 +      goingOn.parentFile?.mkdirs()
 +      it.write(goingOn)
 +    }
@@ -3053,14 +3053,15 @@ index 0000000..5f05ebd
 +  }
 +}
 diff --git a/android/app/src/main/java/com/rfandango/haku_x/data/SaveStateStore.kt b/android/app/src/main/java/com/rfandango/haku_x/data/SaveStateStore.kt
-index d98f8b4..bc1e727 100644
+index d98f8b4..c2f589f 100644
 --- a/android/app/src/main/java/com/rfandango/haku_x/data/SaveStateStore.kt
 +++ b/android/app/src/main/java/com/rfandango/haku_x/data/SaveStateStore.kt
-@@ -42,6 +42,8 @@ class SaveStateStore(context: Context, gameKey: String, discUri: String? = null)
+@@ -42,6 +42,9 @@ class SaveStateStore(context: Context, gameKey: String, discUri: String? = null)
    fun delete(slot: Int) {
      state(slot).delete()
      thumb(slot).delete()
 +    File(dir, "slot$slot.hxs.rec.pcm").delete()
++    File(dir, "slot$slot.hxs.snd").delete() // native/state/save.c
 +    File(dir, "slot$slot.hxs.rec").delete() // where a recording was (RecordSession.sidecar)
      if (saved().isEmpty()) File(dir, "blobs").deleteRecursively()
    }
@@ -3659,10 +3660,10 @@ index 2f1ba76..4aad0dd 100644
  }
 diff --git a/android/app/src/main/java/com/rfandango/haku_x/record/GameRecorder.kt b/android/app/src/main/java/com/rfandango/haku_x/record/GameRecorder.kt
 new file mode 100644
-index 0000000..2720f55
+index 0000000..52aed60
 --- /dev/null
 +++ b/android/app/src/main/java/com/rfandango/haku_x/record/GameRecorder.kt
-@@ -0,0 +1,592 @@
+@@ -0,0 +1,623 @@
 +package com.rfandango.haku_x.record
 +
 +import android.content.ContentValues
@@ -3713,7 +3714,7 @@ index 0000000..2720f55
 +  private var soundTrack = -1
 +  private var soundGone = sound == null
 +  private var muxing = false
-+  private var videoSamples = 0
++  @Volatile private var videoSamples = 0
 +  private var profile: String? = null
 +
 +  @Volatile private var stopping = false
@@ -3737,7 +3738,29 @@ index 0000000..2720f55
 +  fun saved(game: String, tail: File): RecordSession? = out?.let {
 +    val at = here
 +    keepSound(at, tail)
-+    RecordSession(id, game, size.width, size.height, session?.pieces.orEmpty() + RecordSession.Piece(it.uri, at), tail = tail.path)
++    // the frames already drawn and still to be shown are this state's too: they come first if the game goes on
++    val more = RecordCore.waiting().let { n -> if (options.fps < 60) (n + 1) / 2 else n }
++    val shown = settled()
++    Log.i(TAG, "saved at ${at / 1e6} s: $shown pictures and $more to come")
++    RecordSession(id, game, size.width, size.height, session?.pieces.orEmpty() + RecordSession.Piece(it.uri, at, shown + more), tail = tail.path)
++  }
++
++  /** The game stopped: how many pictures are in the file once all it has shown are. */
++  private fun settled(): Int {
++    val until = SystemClock.uptimeMillis() + SETTLE_MS
++    var seen = -1
++    var since = 0L
++    while (SystemClock.uptimeMillis() < until) {
++      val drawn = RecordCore.stats()[0]
++      if (drawn != seen) {
++        seen = drawn
++        since = SystemClock.uptimeMillis()
++      } else if (videoSamples >= drawn && SystemClock.uptimeMillis() - since >= STILL_MS) {
++        break
++      }
++      Thread.sleep(4)
++    }
++    return maxOf(videoSamples, seen)
 +  }
 +
 +  private fun keepSound(at: Long, f: File) {
@@ -3747,16 +3770,20 @@ index 0000000..2720f55
 +
 +  /**
 +   * A savestate is loaded (state: its place in the recording), or the recording is only to go on in another piece: this
-+   * one is finished, hidden. What is left to go on from.
++   * one is finished, hidden. What is left to go on from. ends: so does the game now, stopped already.
 +   */
-+  fun goBack(state: RecordSession?, game: String): RecordSession? {
++  fun goBack(state: RecordSession?, game: String, ends: Boolean = false): RecordSession? {
 +    if (out == null || live != null) return null
++    if (ends) {
++      RecordCore.showWaiting()
++      settled()
++    }
 +    val end = here
 +    val f = File(context.filesDir, "recording/tail.pcm")
 +    keepSound(end, f)
 +    val before = session ?: RecordSession(id, game, size.width, size.height, emptyList())
 +    val used = if (stop(false).saved) end else 0
-+    return before.back(state, RecordSession.Piece(out.uri, used), f.path).let { s -> s.copy(pieces = s.pieces.filter { it.end > 0 }) }
++    return before.back(state, RecordSession.Piece(out.uri, used, videoSamples), f.path).let { s -> s.copy(pieces = s.pieces.filter { it.end > 0 }) }
 +  }
 +
 +  /** The end of a recording with pieces before this one: all of them, to be joined (VideoJoiner). */
@@ -3858,6 +3885,7 @@ index 0000000..2720f55
 +  private fun drainVideo() {
 +    val info = MediaCodec.BufferInfo()
 +    var last = -1L
++    val least = 600_000L / options.fps.coerceIn(1, 60) // 0.6 of a frame
 +    var checkSpace = 0L
 +    var endBy = 0L
 +    while (!abandoned) {
@@ -3875,8 +3903,9 @@ index 0000000..2720f55
 +        if (info.size > 0 && info.flags and MediaCodec.BUFFER_FLAG_CODEC_CONFIG == 0) {
 +          val mono = info.presentationTimeUs * 1000 // the surface's: System.nanoTime's
 +          RecordCore.encoded(mono)
-+          // never the same time twice: a frame that was on its way as the game stopped
-+          info.presentationTimeUs = maxOf(RecordCore.time(mono) / 1000, last + 1)
++          // frames on their way as the game stopped all come at that time: one after the other, the next ones catch up
++          val at = RecordCore.time(mono) / 1000
++          info.presentationTimeUs = maxOf(at, last + if (live == null && last - at < LATE_US) least else 1)
 +          last = info.presentationTimeUs
 +          video.getOutputBuffer(i)?.let {
 +            live?.video(last / 1000, info.flags and MediaCodec.BUFFER_FLAG_KEY_FRAME != 0, copy(it, info))
@@ -4087,6 +4116,9 @@ index 0000000..2720f55
 +    private const val SOUND_WAIT_MS = 2000L
 +    private const val END_WAIT_MS = 2000L
 +    private const val JOIN_MS = 3000L
++    private const val LATE_US = 100_000L
++    private const val SETTLE_MS = 400L
++    private const val STILL_MS = 40L
 +    private const val SPACE_KEPT = 300L shl 20
 +
 +    fun clock(ms: Long): String {
@@ -4926,10 +4958,10 @@ index 0000000..549100d
 +}
 diff --git a/android/app/src/main/java/com/rfandango/haku_x/record/RecordCore.kt b/android/app/src/main/java/com/rfandango/haku_x/record/RecordCore.kt
 new file mode 100644
-index 0000000..f819d65
+index 0000000..4de8ff0
 --- /dev/null
 +++ b/android/app/src/main/java/com/rfandango/haku_x/record/RecordCore.kt
-@@ -0,0 +1,61 @@
+@@ -0,0 +1,67 @@
 +package com.rfandango.haku_x.record
 +
 +import android.view.Surface
@@ -4954,6 +4986,12 @@ index 0000000..f819d65
 +
 +  /** The surface is ready: the game's next picture goes in. */
 +  @JvmStatic external fun ready(): Boolean
++
++  /** How many frames were drawn and not shown yet as the last savestate was made: the next ones, whatever is played. */
++  @JvmStatic external fun waiting(): Int
++
++  /** They are shown now, the game stopped and about to end. */
++  @JvmStatic external fun showWaiting()
 +
 +  /** The game waits, as in a menu, or no more: for a recording that goes on after a savestate's load. */
 +  @JvmStatic external fun hold(on: Boolean)
@@ -5344,10 +5382,10 @@ index 0000000..9addf2d
 +}
 diff --git a/android/app/src/main/java/com/rfandango/haku_x/record/RecordSession.kt b/android/app/src/main/java/com/rfandango/haku_x/record/RecordSession.kt
 new file mode 100644
-index 0000000..0e30033
+index 0000000..ea75886
 --- /dev/null
 +++ b/android/app/src/main/java/com/rfandango/haku_x/record/RecordSession.kt
-@@ -0,0 +1,177 @@
+@@ -0,0 +1,223 @@
 +package com.rfandango.haku_x.record
 +
 +import java.io.File
@@ -5372,8 +5410,11 @@ index 0000000..0e30033
 +  /** The file with the sound just before where it goes on from (Tail). */
 +  val tail: String = "",
 +) {
-+  /** uri: its video; end: how much of it is used, in µs. */
-+  data class Piece(val uri: String, val end: Long)
++  /**
++   * uri: its video; end: how much of it is used, in µs; pictures: that many of them, under 0: up to end. They are
++   * counted since a game shows a frame a while after it is made: the last ones a savestate has seen come after it.
++   */
++  data class Piece(val uri: String, val end: Long, val pictures: Int = -1)
 +
 +  val length: Long get() = pieces.sumOf { it.end }
 +
@@ -5387,8 +5428,8 @@ index 0000000..0e30033
 +  fun write(f: File) {
 +    val tmp = File(f.path + ".tmp")
 +    tmp.writeText(buildString {
-+      append("hakuX recording 1\n$id\n${game.replace('\n', ' ')}\n$width $height\n")
-+      for (p in pieces) append("piece ${p.end} ${p.uri}\n")
++      append("hakuX recording 2\n$id\n${game.replace('\n', ' ')}\n$width $height\n")
++      for (p in pieces) append("piece ${p.end} ${p.pictures} ${p.uri}\n")
 +      for (u in files) append("file $u\n")
 +      append("tail $tail\n")
 +    })
@@ -5398,11 +5439,11 @@ index 0000000..0e30033
 +  companion object {
 +    fun read(f: File): RecordSession? {
 +      val l = runCatching { f.readLines() }.getOrNull() ?: return null
-+      if (l.size < 4 || l[0] != "hakuX recording 1") return null
++      if (l.size < 4 || l[0] != "hakuX recording 2") return null
 +      val (w, h) = l[3].split(' ').mapNotNull { it.toIntOrNull() }.takeIf { it.size == 2 } ?: return null
 +      val pieces = l.drop(4).filter { it.startsWith("piece ") }.mapNotNull { p ->
-+        val t = p.split(' ', limit = 3)
-+        t.getOrNull(1)?.toLongOrNull()?.let { Piece(t.getOrElse(2) { "" }, it) }
++        val t = p.split(' ', limit = 4)
++        t.getOrNull(1)?.toLongOrNull()?.let { Piece(t.getOrElse(3) { "" }, it, t.getOrNull(2)?.toIntOrNull() ?: -1) }
 +      }
 +      return RecordSession(l[1], l[2], w, h, pieces, l.drop(4).filter { it.startsWith("file ") }.map { it.drop(5) },
 +        l.drop(4).firstOrNull { it.startsWith("tail ") }?.drop(5).orEmpty())
@@ -5426,11 +5467,15 @@ index 0000000..0e30033
 +  private var end = Long.MAX_VALUE
 +  private var first = true
 +  private var from = 0L           // the piece's sound's time 0 in the whole
++  private var pictures = -1
++  private var taken = 0
 +  private var pictureAt = -1L
 +  private var soundAt = -1L
 +
-+  /** The next piece, used up to end; the last one: all of it. */
-+  fun piece(end: Long, last: Boolean) {
++  /** The next piece, used up to end, so many pictures of it (under 0: those up to end); the last one: all of it. */
++  fun piece(end: Long, last: Boolean, pictures: Int = -1) {
++    this.pictures = if (last) -1 else pictures
++    taken = 0
 +    if (this.end != Long.MAX_VALUE) {
 +      base += this.end
 +      first = false
@@ -5441,7 +5486,8 @@ index 0000000..0e30033
 +
 +  /** A picture at t in its piece: its time in the whole, null: left out. */
 +  fun picture(t: Long): Long? {
-+    if (t >= end) return null
++    if (if (pictures < 0) t >= end else taken >= pictures) return null
++    taken++
 +    return maxOf(base + t, pictureAt + 1).also { pictureAt = it }
 +  }
 +
@@ -5454,7 +5500,7 @@ index 0000000..0e30033
 +  }
 +
 +  /** Nothing more of the piece at t is wanted. */
-+  fun over(t: Long) = end != Long.MAX_VALUE && t >= end + micros(lead(base).toLong())
++  fun over(t: Long) = end != Long.MAX_VALUE && taken >= pictures && t >= end + micros(lead(base).toLong())
 +
 +  companion object {
 +    private const val FRAME = 1024
@@ -5467,6 +5513,44 @@ index 0000000..0e30033
 +    /** So many samples from before it go into the encoder ahead of a piece that begins at base (µs) in the whole. */
 +    fun lead(base: Long): Int = (samples(base) % FRAME).toInt() + 5 * FRAME
 +    private fun takeOver(base: Long) = micros(samples(base) / FRAME * FRAME - FRAME)
++  }
++}
++
++/**
++ * The pictures' times where one piece follows another. A game has a frame or
++ * two under way when it stops, and is slow for a moment when it starts, so
++ * they come unevenly there though none is missing: the unevenness is spread
++ * over the second around it, a millisecond or so to each.
++ */
++object Even {
++  private const val BEFORE = 200_000L
++  private const val AFTER = 1_000_000L
++  /** A real standstill: left as it is. */
++  private const val STILL = 300_000L
++
++  /** at: every picture's time, in order; joins: which are their piece's first. */
++  fun out(at: LongArray, joins: List<Int>): LongArray {
++    val r = at.copyOf()
++    var done = 0
++    for ((k, j) in joins.withIndex()) {
++      if (j <= done || j >= at.size) continue
++      var a = j - 1
++      while (a > done && at[j] - at[a] < BEFORE) a--
++      var b = j
++      var to = at[j] + AFTER
++      var next = k + 1
++      while (b < at.lastIndex && at[b] < to) {
++        b++
++        if (next < joins.size && joins[next] == b) { // another one so soon: both at once
++          to = at[b] + AFTER
++          next++
++        }
++      }
++      if ((a + 1..b).any { at[it] - at[it - 1] > STILL }) continue
++      for (i in a + 1 until b) r[i] = at[a] + (at[b] - at[a]) * (i - a) / (b - a)
++      done = b
++    }
++    return r
 +  }
 +}
 +
@@ -5965,10 +6049,10 @@ index 0000000..2359e34
 +}
 diff --git a/android/app/src/main/java/com/rfandango/haku_x/record/VideoJoiner.kt b/android/app/src/main/java/com/rfandango/haku_x/record/VideoJoiner.kt
 new file mode 100644
-index 0000000..7bec3bf
+index 0000000..aa0bd70
 --- /dev/null
 +++ b/android/app/src/main/java/com/rfandango/haku_x/record/VideoJoiner.kt
-@@ -0,0 +1,123 @@
+@@ -0,0 +1,150 @@
 +package com.rfandango.haku_x.record
 +
 +import android.content.ContentValues
@@ -6020,9 +6104,11 @@ index 0000000..7bec3bf
 +      var tracks: List<Int> = emptyList()
 +      var room = ByteBuffer.allocateDirect(1 shl 20)
 +      val info = MediaCodec.BufferInfo()
++      val times = pictures(context, s)
++      var picture = 0
 +      val splice = Splice()
 +      for ((k, piece) in s.pieces.withIndex()) {
-+        splice.piece(piece.end, k == s.pieces.lastIndex)
++        splice.piece(piece.end, k == s.pieces.lastIndex, piece.pictures)
 +        open(context, piece.uri).use { fd ->
 +          val x = MediaExtractor()
 +          try {
@@ -6044,7 +6130,7 @@ index 0000000..7bec3bf
 +              val t = x.sampleTime
 +              if (t < 0 || splice.over(t)) break
 +              val n = at.indexOf(x.sampleTrackIndex)
-+              val time = if (isVideo(f[n])) splice.picture(t) else splice.sound(t)
++              val time = if (isVideo(f[n])) splice.picture(t)?.let { times[picture++] } else splice.sound(t)
 +              if (time != null) {
 +                room = roomFor(room, x.sampleSize.toInt())
 +                room.clear()
@@ -6067,6 +6153,31 @@ index 0000000..7bec3bf
 +      out.close(whole)
 +    }
 +    return out.where to length
++  }
++
++  /** When each picture comes in the whole (Even). */
++  private fun pictures(context: Context, s: RecordSession): LongArray {
++    val at = mutableListOf<Long>()
++    val joins = mutableListOf<Int>()
++    val splice = Splice()
++    for ((k, piece) in s.pieces.withIndex()) {
++      splice.piece(piece.end, k == s.pieces.lastIndex, piece.pictures)
++      if (k > 0) joins += at.size
++      open(context, piece.uri).use { fd ->
++        val x = MediaExtractor()
++        try {
++          x.setDataSource(fd.fileDescriptor)
++          x.selectTrack((0 until x.trackCount).first { isVideo(x.getTrackFormat(it)) })
++          while (x.sampleTime >= 0 && !splice.over(x.sampleTime)) {
++            splice.picture(x.sampleTime)?.let { at += it }
++            if (!x.advance()) break
++          }
++        } finally {
++          x.release()
++        }
++      }
++    }
++    return Even.out(at.toLongArray(), joins.distinct())
 +  }
 +
 +  private fun isVideo(f: MediaFormat) = f.getString(MediaFormat.KEY_MIME).orEmpty().startsWith("video/")
@@ -6322,10 +6433,10 @@ index 0000000..0021892
 +}
 diff --git a/android/app/src/test/java/com/rfandango/haku_x/record/SessionTest.kt b/android/app/src/test/java/com/rfandango/haku_x/record/SessionTest.kt
 new file mode 100644
-index 0000000..5f67183
+index 0000000..a78397b
 --- /dev/null
 +++ b/android/app/src/test/java/com/rfandango/haku_x/record/SessionTest.kt
-@@ -0,0 +1,85 @@
+@@ -0,0 +1,120 @@
 +package com.rfandango.haku_x.record
 +
 +import com.rfandango.haku_x.record.RecordSession.Piece
@@ -6339,7 +6450,7 @@ index 0000000..5f67183
 +  @Test fun goingBack() {
 +    val s = RecordSession("r", "Game: One", 960, 720, emptyList())
 +    // saved at 10 s of the first piece, loaded at 25 s
-+    val at10 = s.copy(pieces = listOf(Piece("a", 10_000_000)))
++    val at10 = s.copy(pieces = listOf(Piece("a", 10_000_000, 601)))
 +    var now = s.back(at10, Piece("a", 25_000_000))
 +    assertEquals(at10.pieces, now.pieces)
 +    // on from there 7 s, saved again, 3 s more, back to the second save
@@ -6386,6 +6497,41 @@ index 0000000..5f67183
 +    sound.forEachIndexed { i, at -> assertTrue("$i: $at", Math.abs(at - us(i * 1024L)) <= 1) }
 +  }
 +
++  /** So many pictures of a piece, those after its end too; then the next one's. */
++  @Test fun counted() {
++    val x = Splice()
++    x.piece(100_000, false, 8)
++    val a = (0 until 12).mapNotNull { x.picture(it * 16_667L) }
++    assertEquals(8, a.size)
++    assertTrue(!Splice().apply { piece(100_000, false, 8) }.over(900_000))
++    x.piece(1_000_000, true, 3)
++    val b = (0 until 12).mapNotNull { x.picture(it * 16_667L) }
++    assertEquals(12, b.size)
++    assertTrue((a + b).zipWithNext().all { (p, q) -> q > p })
++  }
++
++  /** What the phone's recording had: the last frames bunched, the next piece's first late. */
++  @Test fun even() {
++    val t = mutableListOf<Long>()
++    for (i in 0..120) t += i * 16_667L
++    val end = t.last()
++    t += listOf(end + 1, end + 2, end + 3, end + 4)
++    val join = t.size
++    for (i in 0..200) t += end + 130_000 + i * 16_667L
++    val e = Even.out(t.toLongArray(), listOf(join))
++    assertEquals(t.size, e.size)
++    assertTrue(e.toList().zipWithNext().all { (a, b) -> b - a in 14_000..20_000 })
++    assertEquals(t.first(), e.first())
++    assertEquals(t.last(), e.last())
++    // two joins close to each other, and one at the very end
++    val f = Even.out(t.toLongArray(), listOf(join, join + 3, t.lastIndex))
++    assertTrue(f.toList().zipWithNext().all { (a, b) -> b - a in 14_000..20_000 })
++    // a standstill stays one
++    val s = longArrayOf(0, 16_667, 33_333, 900_000, 916_667)
++    assertEquals(s.toList(), Even.out(s, listOf(3)).toList())
++    assertEquals(0, Even.out(longArrayOf(), listOf(0)).size)
++  }
++
 +  private fun assertEquals(a: Int, b: Int, by: Int) = assertTrue("$a, $b", Math.abs(a - b) <= by)
 +
 +  @Test fun tail() {
@@ -6411,11 +6557,69 @@ index 0000000..5f67183
 +    f.delete()
 +  }
 +}
+diff --git a/hw/xbox/hle/pb/pbdraw.c b/hw/xbox/hle/pb/pbdraw.c
+index 4cbc813..dfa00a4 100644
+--- a/hw/xbox/hle/pb/pbdraw.c
++++ b/hw/xbox/hle/pb/pbdraw.c
+@@ -1394,6 +1394,20 @@ static void front_stale(const PbObj *o)
+ 
+ static void shown_part(const PbObj *o, uint32_t ax, uint32_t ay, uint32_t *w, uint32_t *h);
+ 
++/* The latest swaps' ids: frames drawn here, not memory shown (present_now). */
++static uint32_t g_drawn_ids[64];
++
++bool hle_pbd_drawn(uint32_t swap_id)
++{
++    return swap_id && __atomic_load_n(&g_drawn_ids[swap_id % ARRAY_SIZE(g_drawn_ids)], __ATOMIC_ACQUIRE) == swap_id;
++}
++
++unsigned hle_pbd_waiting(void)
++{
++    return g_pd.on ? __atomic_load_n(&g_pd.pend_head, __ATOMIC_ACQUIRE) -
++                         __atomic_load_n(&g_pd.pend_tail, __ATOMIC_ACQUIRE) : 0;
++}
++
+ /* FLIP_INCREMENT_WRITE: the frame in the colour target is done; it goes to
+  * the display (D3D's vblank handler shows it there too). The display scans
+  * out D3D's back buffer, whatever is bound: a target smaller than the
+@@ -1438,7 +1452,7 @@ static void swap(void)
+     g_pd.shown_written = fo ? fo->written : 0;
+     HleCmdSwap *c = begin(HLE_OP_SWAP, sizeof(*c));
+     c->value = hle_fe_next_value();
+-    c->swap_id = ++g_pd.swap_ids;
++    const uint32_t c_id = c->swap_id = ++g_pd.swap_ids;
+     shown_part(fo, ax, ay, &c->src_w, &c->src_h);
+     g_pd.swaps++;
+     g_pd.epoch++;
+@@ -1448,6 +1462,7 @@ static void swap(void)
+     c->dump_off = HLE_SWAP_NO_DUMP;
+     hle_hitch_pb_swap(c->swap_id);          /* before the back end stamps its stages */
+     hle_fe_commit();
++    __atomic_store_n(&g_drawn_ids[c_id % ARRAY_SIZE(g_drawn_ids)], c_id, __ATOMIC_RELEASE);
+     const uint32_t pa = fo ? fo->d.pa : 0;
+     const uint32_t flipped = __atomic_exchange_n(&g_pd.flipped_pa, 0, __ATOMIC_ACQ_REL);
+     uint32_t head = g_pd.pend_head;
+diff --git a/hw/xbox/hle/pb/pbdraw.h b/hw/xbox/hle/pb/pbdraw.h
+index 1958255..69866b6 100644
+--- a/hw/xbox/hle/pb/pbdraw.h
++++ b/hw/xbox/hle/pb/pbdraw.h
+@@ -109,6 +109,11 @@ void hle_pbd_front_serve(void);
+ /* Any thread: nothing presented for a while (the title isn't flipping), so
+  * the display's memory is worth a look (hle_pbd_scanout). */
+ bool hle_pbd_scan_due(void);
++/* Whether the frame shown as swap_id is one drawn here (the latest 64), not
++ * memory put on screen as it is. Any thread. */
++bool hle_pbd_drawn(uint32_t swap_id);
++/* Frames drawn that wait for their flip. Any thread. */
++unsigned hle_pbd_waiting(void);
+ /* Decode thread: the frame on screen, if the CPU wrote its memory or the
+  * GPU drew into it since and the title doesn't flip, presented again (the
+  * NV2A scans the memory out: a loading prompt or screen drawn into the front
 diff --git a/hw/xbox/hle/vk/swapchain.c b/hw/xbox/hle/vk/swapchain.c
-index 398b7a0..3b85512 100644
+index 398b7a0..3c19794 100644
 --- a/hw/xbox/hle/vk/swapchain.c
 +++ b/hw/xbox/hle/vk/swapchain.c
-@@ -26,6 +26,12 @@
+@@ -26,9 +26,16 @@
   * strip batching (batch.c). The surface follows the window: a new
   * ANativeWindow (the activity's surface made again) gets a new surface and
   * swapchain, none drops them.
@@ -6428,7 +6632,11 @@ index 398b7a0..3b85512 100644
   */
  #include "hw/xbox/hle/base.h"
  #include "hw/xbox/hle/hle.h"
-@@ -37,10 +43,14 @@
++#include "hw/xbox/hle/pb/pbdraw.h"
+ #include "hw/xbox/hle/shader/glsl_compile.h"
+ #include "hw/xbox/hle/vk/back_int.h"
+ #include "hw/xbox/hle/vk/compat.h"
+@@ -37,10 +44,14 @@
  #include "hw/xbox/hle/vk/swapchain.h"
  
  #include <android/native_window.h>
@@ -6443,7 +6651,7 @@ index 398b7a0..3b85512 100644
  #define PS_RAMP 1024            /* a frame's share of the ramp buffer (768 used) */
  
  enum { P_BILINEAR, P_AREA, P_SGSR, P_FXAA, P_COUNT };
-@@ -49,7 +59,9 @@ typedef struct PsFrame {
+@@ -49,7 +60,9 @@ typedef struct PsFrame {
      VkCommandPool pool;
      VkCommandBuffer cb;
      VkSemaphore acquired;       /* its swapchain image is ready */
@@ -6454,7 +6662,7 @@ index 398b7a0..3b85512 100644
      uint64_t value;             /* its last submit's on the timeline */
      bool ramp_stale;            /* its share of the ramp buffer is behind */
  } PsFrame;
-@@ -104,6 +116,35 @@ static struct {
+@@ -104,6 +117,37 @@ static struct {
      uint64_t shown_key;
  } g_ps;
  
@@ -6485,12 +6693,14 @@ index 398b7a0..3b85512 100644
 +    float sx, sy;               /* the frame's half size in it */
 +    uint64_t serial;            /* the last frame drawn or left out */
 +    int64_t due_ns, last_ns;    /* the next frame's time, the last one's */
++    bool loaded;                /* atomic: a savestate was loaded, and nothing drawn since is shown yet */
++    int64_t loaded_ns;          /* its first frame came then */
 +} g_rec = { .mu = PTHREAD_MUTEX_INITIALIZER, .cv = PTHREAD_COND_INITIALIZER };
 +
  /* ---- shaders ---- */
  
  /* rect: x0, y0, x1, y1 in the window's clip space; rot: that space turned
-@@ -395,10 +436,10 @@ static bool init(void)
+@@ -395,10 +439,10 @@ static bool init(void)
      VkPipelineLayoutCreateInfo lci = {
          .sType = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO, .setLayoutCount = 1,
          .pSetLayouts = &g_ps.dsl, .pushConstantRangeCount = 1, .pPushConstantRanges = &pcr };
@@ -6504,7 +6714,7 @@ index 398b7a0..3b85512 100644
          .poolSizeCount = 2, .pPoolSizes = ps };
      VkBufferCreateInfo bci = { .sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO, .size = PS_FRAMES * PS_RAMP,
                                 .usage = VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT };
-@@ -427,19 +468,21 @@ static bool init(void)
+@@ -427,19 +471,21 @@ static bool init(void)
                                          .flags = VK_COMMAND_POOL_CREATE_TRANSIENT_BIT,
                                          .queueFamilyIndex = g_hvk.qfam };
          VkSemaphoreCreateInfo si = { .sType = VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO };
@@ -6529,7 +6739,7 @@ index 398b7a0..3b85512 100644
              return false;
          }
          f->ramp_stale = true;
-@@ -641,8 +684,19 @@ static void lose_window(void)
+@@ -641,8 +687,19 @@ static void lose_window(void)
      drop_window();
  }
  
@@ -6549,7 +6759,7 @@ index 398b7a0..3b85512 100644
      if (!g_ps.shown || !win || win != g_ps.win || g_ps.stale || !g_ps.sc || key != g_ps.shown_key ||
          (uint32_t)ANativeWindow_getWidth(win) != g_ps.wsize.width ||
          (uint32_t)ANativeWindow_getHeight(win) != g_ps.wsize.height || hle_disp_gamma_seq() != g_ps.ramp_gen) {
-@@ -865,6 +919,371 @@ static void log_path(unsigned p, bool fxaa, uint32_t vw, uint32_t vh)
+@@ -865,6 +922,387 @@ static void log_path(unsigned p, bool fxaa, uint32_t vw, uint32_t vh)
              p == P_AREA ? "averaged down" : p == P_SGSR ? "scaled up by SGSR" : "bilinear");
  }
  
@@ -6796,6 +7006,11 @@ index 398b7a0..3b85512 100644
 +    __atomic_store_n(&g_rec.ready, g_rec.win && g_rec.sc, __ATOMIC_RELEASE);
 +}
 +
++void hle_record_loaded(void)
++{
++    __atomic_store_n(&g_rec.loaded, true, __ATOMIC_RELEASE);
++}
++
 +bool hle_record_ready(void)
 +{
 +    return __atomic_load_n(&g_rec.ready, __ATOMIC_ACQUIRE);
@@ -6826,6 +7041,17 @@ index 398b7a0..3b85512 100644
 +        return false;
 +    }
 +    g_rec.serial = g_ps.serial;
++    if (__atomic_load_n(&g_rec.loaded, __ATOMIC_ACQUIRE)) {
++        /* What a savestate's load shows first is its memory again, in the
++         * console's own resolution: frames the recording had before the
++         * state (hle_pbd_waiting), and not always in their order. A title
++         * that has nothing else (it draws with the CPU) isn't waited for. */
++        g_rec.loaded_ns = g_rec.loaded_ns ? g_rec.loaded_ns : now;
++        if (!hle_pbd_drawn(g_ps.f.swap_id) && now - g_rec.loaded_ns < 700000000ll) {
++            return false;
++        }
++        __atomic_store_n(&g_rec.loaded, false, __ATOMIC_RELEASE);
++    }
 +    if (now < g_rec.due_ns - 8000000ll) {
 +        return false;                   /* over the video's frame rate */
 +    }
@@ -6921,7 +7147,7 @@ index 398b7a0..3b85512 100644
  void hle_present_end(float sx, float sy, bool fxaa, int upscale, bool average, uint64_t key)
  {
      g_ps.shown = false;
-@@ -926,23 +1345,9 @@ void hle_present_end(float sx, float sy, bool fxaa, int upscale, bool average, u
+@@ -926,23 +1364,9 @@ void hle_present_end(float sx, float sy, bool fxaa, int upscale, bool average, u
              VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT);
      rendering(cb, g_ps.view[g_ps.idx], iw, ih, true);
      if (g_ps.have) {
@@ -6946,7 +7172,7 @@ index 398b7a0..3b85512 100644
          quad(cb, f, 0, g_ps.pipe[p], src, pc, iw, ih);
          log_path(p, fxaa_done, (uint32_t)(vw + 0.5f), (uint32_t)(vh + 0.5f));
      }
-@@ -992,7 +1397,9 @@ void hle_present_end(float sx, float sy, bool fxaa, int upscale, bool average, u
+@@ -992,7 +1416,9 @@ void hle_present_end(float sx, float sy, bool fxaa, int upscale, bool average, u
      } else {
          hle_vk_check(r, "vkQueueSubmit2 (present)");
      }
@@ -6957,7 +7183,7 @@ index 398b7a0..3b85512 100644
          g_ps.using = false;
          hle_disp_use_end();
      }
-@@ -1009,6 +1416,15 @@ void hle_present_end(float sx, float sy, bool fxaa, int upscale, bool average, u
+@@ -1009,6 +1435,15 @@ void hle_present_end(float sx, float sy, bool fxaa, int upscale, bool average, u
          g_present_ns += hle_now_ns() - tp0;
          hle_vk_queue_unlock();
      }
@@ -6974,10 +7200,10 @@ index 398b7a0..3b85512 100644
          g_ps.shown = true;
          g_ps.shown_key = key;
 diff --git a/hw/xbox/hle/vk/swapchain.h b/hw/xbox/hle/vk/swapchain.h
-index c1c1c94..2925ed2 100644
+index c1c1c94..9e11fff 100644
 --- a/hw/xbox/hle/vk/swapchain.h
 +++ b/hw/xbox/hle/vk/swapchain.h
-@@ -37,4 +37,30 @@ bool hle_present_frame(uint32_t *w, uint32_t *h);
+@@ -37,4 +37,33 @@ bool hle_present_frame(uint32_t *w, uint32_t *h);
   * key: what hle_present_unchanged compares next. */
  void hle_present_end(float sx, float sy, bool fxaa, int upscale, bool average, uint64_t key);
  
@@ -7000,7 +7226,10 @@ index c1c1c94..2925ed2 100644
 +/* The same thread, inside a frame: the encoder's images made now, not with
 + * the first picture to go in (which then waits for them). */
 +void hle_record_prepare(void);
-+/* They are there; any thread. */
++/* A savestate was loaded: the recording waits for the first frame drawn
++ * since. Any thread. */
++void hle_record_loaded(void);
++/* They (the images prepared) are there; any thread. */
 +bool hle_record_ready(void);
 +/* The recording's size (false: none), and the frame's half size in it, as
 + * hle_present_end's: before that. */
@@ -7501,10 +7730,10 @@ index dfd48bd..5a4320a 100644
      hle_present_end(sx, sy, fxaa, upscale, g_dbg.average, key);
 diff --git a/native/app/record_jni.c b/native/app/record_jni.c
 new file mode 100644
-index 0000000..9d79cb9
+index 0000000..1b99086
 --- /dev/null
 +++ b/native/app/record_jni.c
-@@ -0,0 +1,163 @@
+@@ -0,0 +1,181 @@
 +/*
 + * hakuX native core, app front end — recording the game to a video
 + * (com.rfandango.haku_x.record.RecordCore): the encoder's surface to the
@@ -7515,7 +7744,9 @@ index 0000000..9d79cb9
 +#include "native/core/irq.h"
 +#include "native/core/record.h"
 +#include "native/kernel/kernel.h"
++#include "hw/xbox/hle/pb/pbdraw.h"
 +#include "hw/xbox/hle/vk/swapchain.h"
++#include "native/state/save.h"
 +
 +#include <android/native_window_jni.h>
 +#include <jni.h>
@@ -7553,6 +7784,22 @@ index 0000000..9d79cb9
 +FN(jboolean, ready)(JNIEnv *env, jclass cls)
 +{
 +    return hle_record_ready();
++}
++
++/* The frames that belong to the last savestate and weren't shown yet when it was made. */
++FN(jint, waiting)(JNIEnv *env, jclass cls)
++{
++    return (jint)nc_state_frames_waiting();
++}
++
++/* The game is about to end, stopped: the frames it was still to show are shown now, one by one. */
++FN(void, showWaiting)(JNIEnv *env, jclass cls)
++{
++    for (unsigned i = 0; i < 4 && hle_pbd_waiting(); i++) {
++        hle_pb_flipped(0);
++        const struct timespec ts = {0, 40000000};       /* the window's thread takes it */
++        nanosleep(&ts, NULL);
++    }
 +}
 +
 +/* The game waits (for a recording that goes on after a savestate's load), or no more. */
@@ -9654,7 +9901,7 @@ index c013db3..a1254b8 100644
      } else {
          d->next_frame_time_us = start_us;
 diff --git a/native/dev/apu/out.c b/native/dev/apu/out.c
-index a7c29f4..556a9b5 100644
+index a7c29f4..72296bf 100644
 --- a/native/dev/apu/out.c
 +++ b/native/dev/apu/out.c
 @@ -11,6 +11,8 @@
@@ -9666,7 +9913,34 @@ index a7c29f4..556a9b5 100644
  
  #include <aaudio/AAudio.h>
  
-@@ -59,6 +61,23 @@ static int pop(uint8_t *out, int bytes)
+@@ -47,6 +49,26 @@ void apu_out_push(const void *frame, int bytes)
+     apu_st_rel(&g_out.head, head + (uint64_t)bytes);
+ }
+ 
++int nc_audio_waiting(void *out, int max)
++{
++    const uint64_t tail = apu_ld_acq(&g_out.tail);
++    const int n = g_out.cap ? (int)MIN((uint64_t)max, apu_ld_acq(&g_out.head) - tail) & ~(OUT_FRAME_BYTES - 1) : 0;
++    for (int i = 0; i < n; i++) {
++        ((uint8_t *)out)[i] = g_out.buf[(tail + (uint64_t)i) % g_out.cap];
++    }
++    return n;
++}
++
++void nc_audio_put_back(const void *sound, int bytes)
++{
++    /* paused: nobody reads or writes; what the boot made goes. Room is left
++     * for the frame thread's next (1024 bytes). */
++    if (g_out.cap && bytes > 0 && (uint32_t)bytes + 1024 <= g_out.cap) {
++        apu_st_rel(&g_out.tail, apu_ld_acq(&g_out.head));
++        apu_out_push(sound, bytes);
++    }
++}
++
+ static int pop(uint8_t *out, int bytes)
+ {
+     const uint64_t tail = g_out.tail;
+@@ -59,6 +81,23 @@ static int pop(uint8_t *out, int bytes)
      return n;
  }
  
@@ -9690,7 +9964,7 @@ index a7c29f4..556a9b5 100644
  void apu_out_stats(uint32_t *callbacks, uint32_t *short_callbacks)
  {
      *callbacks = apu_xchg(&g_out.callbacks, 0);
-@@ -76,12 +95,18 @@ static void fill(uint8_t *stream, int bytes)
+@@ -76,12 +115,18 @@ static void fill(uint8_t *stream, int bytes)
          memset(stream, 0, (size_t)bytes);
          return;
      }
@@ -9711,7 +9985,7 @@ index a7c29f4..556a9b5 100644
  }
  
 diff --git a/native/dev/dev.h b/native/dev/dev.h
-index 2c03704..3c3115c 100644
+index 2c03704..f80ec40 100644
 --- a/native/dev/dev.h
 +++ b/native/dev/dev.h
 @@ -21,6 +21,8 @@ void nc_dev_nv2a_refresh(unsigned hz);
@@ -9723,6 +9997,17 @@ index 2c03704..3c3115c 100644
  /* A vsync of the panel the frames are shown on (host monotonic ns, the
   * Choreographer's frame time): the vblank locks to the panel's. */
  void nc_dev_nv2a_display_vsync(uint64_t ns);
+@@ -43,6 +45,10 @@ void nc_dev_apu_spin_wait(const uint32_t *word);
+  * hle_host_guest_hold), the APU playing on: its sample counter goes on
+  * with it. */
+ void nc_dev_apu_time_held(uint64_t ns);
++/* The sound made and not heard yet (48 kHz stereo; how many bytes), and such
++ * put back in place of what there is. The emulation paused. */
++int nc_audio_waiting(void *out, int max);
++void nc_audio_put_back(const void *sound, int bytes);
+ /* aci.c: the AC'97 audio codec interface (0xFEC00000, IRQ 6). */
+ void nc_dev_aci_init(struct NcVm *vm);
+ /* nvnet.c: the Ethernet controller (0xFEF00000, IRQ 4) and its link state for
 diff --git a/native/dev/nv2a.c b/native/dev/nv2a.c
 index a1c3a46..504981d 100644
 --- a/native/dev/nv2a.c
@@ -9858,10 +10143,10 @@ index 68d2c9f..8a4258f 100644
  /* The guest's CPU in a kernel entry: blocks while the emulation is paused,
   * its time (kernel and RDTSC) and the hitch monitor stopped meanwhile. */
 diff --git a/native/state/save.c b/native/state/save.c
-index 5456c33..5781872 100644
+index 5456c33..dbe6ef4 100644
 --- a/native/state/save.c
 +++ b/native/state/save.c
-@@ -17,6 +17,7 @@
+@@ -17,9 +17,12 @@
  #include "native/state/sections.h"
  #include "native/core/core.h"
  #include "native/core/irq.h"
@@ -9869,7 +10154,76 @@ index 5456c33..5781872 100644
  #include "hw/xbox/hle/host.h"
  #include "hw/xbox/hle/pb/pbmode.h"
  #include "hw/xbox/hle/pb/pbstate.h"
-@@ -206,6 +207,14 @@ void nc_state_cpu_work(NcKernel *k, const NcFrame *f, bool idle)
++#include "hw/xbox/hle/vk/swapchain.h"
++#include "native/dev/dev.h"
+ 
+ #include <pthread.h>
+ #include <stdio.h>
+@@ -151,6 +154,47 @@ static void init_req(void)
+     pthread_condattr_destroy(&attr);
+ }
+ 
++/* Frames drawn that the last state's game was still to flip to. */
++static unsigned g_waiting;
++
++unsigned nc_state_frames_waiting(void)
++{
++    return g_waiting;
++}
++
++/* The sound made and not heard yet, beside the state: without it a load
++ * begins with a moment of silence. A file of its own, since a state with a
++ * section other builds don't know couldn't be loaded there. */
++static FILE *sound_file(const char *path, const char *mode)
++{
++    char p[sizeof(g_path) + 8];
++    snprintf(p, sizeof(p), "%s.snd", path);
++    return fopen(p, mode);
++}
++
++static void sound_save(const char *path)
++{
++    static uint8_t buf[65536];
++    const int n = nc_audio_waiting(buf, sizeof(buf));
++    FILE *f = sound_file(path, "wb");
++    if (f) {
++        const bool ok = fwrite(buf, 1, (size_t)n, f) == (size_t)n;
++        if (fclose(f) != 0 || !ok) {
++            nc_log("hakuX-native-state", "the sound still to be heard was not kept");
++        }
++    }
++}
++
++static void sound_load(const char *path)
++{
++    static uint8_t buf[65536];
++    FILE *f = sound_file(path, "rb");
++    if (f) {
++        nc_audio_put_back(buf, (int)fread(buf, 1, sizeof(buf), f));
++        fclose(f);
++    }
++}
++
+ static const char *capture(NcKernel *k, const NcFrame *f, bool idle)
+ {
+     const uint64_t t0 = mono_ns();
+@@ -163,6 +207,7 @@ static const char *capture(NcKernel *k, const NcFrame *f, bool idle)
+     if (err) {
+         return err;
+     }
++    g_waiting = hle_pbd_waiting();
+     nc_kstate_capture_frame(k, f, idle);
+     NcStateInfo info;
+     memset(&info, 0, sizeof(info));
+@@ -178,6 +223,7 @@ static const char *capture(NcKernel *k, const NcFrame *f, bool idle)
+     err = nc_state_write(g_req.path, &info, k_sections, NSECTIONS);
+     if (!err) {
+         nc_cache_gc(g_req.path);            /* the copies only replaced states used */
++        sound_save(g_req.path);
+     }
+     struct stat st;
+     nc_log("hakuX-native-state", "save %s: %s (devices and I/O %.0f ms, written in %.0f ms, %.1f MiB, %s)", g_req.path,
+@@ -206,6 +252,14 @@ void nc_state_cpu_work(NcKernel *k, const NcFrame *f, bool idle)
      pthread_mutex_unlock(&g_req.mu);
  }
  
@@ -9884,16 +10238,16 @@ index 5456c33..5781872 100644
  const char *nc_state_save(const char *path)
  {
      if (!g_core) {
-@@ -220,7 +229,7 @@ const char *nc_state_save(const char *path)
+@@ -220,7 +274,7 @@ const char *nc_state_save(const char *path)
      /* the frame before the next flip: the decoder stops at its stall, the
       * guest runs on to its next kernel entry (paused meanwhile: for that) */
      if (was_paused) {
 -        nc_pause_set(false);
-+        pause_all(false);           /* what it still draws and plays is in a recording, too */
++        nc_pause_set(false);        /* a recording's clock stands: the sound does (the menu stopped it), what is drawn is put in */
      }
      bool parked = hle_pb_park(true, 500000000ull);
      if (!parked) {
-@@ -238,7 +247,7 @@ const char *nc_state_save(const char *path)
+@@ -238,7 +292,7 @@ const char *nc_state_save(const char *path)
          g_req.done = false;
          g_req.result = NULL;
          pthread_mutex_unlock(&g_req.mu);
@@ -9902,7 +10256,7 @@ index 5456c33..5781872 100644
          nc_pause_kick();
          struct timespec ts;
          clock_gettime(CLOCK_MONOTONIC, &ts);
-@@ -257,7 +266,7 @@ const char *nc_state_save(const char *path)
+@@ -257,7 +311,7 @@ const char *nc_state_save(const char *path)
          pthread_mutex_unlock(&g_req.mu);
      }
      hle_pb_unpark();
@@ -9911,7 +10265,16 @@ index 5456c33..5781872 100644
      nc_log("hakuX-native-state", "save: %s in %.0f ms", result ? result : "saved", (mono_ns() - t0) / 1e6);
      return result;
  }
-@@ -334,7 +343,7 @@ const char *nc_state_load(const char *path)
+@@ -326,6 +380,8 @@ const char *nc_state_load(const char *path)
+     const char *err = nc_state_read(path, &info, k_sections, NSECTIONS);
+     if (!err) {
+         hle_host_mem_set_dirty(0, k->vm->ram_size);     /* every page new to the GPU */
++        sound_load(path);
++        hle_record_loaded();
+         nc_kernel_clock_arm(k);
+         nc_kernel_set_hd_key(k);                        /* a state from before it was set */
+         /* The decoder looks at its registers again: what woke it in the run
+@@ -334,7 +390,7 @@ const char *nc_state_load(const char *path)
           * for the GPU). */
          hle_pb_kick();
      }
@@ -9920,6 +10283,21 @@ index 5456c33..5781872 100644
      nc_log("hakuX-native-state", "load %s: %s in %.0f ms (made by %s %s, guest time %.1f s)", path, err ? err : "done",
             (mono_ns() - t0) / 1e6, info.core_version, info.core_git, info.guest_ns / 1e9);
      return err;
+diff --git a/native/state/save.h b/native/state/save.h
+index 44501c4..d99f41e 100644
+--- a/native/state/save.h
++++ b/native/state/save.h
+@@ -32,6 +32,10 @@ const char *nc_state_load(const char *path);
+  * not (another game or disc, a section this core can't read). */
+ const char *nc_state_compat(const char *path);
+ 
++/* The last save's frames that were drawn and still waited for their flip: the
++ * next ones shown if the game goes on, whatever the player does. */
++unsigned nc_state_frames_waiting(void);
++
+ /* The state file being saved or loaded (its folder holds the game's blob
+  * store, cache.c). */
+ const char *nc_state_path(void);
 diff --git a/tests/hle/CMakeLists.txt b/tests/hle/CMakeLists.txt
 index d58451f..84f40de 100644
 --- a/tests/hle/CMakeLists.txt

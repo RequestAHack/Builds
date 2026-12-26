@@ -62,6 +62,18 @@ for n, f in sorted(files.items()):
     pts = [float(x) for x in out('ffprobe', '-v', 'error', '-select_streams', 'v', '-show_entries', 'frame=pts_time', '-of', 'csv=p=0', f).decode().replace(',', ' ').split()]
     w = out('ffmpeg', '-v', 'error', '-i', f, '-map', '0:v', '-fps_mode', 'passthrough', '-vf', 'scale=16:16', '-pix_fmt', 'gray', '-f', 'rawvideo', '-')
     flash = starts(pts, [sum(w[i * 256:i * 256 + 256]) > 200 * 256 for i in range(len(w) // 256)])
+    if n.startswith('rewind'):                  # each picture's grey is its number (standin.c): none missing, none again, none late
+        mean = [sum(w[i * 256:i * 256 + 256]) / 256 for i in range(len(w) // 256)]
+        no = [None if m > 150 else round((m - 30) / 5) for m in mean]
+        steps = [(round(pts[i + 1], 3), (no[i + 1] - no[i] + 8) % 16 - 8) for i in range(len(no) - 1) if None not in (no[i], no[i + 1])]
+        usual = 1 if n == 'rewind_60' else 2
+        odd = [s for s in steps if s[1] != usual]
+        gaps = [round((y - x) * 1000) for x, y in zip(pts, pts[1:])]
+        line += f"; pictures not in step {odd}, longest wait {max(gaps)} ms"
+        if any(s < 0 or s > usual + 2 for _, s in odd) or len(odd) > 25:
+            bad.append(f'{n}: its pictures jump')
+        if max(gaps) > 60:
+            bad.append(f'{n}: it hitches')
     if not (0.7 < length < 20 if live else 6.4 < length < 8.2):
         bad.append(f'{n}: {length} s long')
     if pts != sorted(pts) or max(y - x for x, y in zip(pts, pts[1:])) > 0.5:

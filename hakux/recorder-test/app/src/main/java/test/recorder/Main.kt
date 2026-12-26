@@ -19,6 +19,7 @@ import java.io.File
 class Main : Activity() {
   private external fun pauseGame(on: Boolean)
   private external fun useVulkan(on: Boolean)
+  private external fun useQueue(on: Boolean)
   private external fun saveGame(): Long
   private external fun loadGame(at: Long)
 
@@ -61,8 +62,10 @@ class Main : Activity() {
     o.voice = false
     o.sound = true
     useVulkan(true)
+    useQueue(true)
     rewind("rewind", o.apply { height = 480; fps = 30 })
     rewind("rewind_60", o.apply { fps = 60; encoder = h264 })
+    useQueue(false)
     o.fps = 30
     live("live", 1935, "k", o, save = true)
     live("again", 1936, "k", o, save = false)
@@ -98,7 +101,7 @@ class Main : Activity() {
 
       fun load(s: Pair<Long, RecordSession>) {
         pauseGame(true)
-        val left = r.goBack(s.second, name)!!
+        val left = r.goBack(s.second, name, ends = true)!!
         loadGame(s.first)
         RecordCore.hold(true)
         r = GameRecorder.resume(this, o, left)
