@@ -696,6 +696,73 @@ script.textContent = "(" + function () {
       window.dispatchEvent(new Event("resize"));
     }
   });
+  // ---- the game's own saves: the engine shows all quests' in one list. Here each quest has its
+  // own: the others' files wait in a folder beside it, and come back when their quest is opened.
+  const SAVES = "/local/saves", WAITING = "/local/questpad-saves";
+  const questOf = path => (/quests\/[a-z0-9]+\/[0-9]+/.exec(path) || /\/questpad\/.+\.qst/i.exec(path) || /[^\0]+\.qst/i.exec(path) || [""])[0];
+  /** The quest a save is of: its path stands near the start of the file, which is packed. */
+  function questOfSave(file) {
+    if (String.fromCharCode(...file.subarray(0, 4)) !== "slh!") return "";
+    const out = new Uint8Array(4078 + 4200);
+    let n = 4078;
+    for (let p = 4; p < file.length - 1 && n < out.length - 160;) {
+      const fl = file[p++];
+      for (let k = 0; k < 8 && p < file.length - 1; k++) {
+        if (fl >> k & 1) { out[n++] = file[p++]; continue; }
+        const at = file[p] | (file[p + 1] & 0xf0) << 4, len = (file[p + 1] & 15) + 3, back = (n - at & 4095) || 4096;
+        p += 2;
+        for (let j = 0; j < len; j++, n++) out[n] = out[n - back];
+      }
+    }
+    const text = String.fromCharCode(...out.subarray(4078, n)), path = /[ -~]*\.qst/i.exec(text);
+    return path ? questOf(path[0]) : "";
+  }
+  async function ownSaves(mine) {
+    const there = d => { try { return FS.isDir(FS.stat(d).mode); } catch { return false; } };
+    /** A folder's saves, as the engine's own list orders them. */
+    const names = d => {
+      const all = FS.readdir(d).filter(n => /\.sav$/i.test(n)).sort();
+      let order = [];
+      try { order = FS.readFile(d + "/order.txt", { encoding: "utf8" }).split(/\r?\n/).filter(n => all.includes(n)); } catch { /* none yet */ }
+      return [...new Set([...order, ...all])];
+    };
+    const list = (d, l) => FS.writeFile(d + "/order.txt", l.map(n => n + "\n").join(""));
+    if (!there(SAVES)) FS.mkdirTree(SAVES);
+    const here = names(SAVES), stay = [], away = new Map();
+    if (here.length && !localStorage.getItem("questpad-saves-kept")) { // once: as they were before
+      await inStates("readwrite", o => o.put({ at: Date.now(), files: here.map(n => [n, FS.readFile(SAVES + "/" + n)]) }, ["saves", "before"]));
+      localStorage.setItem("questpad-saves-kept", "1");
+    }
+    for (const n of here) {
+      const of = mine ? questOfSave(FS.readFile(SAVES + "/" + n)) : "";
+      if (!of || of === mine) stay.push(n); // one that can't be told stays in sight, with every quest
+      else away.set(of, [...(away.get(of) || []), n]);
+    }
+    const move = (from, to, l) => {
+      const had = there(to) ? names(to) : (FS.mkdirTree(to), []);
+      for (const n of l) {
+        let as = n;
+        for (let i = 2; had.includes(as); i++) as = n.replace(/\.sav$/i, "-" + i + ".sav");
+        FS.writeFile(to + "/" + as, FS.readFile(from + "/" + n));
+        FS.unlink(from + "/" + n);
+        had.push(as);
+      }
+      return had;
+    };
+    for (const [of, l] of away) list(WAITING + "/" + encodeURIComponent(of), move(SAVES, WAITING + "/" + encodeURIComponent(of), l));
+    let back = 0, all = stay;
+    list(SAVES, all);
+    for (const f of there(WAITING) ? FS.readdir(WAITING).filter(n => n[0] !== ".") : []) {
+      if (mine && decodeURIComponent(f) !== mine) continue;
+      const l = names(WAITING + "/" + f);
+      if (!l.length) continue;
+      back += l.length;
+      list(SAVES, all = move(WAITING + "/" + f, SAVES, l));
+      list(WAITING + "/" + f, []);
+    }
+    if (away.size || back) await new Promise((yes, no) => FS.syncfs(false, e => e ? no(e) : yes()));
+    console.log("questpad: saves of " + (mine || "all quests") + ": " + all.length + ", put aside " + (here.length - stay.length) + ", brought back " + back);
+  }
   // The page mounts its saves before it opens a quest: add the file right then.
   let zc;
   Object.defineProperty(window, "ZC", {
@@ -712,6 +779,7 @@ script.textContent = "(" + function () {
           console.log("questpad: wrote " + q.name + " " + q.bytes.length);
           sayWays(q.bytes);
         }
+        try { await ownSaves(q ? "/questpad/" + q.name : questOf(new URLSearchParams(location.search).get("open") || "")); } catch (e) { console.warn("questpad: saves: " + e); }
         watchSpeakers();
         startWorker().catch(e => console.error("questpad: " + e));
         return r;
