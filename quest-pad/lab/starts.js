@@ -13,15 +13,15 @@ const look = () => {
 (async () => {
   const f = document => 0;
   const g = await open("https://web.zquestclassic.com/play/?open=/questpad/t.qst", "t.qst");
-  for (let n = 0; n < 5; n++) {
+  for (let n = 0; n < 6; n++) {
     if (n) { await g.p.reload({ waitUntil: "domcontentloaded" }); await g.again(); }
     for (let i = 0; i < 90; i++) { await g.p.waitForTimeout(500); if (await g.p.evaluate(() => { try { return Asyncify.currData && Object.keys(PThread.pthreads).length > 1; } catch { return false; } }).catch(() => 0)) break; }
     const say = async w => { const r = await g.p.evaluate(look); for (const k in r) console.log("LAB", n, w, k, r[k]); };
     await g.p.waitForTimeout(4000); await say("early");
     await play(g); await say("play");
     if (!n) await g.shot("play");
+    await g.p.evaluate(() => questpadLab.pause(true)); await g.p.waitForTimeout(400);
     const r = await g.p.evaluate(async () => {
-      questpadLab.pause(true); await new Promise(r => setTimeout(r, 0)).catch(() => 0);
       const s = await questpadLab.takeState(); questpadLab.pause(false);
       return { head: { ...s.head, pages: s.head.pages.length }, runs: window.questpadRuns };
     }).catch(e => String(e));
