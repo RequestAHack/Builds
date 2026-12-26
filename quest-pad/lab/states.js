@@ -2,7 +2,7 @@ const { open, play } = require("./lab.js");
 const step = async (g, name, f, arg) => { const t = Date.now(); const r = await g.p.evaluate(f, arg).catch(e => "FAILED " + String(e).slice(0, 200)); console.log("LAB", name, Date.now() - t + "ms", JSON.stringify(r)); return r; };
 const pause = (g, on) => g.p.evaluate(o => questpadLab.pause(o), on);
 const save = (g, slot) => step(g, "save " + slot, async slot => {
-  const s = await questpadLab.takeState(); (window.st ||= {})[slot] = s; return [s.head.pages.length * 65536 / 1e6 + " MB", s.head.size, s.head.textures, s.head.threads, s.head.sp, s.head.sleep, String(s.head.places)];
+  const s = await questpadLab.takeState(); (window.st ||= {})[slot] = s; return [s.head.pages.length * 65536 / 1e6 + " MB", s.head.size, s.head.textures, s.head.threads, s.head.sp, s.head.sleep];
 }, slot);
 const load = (g, slot) => step(g, "load " + slot, async slot => { await questpadLab.putState(st[slot]); return "ok textures " + GL.textures.length; }, slot);
 (async () => {
@@ -10,8 +10,6 @@ const load = (g, slot) => step(g, "load " + slot, async slot => { await questpad
   let g = await open(url, "t.qst");
   setInterval(() => g.p.evaluate(() => 1).then(() => 0), 60000).unref();
   await play(g);
-  console.log("LAB clock calls by worker", await g.p.evaluate(async () => { const a = Array.from(questpadLab.gate.slice(64, 82)); await new Promise(r => setTimeout(r, 1000)); return String(Array.from(questpadLab.gate.slice(64, 82)).map((v, i) => v - a[i])); }));
-  console.log("LAB threads", await g.p.evaluate(() => String(questpadLab.threadBlocks())));
   await pause(g, true); await g.p.waitForTimeout(300); await save(g, 1); await pause(g, false); await g.shot("saved1");
   await g.key("ArrowRight", 1500); await g.p.waitForTimeout(500); await g.shot("moved");
   await pause(g, true); await g.p.waitForTimeout(300); await save(g, 2); await load(g, 1); await pause(g, false); await g.p.waitForTimeout(700); await g.shot("loaded1");

@@ -50,62 +50,68 @@ script.textContent = "(" + function () {
   }
   // ---- save states: all of the engine's memory, taken and put back while everything stands still
   const PAGE = 65536;
-  // The engine's own threads look at the clock on every round. There they are
-  // held while the gate is shut, each telling (as a number) where in its code it stands.
-  const gate = window.crossOriginIsolated ? new Int32Array(new SharedArrayBuffer(4 * 256)) : null; // 0: shut; then hits, place per worker
-  let workers = 0;
-  new BroadcastChannel("qp-lab").onmessage = e => console.log("questpad LAB " + e.data);
-  { // LAB: where the main thread is when it doesn't come back
-    const now = performance.now.bind(performance); let tick = now(), said = 0;
-    window.setInterval(() => { tick = now(); }, 50);
-    performance.now = () => { const t = now(); if (t - tick > 4000 && said++ < 2) console.log("LAB main stuck: " + new Error().stack.split("\n").map(l => l.split("@")[0]).slice(0, 26).join(" < ")); return t; };
-  }
+  // The engine's timer threads sleep the way the game does, on their page's timers: there they
+  // are stopped while the gate is shut, each telling where its sleep is kept. The other
+  // threads only wait to be woken, which nobody does while the game stands still.
+  const SLOTS = 8, SLEEPING = 0, PARKED = 1, DATA = 2, STACK = 3, NEW_DATA = 4, NEW_STACK = 5; // one worker's
+  const gate = window.crossOriginIsolated ? new Int32Array(new SharedArrayBuffer(4 * SLOTS * 65)) : null; // 0: shut
+  const workers = [];
   if (gate) {
     const Plain = window.Worker, prefix = "(" + function () {
-      let gate, me;
-      const lab = new BroadcastChannel("qp-lab"), wait = Atomics.wait;
-      self.addEventListener("error", e => lab.postMessage("worker " + me + " died: " + (e.error && e.error.stack || e.message).split("\n").map(l => l.split("@")[0]).slice(0, 14).join(" < ")));
-      setTimeout(() => lab.postMessage("worker " + me + " here " + typeof gate + " now hooked " + (performance.now.toString().length > 60)), 0);
+      let gate, at;
       self.addEventListener("message", e => {
         if (!e.data || !e.data.questpadGate) return;
-        gate = e.data.questpadGate; me = e.data.me;
+        gate = e.data.questpadGate; at = e.data.at;
         e.stopImmediatePropagation();
       });
-      const now = performance.now.bind(performance);
-      let n = 0; const seen = {};
-      performance.now = () => {
-        if (gate) { Atomics.add(gate, 64 + me, 1); if (++n < 4000) { const w = new Error().stack.split("\n").map(l => l.split("@")[0]).filter(l => !/performance|now|^$/i.test(l)).slice(0, 7).join(" < "); if (!seen[w]) { seen[w] = 1; lab.postMessage("worker " + me + ": " + w); } } }
-        if (gate && Atomics.load(gate, 0)) {
-          let h = 7;
-          const at = new Error().stack.replace(/^.*?wasm/s, "");
-          for (let i = 0; i < at.length; i++) h = h * 31 + at.charCodeAt(i) | 0;
-          Atomics.store(gate, me, h || 1);
-          while (Atomics.load(gate, 0)) Atomics.wait(gate, 0, 1, 1000);
-          Atomics.store(gate, me, 0);
-        }
-        return now();
+      const start = self.setTimeout.bind(self);
+      self.setTimeout = (f, ...rest) => {
+        if (typeof f !== "function" || !gate) return start(f, ...rest);
+        Atomics.add(gate, at, 1);
+        return start((...a) => {
+          if (Atomics.load(gate, 0)) {
+            Atomics.store(gate, at + 2, Asyncify.currData || 0);
+            Atomics.store(gate, at + 3, stackSave());
+            Atomics.store(gate, at + 1, 1);
+            while (Atomics.load(gate, 0)) Atomics.wait(gate, 0, 1, 1000);
+            const data = Atomics.exchange(gate, at + 4, 0), stack = Atomics.exchange(gate, at + 5, 0);
+            if (data) { Asyncify.currData = data; stackRestore(stack); }
+            Atomics.store(gate, at + 1, 0);
+          }
+          Atomics.sub(gate, at, 1);
+          f(...a);
+        }, ...rest);
       };
     } + ")();";
     window.Worker = class extends Plain {
       constructor(url, opts) {
         if (!opts || !/^em-pthread/.test(opts.name || "")) return new Plain(url, opts);
-        const code = prefix + (opts.type === "module" ? "await import(" : "importScripts(") + JSON.stringify(new URL(url, location.href).href) + ");";
-        super(URL.createObjectURL(new Blob([code], { type: "text/javascript" })), opts);
-        this.postMessage({ questpadGate: gate, me: ++workers });
+        super(URL.createObjectURL(new Blob([prefix + "importScripts(" + JSON.stringify(new URL(url, location.href).href) + ");"], { type: "text/javascript" })), opts);
+        workers.push(this);
+        this.questpadAt = workers.length * SLOTS;
+        this.postMessage({ questpadGate: gate, at: this.questpadAt });
+      }
+      postMessage(m, ...rest) {
+        if (m && m.cmd === "run") console.log("questpad LAB thread " + m.pthread_ptr + " started by " + new Error().stack.split("\n").map(l => l.split("@")[0]).filter(l => /wasm/.test(l)).slice(0, 12).join(" < "));
+        return super.postMessage(m, ...rest);
       }
     };
   }
   const sleep = ms => new Promise(r => nativeTimeout(r, ms));
-  const openGate = () => { Atomics.store(gate, 0, 0); Atomics.notify(gate, 0); };
-  /** Where the engine's threads stand, by worker; the ones asleep inside the engine say 0. */
+  const openGate = () => {
+    Atomics.store(gate, 0, 0);
+    Atomics.notify(gate, 0);
+  };
+  /** The threads: [record, end of its stack, where its sleep is kept, stack pointer], the last two 0 for those that wait. */
   async function shutGate() {
     Atomics.store(gate, 0, 1);
-    await sleep(60);
-    return Array.from(gate.slice(1, workers + 1));
+    for (let i = 0; i < 200 && workers.some(w => gate[w.questpadAt + SLEEPING] && !gate[w.questpadAt + PARKED]); i++) await sleep(5);
+    const u32 = new Uint32Array(Module.wasmMemory.buffer);
+    return Object.entries(PThread.pthreads).map(([ptr, w]) => {
+      const at = w.questpadAt, parked = gate[at + PARKED];
+      return [+ptr, u32[(+ptr + 48) >> 2], parked ? gate[at + DATA] : 0, parked ? gate[at + STACK] : 0];
+    }).sort((a, b) => a[0] - b[0]);
   }
-  /** The memory of each thread's own: its record, locals and stack. A running thread's isn't to be touched. */
-  const threadBlocks = () => Object.keys(PThread.pthreads).map(Number).sort((a, b) => a - b).map(at =>
-    [at, new Uint32Array(Module.wasmMemory.buffer)[(at + 48) >> 2]]);
   /** Paused, and the game itself asleep between two steps. */
   async function still() {
     for (let i = 0; i < 60; i++) {
@@ -116,39 +122,39 @@ script.textContent = "(" + function () {
   }
   async function takeState() {
     await still();
-    const places = await shutGate();
-    try { return copyState(places); } finally { openGate(); }
+    const threads = await shutGate();
+    try { return copyState(threads); } finally { openGate(); }
   }
-  function copyState(places) {
+  function copyState(threads) {
     const mem = new Uint8Array(Module.wasmMemory.buffer), words = new Float64Array(mem.buffer, 0, mem.length >> 3), pages = [];
+    const last = new BigUint64Array(mem.buffer, 0, mem.length >> 3);
     for (let p = 0; p < mem.length / PAGE; p++) {
-      for (let i = p * PAGE / 8, e = i + PAGE / 8; i < e; i++) if (words[i] !== 0) { pages.push(p); break; }
+      for (let i = p * PAGE / 8, e = i + PAGE / 8; i < e; i++) if (words[i] !== 0 || last[i] !== 0n) { pages.push(p); break; }
     }
     const data = new Uint8Array(pages.length * PAGE);
     pages.forEach((p, i) => data.set(mem.subarray(p * PAGE, (p + 1) * PAGE), i * PAGE));
-    return { head: { size: mem.length, sp: stackSave(), sleep: Asyncify.currData, threads: threadBlocks(), places, textures: GL.textures.length, pages }, data };
+    return { head: { size: mem.length, sp: stackSave(), sleep: Asyncify.currData, threads, textures: GL.textures.length, pages }, data };
   }
   async function putState({ head, data }) {
     await still();
-    const have = threadBlocks();
-    if (String(have) !== String(head.threads)) throw new Error("threads " + have + " / " + head.threads);
-    let places;
-    for (let i = 0; ; i++) {
-      places = await shutGate();
-      if (String(places) === String(head.places)) break;
-      openGate();
-      if (i === 40) throw new Error("places " + places + " / " + head.places);
-      await sleep(3 + i % 7);
-    }
-    try { writeState(head, data, have); } finally { openGate(); }
-    return places;
+    const have = await shutGate(), kind = t => t.map(x => [x[0], x[1], !!x[2]]).join();
+    try {
+      if (kind(have) !== kind(head.threads)) throw new Error("threads " + kind(have) + " / " + kind(head.threads));
+      writeState(head, data, have);
+      for (const [ptr, , sleeping, stack] of head.threads) {
+        if (!sleeping) continue;
+        const at = PThread.pthreads[ptr].questpadAt;
+        gate[at + NEW_DATA] = sleeping;
+        gate[at + NEW_STACK] = stack;
+      }
+    } finally { openGate(); }
   }
   function writeState(head, data, have) {
     if (Module.wasmMemory.buffer.byteLength < head.size) Module.wasmMemory.grow((head.size - Module.wasmMemory.buffer.byteLength) / PAGE);
     const mem = new Uint8Array(Module.wasmMemory.buffer), where = new Map(head.pages.map((p, i) => [p, i]));
-    // in stretches between the threads' own blocks
+    // a waiting thread's own record and stack stay as they are, in use
     let from = 0;
-    for (const [low, high] of [...have, [mem.length, mem.length]]) {
+    for (const [low, high] of [...have.filter(t => !t[2]), [mem.length, mem.length]]) {
       for (let at = from; at < low;) {
         const p = Math.floor(at / PAGE), end = Math.min(low, (p + 1) * PAGE), i = where.get(p);
         if (i === undefined) mem.fill(0, at, end);
@@ -160,7 +166,7 @@ script.textContent = "(" + function () {
     stackRestore(head.sp);
     Asyncify.currData = head.sleep;
   }
-  window.questpadLab = { gate, workers: () => workers, takeState, putState, threadBlocks, pause: on => pause(on) };
+  window.questpadLab = { takeState, putState, pause: on => pause(on) };
 
   /** Sound may start only once the player has done something: the pad's buttons count. */
   let soundSaid = "";
