@@ -26,9 +26,11 @@ if not re.search(r'again: states \[.*LIVE, AGAIN, LIVE\]', log):
     bad.append('a lost connection not made again')
 files = {re.sub(r' \d{4}-.*', '', os.path.basename(f)): f for f in glob.glob(folder + '/**/*.mp4', recursive=True)}
 print('recorded:', names)
+if glob.glob(folder + '/**/.pending*', recursive=True) or "couldn't be joined" in log:
+    bad.append('pieces left over')
 if 'FAILED' in log or 'DONE' not in log or 'none: saved false' not in log:
     bad.append('the run itself')
-if len(names) < 11 or set(names) - set(files):
+if len(names) < 13 or set(names) - set(files):
     bad.append(f'videos missing: {set(names) - set(files)}')
 files.update({os.path.basename(f)[:-4]: f for f in glob.glob('live*.flv') + glob.glob('again*.flv')})
 for n, f in sorted(files.items()):

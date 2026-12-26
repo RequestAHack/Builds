@@ -6,7 +6,10 @@ import android.util.Log
 import com.rfandango.haku_x.record.GameRecorder
 import com.rfandango.haku_x.record.LiveOptions
 import com.rfandango.haku_x.record.LiveService
+import com.rfandango.haku_x.record.RecordCore
 import com.rfandango.haku_x.record.RecordOptions
+import com.rfandango.haku_x.record.RecordSession
+import com.rfandango.haku_x.record.VideoJoiner
 import com.rfandango.haku_x.record.VideoCompression
 import com.rfandango.haku_x.record.VideoEncoder
 import com.rfandango.haku_x.record.VoiceTune
@@ -15,6 +18,8 @@ import com.rfandango.haku_x.record.VoiceTune
 class Main : Activity() {
   private external fun pauseGame(on: Boolean)
   private external fun useVulkan(on: Boolean)
+  private external fun saveGame(): Long
+  private external fun loadGame(at: Long)
 
   override fun onCreate(b: Bundle?) {
     super.onCreate(b)
@@ -55,6 +60,9 @@ class Main : Activity() {
     o.voice = false
     o.sound = true
     useVulkan(true)
+    rewind("rewind", o.apply { height = 480; fps = 30 })
+    rewind("rewind_60", o.apply { fps = 60; encoder = h264 })
+    o.fps = 30
     live("live", 1935, "k", o, save = true)
     live("again", 1936, "k", o, save = false)
     live("nobody", 1939, "secret", o, save = false)
@@ -65,6 +73,53 @@ class Main : Activity() {
     Thread.sleep(500)
     say("none: saved ${none.stop().saved}")
     say("DONE")
+  }
+
+  /**
+   * As the app does it with savestates (NativeCoreActivity.keepRecording, goOnRecording): saved after 3.4 s,
+   * 2.7 more, loaded; 1.3 s, saved again and loaded at once; 1.7 s, the first loaded; 4.1 s. 7.5 s are left.
+   */
+  private fun rewind(name: String, o: RecordOptions) {
+    try {
+      pauseGame(false)
+      Thread.sleep(300)
+      var r = GameRecorder.start(this, o, name)
+
+      fun play(ms: Long) = Thread.sleep(ms)
+
+      fun save(): Pair<Long, RecordSession> {
+        pauseGame(true)
+        return saveGame() to r.saved(name)!!
+      }
+
+      fun load(s: Pair<Long, RecordSession>) {
+        pauseGame(true)
+        val left = r.goBack(s.second, name)!!
+        loadGame(s.first)
+        RecordCore.hold(true)
+        r = GameRecorder.resume(this, o, left)
+        while (!RecordCore.ready()) Thread.sleep(4)
+        Thread.sleep(700)
+        RecordCore.hold(false)
+      }
+      play(3400)
+      val first = save()
+      pauseGame(false)
+      play(2700)
+      load(first)
+      play(1300)
+      load(save())
+      play(1700)
+      load(first)
+      play(4100)
+      val at = r.length
+      val s = r.pieces()!!
+      val t = System.nanoTime()
+      val end = VideoJoiner.join(this, s)
+      say("$name: saved ${end.saved} in ${(System.nanoTime() - t) / 1_000_000} ms: ${end.text} ${s.pieces.size} pieces of ${s.files.size}, $at ms")
+    } catch (e: Throwable) {
+      Log.e("RECTEST", "$name: FAILED ${e.message}", e)
+    }
   }
 
   /** A stream to a server on the computer the emulator runs on: as a recording, its pause in it. */

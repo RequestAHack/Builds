@@ -1,8 +1,8 @@
 diff --git a/CHANGELOG.md b/CHANGELOG.md
-index c3867ea..38e8275 100644
+index c3867ea..c305064 100644
 --- a/CHANGELOG.md
 +++ b/CHANGELOG.md
-@@ -1,5 +1,20 @@
+@@ -1,5 +1,21 @@
  # Changelog
  
 +## v1.3.0-cheats (unofficial build)
@@ -15,6 +15,7 @@ index c3867ea..38e8275 100644
 +- **Controls** — every preset's layout saved to a file, and loaded from one
 +- **Memory editor** — the console's memory in hexadecimal, changed in place
 +- **Record video** — the game's own picture and sound as an MP4, without the on-screen controls and the menus: H.264, H.265 or AV1, its profile, the resolution, frame rate and bitrate; from the in-game menu, or the overlay's record button; its button beats and a clock runs while it does; and the player's voice over it, from the microphone, turned on and off by the overlay's button, behind a noise gate that opens as they speak or at a loudness they choose, and never for a steady hum, without the hum of an air conditioner, in four strengths or as finely as they like, and from the earphones' own microphone when they have one
++- **Recordings go back with a savestate** — loading a state saved while recording cuts everything after it out of the video, which goes on from there without a gap or a jump, as often as wanted
 +- **Go live** — the game to Twitch, Kick or any RTMP(S) server, without the controls and menus: the resolution, frame rate and bitrate, the player's voice, a coarser picture while the network is slow, a lost connection made again, a test mode for Twitch, and a video of it on the phone if wanted
 +- **No swipe up** — sliding a finger up the screen no longer opens the in-game menu: its button and Android's back do
 +- **On-screen overlay** — the retropad-fast-forward preset, after RetroArch's, beside the Duke's; menu → On-Screen Overlay
@@ -24,7 +25,7 @@ index c3867ea..38e8275 100644
  
  Xbox Live through Insignia, and game fixes.
 diff --git a/android/app/build.gradle.kts b/android/app/build.gradle.kts
-index 6d3022c..f7e82ab 100644
+index 6d3022c..79196c8 100644
 --- a/android/app/build.gradle.kts
 +++ b/android/app/build.gradle.kts
 @@ -74,7 +74,10 @@ android {
@@ -34,7 +35,7 @@ index 6d3022c..f7e82ab 100644
 -      resValue("string", "app_name", "hakuX")
 +      // an unofficial build: beside hakuX's own app, not in its place
 +      applicationIdSuffix = ".cheats"
-+      versionNameSuffix = "-cheats12"
++      versionNameSuffix = "-cheats13"
 +      resValue("string", "app_name", "hakuX Cheats")
        isMinifyEnabled = true
        proguardFiles(
@@ -54,7 +55,7 @@ index ecef0f7..6248640 100644
         (data/Updates.kt), installed by the system installer, which asks. -->
    <uses-permission android:name="android.permission.INTERNET" />
 diff --git a/android/app/src/main/java/com/rfandango/haku_x/NativeCoreActivity.kt b/android/app/src/main/java/com/rfandango/haku_x/NativeCoreActivity.kt
-index 93fc02f..5c5e215 100644
+index 93fc02f..2e00123 100644
 --- a/android/app/src/main/java/com/rfandango/haku_x/NativeCoreActivity.kt
 +++ b/android/app/src/main/java/com/rfandango/haku_x/NativeCoreActivity.kt
 @@ -1,6 +1,8 @@
@@ -79,7 +80,7 @@ index 93fc02f..5c5e215 100644
  import com.rfandango.haku_x.data.AppPrefs
  import com.rfandango.haku_x.data.CheatInfo
  import com.rfandango.haku_x.data.Controllers
-@@ -46,7 +54,18 @@ import com.rfandango.haku_x.data.SaveStateStore
+@@ -46,7 +54,21 @@ import com.rfandango.haku_x.data.SaveStateStore
  import com.rfandango.haku_x.data.XboxDisc
  import com.rfandango.haku_x.data.hdd.Dashboard
  import com.rfandango.haku_x.input.PadRouter
@@ -93,12 +94,15 @@ index 93fc02f..5c5e215 100644
 +import com.rfandango.haku_x.record.LiveStream
 +import com.rfandango.haku_x.record.Microphone
 +import com.rfandango.haku_x.record.RecordMenu
++import com.rfandango.haku_x.record.RecordCore
 +import com.rfandango.haku_x.record.RecordOptions
++import com.rfandango.haku_x.record.RecordSession
++import com.rfandango.haku_x.record.VideoJoiner
 +import com.rfandango.haku_x.record.VoiceRows
  import com.rfandango.haku_x.ui.theme.AppTheme
  import java.io.File
  import java.util.TimeZone
-@@ -200,6 +219,7 @@ class NativeCoreActivity : SDLActivity(), InputManager.InputDeviceListener {
+@@ -200,6 +222,7 @@ class NativeCoreActivity : SDLActivity(), InputManager.InputDeviceListener {
    private fun restartGame() {
      if (relaunchStarted) return
      relaunchStarted = true
@@ -106,7 +110,7 @@ index 93fc02f..5c5e215 100644
      RelaunchActivity.heldFrame(this).delete()
      startActivity(
        Intent(this, RelaunchActivity::class.java)
-@@ -285,6 +305,8 @@ class NativeCoreActivity : SDLActivity(), InputManager.InputDeviceListener {
+@@ -285,6 +308,8 @@ class NativeCoreActivity : SDLActivity(), InputManager.InputDeviceListener {
      /* The game's mods (their files and XBE patches) and cheats (mods/):
       * the manifest the core reads as the disc opens. */
      modsArg()?.let { args += it }
@@ -115,7 +119,15 @@ index 93fc02f..5c5e215 100644
      /* The players with a controller plugged in at boot: player 1 and those a
       * connected controller plays as (later ones: syncPads). */
      plugged = Controllers.load(this).padMask(Controllers.connected())
-@@ -363,6 +385,378 @@ class NativeCoreActivity : SDLActivity(), InputManager.InputDeviceListener {
+@@ -320,6 +345,7 @@ class NativeCoreActivity : SDLActivity(), InputManager.InputDeviceListener {
+     if (intent.getBooleanExtra(EXTRA_RELAUNCH, false) || intent.hasExtra(EXTRA_LOADSTATE)) {
+       showHeldFrame(intent.getStringExtra(EXTRA_LOADSTATE))
+     }
++    goOnRecording()
+     router = PadRouter(
+       this,
+       send = { p, o -> nativeSetPad(p, o.buttons, o.packedAnalog(), o.lx, o.ly, o.rx, o.ry) },
+@@ -363,6 +389,453 @@ class NativeCoreActivity : SDLActivity(), InputManager.InputDeviceListener {
      return b.show()
    }
  
@@ -310,7 +322,81 @@ index 93fc02f..5c5e215 100644
 +    startRecorder(done, { GameRecorder.start(this, recordOptions, game) }) { "Recording at ${it.size}." }
 +  }
 +
-+  private fun startRecorder(done: () -> Unit, start: () -> GameRecorder, said: (GameRecorder) -> String) {
++  /** The recording a savestate's load goes on with (the core starts again for it), and one whose pieces are still to be joined. */
++  private val goingOn by lazy { File(filesDir, "recording/going_on") }
++  private val unjoined by lazy { File(filesDir, "recording/unjoined") }
++
++  /** Beside a savestate: where the recording is, so that loading it goes back there in the video too. */
++  private fun noteSaved(state: File) {
++    val at = RecordSession.sidecar(state)
++    runCatching {
++      val r = recorder?.takeIf { it.live == null }
++      r?.saved(gameName())?.write(at) ?: at.delete()
++    }.onFailure { Log.e(TAG, "record: the savestate has no place in it: ${it.message}") }
++  }
++
++  /** The core is about to go for the savestate at path: a recording is kept for the next one to go on with. */
++  private fun keepRecording(path: String) {
++    finishing?.join(FINISH_MS)
++    val r = recorder?.takeIf { it.live == null } ?: return
++    recorder = null
++    recordOver()
++    r.goBack(RecordSession.read(RecordSession.sidecar(File(path))), gameName())?.let {
++      goingOn.parentFile?.mkdirs()
++      it.write(goingOn)
++    }
++  }
++
++  /**
++   * After a savestate's load: the recording goes on. The game waits at the
++   * state until the encoder is ready for its next picture, so that not one is
++   * missing, nor any time between.
++   */
++  private fun goOnRecording() {
++    val s = RecordSession.read(goingOn)
++    if (s == null || !intent.hasExtra(EXTRA_LOADSTATE)) {
++      if (s != null) goingOn.renameTo(unjoined) // the load never came: what there is
++      joinLeft()
++      return
++    }
++    runCatching { s.write(unjoined) } // were this core to stop now, all but this piece is still there
++    goingOn.delete()
++    RecordCore.hold(true)
++    startRecorder({}, {
++      try {
++        GameRecorder.resume(this, recordOptions, s).also { r ->
++          val until = SystemClock.uptimeMillis() + READY_MS
++          while (!RecordCore.ready() && r.trouble == null && nativeGetFatal() == null && SystemClock.uptimeMillis() < until) Thread.sleep(4)
++        }
++      } finally {
++        RecordCore.hold(false)
++      }
++    }, failed = ::joinLeft) { "The recording went back to ${GameRecorder.clock(s.length / 1000)}." }
++  }
++
++  /** Pieces nobody joined yet (the game was left while recording): now. */
++  private fun joinLeft() {
++    val s = RecordSession.read(unjoined) ?: return
++    if (recorder != null || recorderBusy) return
++    recorderBusy = true
++    finishing = Thread {
++      val result = join(s)
++      runOnUiThread {
++        recorderBusy = false
++        finishing = null
++        Toast.makeText(applicationContext, result.text, Toast.LENGTH_LONG).show()
++      }
++    }.also { it.start() }
++  }
++
++  private fun join(s: RecordSession) = VideoJoiner.join(applicationContext, s).also { unjoined.delete() }
++
++  /** r ended: the video, or its pieces noted, to be joined. */
++  private fun endOf(r: GameRecorder): RecordSession? = r.pieces()?.also { s ->
++    runCatching { s.write(unjoined) }
++  }
++
++  private fun startRecorder(done: () -> Unit, start: () -> GameRecorder, failed: () -> Unit = {}, said: (GameRecorder) -> String) {
 +    if (recorderBusy || recorder != null) return
 +    recorderBusy = true
 +    Thread {
@@ -329,6 +415,7 @@ index 93fc02f..5c5e215 100644
 +        }.onFailure {
 +          Log.e(TAG, "record: ${it.message}", it)
 +          Toast.makeText(this, it.message ?: "It didn't start.", Toast.LENGTH_LONG).show()
++          failed()
 +        }
 +      }
 +    }.start()
@@ -340,7 +427,7 @@ index 93fc02f..5c5e215 100644
 +    recorderBusy = true
 +    recordOver()
 +    finishing = Thread {
-+      val result = r.stop()
++      val result = endOf(r)?.let(::join) ?: r.stop()
 +      runOnUiThread {
 +        recorderBusy = false
 +        finishing = null
@@ -438,7 +525,7 @@ index 93fc02f..5c5e215 100644
 +    val r = recorder ?: return null
 +    recorder = null
 +    recordOver()
-+    return r.stop()
++    return if (endOf(r) == null) r.stop() else GameRecorder.Result(true, "The recording is being put together.")
 +  }
 +
 +  /** A recording that can't go on (no space left, no encoder any more) ends, with what it has. */
@@ -494,15 +581,24 @@ index 93fc02f..5c5e215 100644
    /** Savestates (push-buffer mode): the menu's Save state and Load state. */
    private val saveStates by lazy {
      SaveStates(
-@@ -409,6 +803,7 @@ class NativeCoreActivity : SDLActivity(), InputManager.InputDeviceListener {
+@@ -371,6 +844,7 @@ class NativeCoreActivity : SDLActivity(), InputManager.InputDeviceListener {
+       discUri?.toString() ?: intent.getStringExtra(EXTRA_DVD_URI),
+       ::showMenuDialog,
+       ::captureFrame,
++      ::noteSaved,
+     )
+   }
+ 
+@@ -409,6 +883,8 @@ class NativeCoreActivity : SDLActivity(), InputManager.InputDeviceListener {
    fun restartInto(path: String) {
      if (relaunchStarted) return
      relaunchStarted = true
++    keepRecording(path)
 +    finishRecording()
      Log.i(TAG, "savestate: starting the core again into $path")
      val uri = discUri?.toString() ?: intent.getStringExtra(EXTRA_DVD_URI)
      startActivity(
-@@ -430,6 +825,7 @@ class NativeCoreActivity : SDLActivity(), InputManager.InputDeviceListener {
+@@ -430,6 +906,7 @@ class NativeCoreActivity : SDLActivity(), InputManager.InputDeviceListener {
    override fun onResume() {
      super.onResume()
      activityPaused = false
@@ -510,7 +606,7 @@ index 93fc02f..5c5e215 100644
      syncPause() /* where it stopped (onPause), unless the menu is open */
      hideSystemBars()
      val prefs = getSharedPreferences("x1box_prefs", Context.MODE_PRIVATE)
-@@ -489,6 +885,13 @@ class NativeCoreActivity : SDLActivity(), InputManager.InputDeviceListener {
+@@ -489,6 +966,14 @@ class NativeCoreActivity : SDLActivity(), InputManager.InputDeviceListener {
      super.onPause()
    }
  
@@ -518,13 +614,14 @@ index 93fc02f..5c5e215 100644
 +  override fun onStop() {
 +    outOfSight = true
 +    finishRecording()?.let { Toast.makeText(applicationContext, it.text, Toast.LENGTH_LONG).show() }
++    joinLeft()
 +    super.onStop()
 +  }
 +
    override fun onDestroy() {
      fpsHandler.removeCallbacks(fpsRunnable)
      fpsHandler.removeCallbacks(fatalRunnable)
-@@ -573,6 +976,7 @@ class NativeCoreActivity : SDLActivity(), InputManager.InputDeviceListener {
+@@ -573,6 +1058,7 @@ class NativeCoreActivity : SDLActivity(), InputManager.InputDeviceListener {
      }
      mLayout?.addView(fps, params)
      fpsView = fps
@@ -532,7 +629,7 @@ index 93fc02f..5c5e215 100644
  
      if (!BuildConfig.DEBUG) {
        return
-@@ -694,6 +1098,12 @@ class NativeCoreActivity : SDLActivity(), InputManager.InputDeviceListener {
+@@ -694,6 +1180,12 @@ class NativeCoreActivity : SDLActivity(), InputManager.InputDeviceListener {
      }
      overlay.setControllerListener(OverlayBridge())
      overlay.onMenuButtonTapped = { showMenu() }
@@ -545,7 +642,7 @@ index 93fc02f..5c5e215 100644
      overlay.drawGate = overlayPacer::mayDraw
      mLayout?.addView(overlay)
      overlayPacer.attach(overlay)
-@@ -703,7 +1113,7 @@ class NativeCoreActivity : SDLActivity(), InputManager.InputDeviceListener {
+@@ -703,7 +1195,7 @@ class NativeCoreActivity : SDLActivity(), InputManager.InputDeviceListener {
  
    /**
     * All the controls while no physical gamepad is attached; with one, none,
@@ -554,7 +651,7 @@ index 93fc02f..5c5e215 100644
     * or hides them whatever is attached, for the rest of the session; hidden
     * without a gamepad, the jewel stays.
     */
-@@ -712,6 +1122,17 @@ class NativeCoreActivity : SDLActivity(), InputManager.InputDeviceListener {
+@@ -712,6 +1204,17 @@ class NativeCoreActivity : SDLActivity(), InputManager.InputDeviceListener {
      val shown = controlsShown ?: !hasPad
      onScreenController?.minimal = !shown
      onScreenController?.jewelHidden = hasPad && !shown
@@ -572,7 +669,7 @@ index 93fc02f..5c5e215 100644
    }
  
    private fun hasGamepad() = Controllers.connected().isNotEmpty()
-@@ -730,7 +1151,7 @@ class NativeCoreActivity : SDLActivity(), InputManager.InputDeviceListener {
+@@ -730,7 +1233,7 @@ class NativeCoreActivity : SDLActivity(), InputManager.InputDeviceListener {
    private var editorBar: View? = null
  
    /**
@@ -581,7 +678,7 @@ index 93fc02f..5c5e215 100644
     * or leave the game. The game stops while it is open; Resume, a tap outside
     * it or back closes it and the game goes on (showMenuDialog).
     */
-@@ -751,8 +1172,13 @@ class NativeCoreActivity : SDLActivity(), InputManager.InputDeviceListener {
+@@ -751,8 +1254,13 @@ class NativeCoreActivity : SDLActivity(), InputManager.InputDeviceListener {
        items += getString(R.string.overlay_menu_save_state) to { saveStates.showSlots(save = true) }
        items += getString(R.string.overlay_menu_load_state) to { saveStates.showSlots(save = false) }
      }
@@ -597,15 +694,30 @@ index 93fc02f..5c5e215 100644
      }
      val exit = if (launchedExternally) R.string.overlay_menu_exit_frontend else R.string.overlay_menu_exit
      items += getString(exit) to ::exitGame
-@@ -861,6 +1287,7 @@ class NativeCoreActivity : SDLActivity(), InputManager.InputDeviceListener {
+@@ -861,6 +1369,22 @@ class NativeCoreActivity : SDLActivity(), InputManager.InputDeviceListener {
     * goes with the game.
     */
    private fun exitGame() {
++    if (recorder?.session != null) { // its pieces take a moment to become one: before this process goes
++      val busy = showMenuDialog(AlertDialog.Builder(this).setView(BusyView(this, "Finishing the recording…").view).setCancelable(false))
++      val r = recorder ?: return
++      recorder = null
++      recordOver()
++      Thread {
++        endOf(r)?.let(::join)
++        runOnUiThread {
++          busy.dismiss()
++          exitGame()
++        }
++      }.start()
++      return
++    }
++    finishing?.join(FINISH_MS)
 +    finishRecording()
      if (!launchedExternally) {
        startActivity(
          Intent(this, LauncherActivity::class.java)
-@@ -914,6 +1341,7 @@ class NativeCoreActivity : SDLActivity(), InputManager.InputDeviceListener {
+@@ -914,6 +1438,7 @@ class NativeCoreActivity : SDLActivity(), InputManager.InputDeviceListener {
    private fun startRelaunch() {
      if (relaunchStarted) return
      relaunchStarted = true
@@ -613,7 +725,7 @@ index 93fc02f..5c5e215 100644
      val uri = discUri?.toString() ?: intent.getStringExtra(EXTRA_DVD_URI)
      startActivity(
        Intent(this, RelaunchActivity::class.java)
-@@ -981,6 +1409,7 @@ class NativeCoreActivity : SDLActivity(), InputManager.InputDeviceListener {
+@@ -981,6 +1506,7 @@ class NativeCoreActivity : SDLActivity(), InputManager.InputDeviceListener {
  
    private fun closeEditor() {
      onScreenController?.editing = false
@@ -621,7 +733,7 @@ index 93fc02f..5c5e215 100644
      editorBar?.let { mLayout?.removeView(it) }
      editorBar = null
      updateControllerVisibility()
-@@ -1129,7 +1558,13 @@ class NativeCoreActivity : SDLActivity(), InputManager.InputDeviceListener {
+@@ -1129,7 +1655,15 @@ class NativeCoreActivity : SDLActivity(), InputManager.InputDeviceListener {
      private const val PAD_LTHUMB = 0x40
      private const val PAD_RTHUMB = 0x80
  
@@ -629,6 +741,8 @@ index 93fc02f..5c5e215 100644
      private const val FPS_INTERVAL_MS = 500L
 +    private const val RECORD_POLL_MS = 1000L
 +    private const val TIMER_MS = 250L
++    /** The core's start, the shaders built and the state loaded, before a recording goes on in it. */
++    private const val READY_MS = 120_000L
 +    private const val ASK_MICROPHONE = 7301
 +    /** A recording's end takes a second at most; an encoder that hangs isn't waited for longer. */
 +    private const val FINISH_MS = 4000L
@@ -1012,6 +1126,35 @@ index c017abd..b94c84e 100644
      val ACCENT = 0xFF8BC34A.toInt()
      val DPAD_BUTTONS = listOf(
        ControlPainter.DPAD_UP to Button.DPAD_UP,
+diff --git a/android/app/src/main/java/com/rfandango/haku_x/SaveStates.kt b/android/app/src/main/java/com/rfandango/haku_x/SaveStates.kt
+index 8eb6ffb..923601c 100644
+--- a/android/app/src/main/java/com/rfandango/haku_x/SaveStates.kt
++++ b/android/app/src/main/java/com/rfandango/haku_x/SaveStates.kt
+@@ -17,6 +17,7 @@ import android.widget.TextView
+ import android.widget.Toast
+ import com.rfandango.haku_x.data.SaveStateStore
+ import java.text.DateFormat
++import java.io.File
+ import java.util.Date
+ 
+ /**
+@@ -36,6 +37,8 @@ class SaveStates(
+   private val showDialog: (AlertDialog.Builder) -> AlertDialog,
+   /** The frame on screen (null: none could be copied). */
+   private val captureFrame: ((Bitmap?) -> Unit) -> Unit,
++  /** A state was made, the game still stopped at it (a recording notes where it is). */
++  private val onSaved: (File) -> Unit,
+ ) {
+   private val store = SaveStateStore(activity, gameKey, discUri)
+ 
+@@ -87,6 +90,7 @@ class SaveStates(
+           )
+           return@runOnUiThread
+         }
++        onSaved(store.state(slot))
+         /* the frame the state shows: the game stopped on it again */
+         captureFrame { frame ->
+           Thread {
 diff --git a/android/app/src/main/java/com/rfandango/haku_x/SwipeUpGestureRecognizer.kt b/android/app/src/main/java/com/rfandango/haku_x/SwipeUpGestureRecognizer.kt
 deleted file mode 100644
 index e181068..0000000
@@ -2880,6 +3023,18 @@ index 0000000..5f05ebd
 +    fun setReturnButton(context: Context, on: Boolean) = prefs(context).edit().putBoolean("return_button", on).apply()
 +  }
 +}
+diff --git a/android/app/src/main/java/com/rfandango/haku_x/data/SaveStateStore.kt b/android/app/src/main/java/com/rfandango/haku_x/data/SaveStateStore.kt
+index d98f8b4..a8200fc 100644
+--- a/android/app/src/main/java/com/rfandango/haku_x/data/SaveStateStore.kt
++++ b/android/app/src/main/java/com/rfandango/haku_x/data/SaveStateStore.kt
+@@ -42,6 +42,7 @@ class SaveStateStore(context: Context, gameKey: String, discUri: String? = null)
+   fun delete(slot: Int) {
+     state(slot).delete()
+     thumb(slot).delete()
++    File(dir, "slot$slot.hxs.rec").delete() // where a recording was (RecordSession.sidecar)
+     if (saved().isEmpty()) File(dir, "blobs").deleteRecursively()
+   }
+ 
 diff --git a/android/app/src/main/java/com/rfandango/haku_x/overlay/ControlPainter.kt b/android/app/src/main/java/com/rfandango/haku_x/overlay/ControlPainter.kt
 index 3e1a224..85f5a1e 100644
 --- a/android/app/src/main/java/com/rfandango/haku_x/overlay/ControlPainter.kt
@@ -3474,10 +3629,10 @@ index 2f1ba76..4aad0dd 100644
  }
 diff --git a/android/app/src/main/java/com/rfandango/haku_x/record/GameRecorder.kt b/android/app/src/main/java/com/rfandango/haku_x/record/GameRecorder.kt
 new file mode 100644
-index 0000000..e75c904
+index 0000000..78dc383
 --- /dev/null
 +++ b/android/app/src/main/java/com/rfandango/haku_x/record/GameRecorder.kt
-@@ -0,0 +1,525 @@
+@@ -0,0 +1,565 @@
 +package com.rfandango.haku_x.record
 +
 +import android.content.ContentValues
@@ -3515,6 +3670,8 @@ index 0000000..e75c904
 +  private val context: Context, private val video: MediaCodec, private val surface: Surface,
 +  private val sound: MediaCodec?, private val out: Output?, val size: VideoSize, private val description: String,
 +  private val options: RecordOptions, private val gameSound: Boolean, stream: ((GameRecorder) -> LiveStream)?,
++  /** The recording before it, when it goes on from a savestate. */
++  val session: RecordSession?,
 +) {
 +  /** What became of it: a line for the player. */
 +  class Result(val saved: Boolean, val text: String)
@@ -3534,7 +3691,33 @@ index 0000000..e75c904
 +  @Volatile var trouble: String? = null
 +    private set
 +  /** The video's length so far, in ms. */
-+  val length: Long get() = RecordCore.time(System.nanoTime()) / 1_000_000
++  val length: Long get() = (session?.length ?: 0) / 1000 + here / 1000
++  /** This piece's, in µs. */
++  private val here: Long get() = RecordCore.time(System.nanoTime()) / 1000
++
++  /** A name for this recording that its savestates have too. */
++  private val id = session?.id ?: java.util.UUID.randomUUID().toString()
++
++  /** The recording up to now, for the savestate just made (the game still stopped there). */
++  fun saved(game: String): RecordSession? = out?.let {
++    RecordSession(id, game, size.width, size.height, session?.pieces.orEmpty() + RecordSession.Piece(it.uri, here))
++  }
++
++  /** A savestate is loaded: this piece is finished, hidden, and the recording goes on from what is left of it. */
++  fun goBack(state: RecordSession?, game: String): RecordSession? {
++    if (out == null || live != null) return null
++    val end = here
++    val before = session ?: RecordSession(id, game, size.width, size.height, emptyList())
++    if (!stop(false).saved) return before.back(state, RecordSession.Piece(out.uri, 0)).let { s -> s.copy(pieces = s.pieces.filter { it.end > 0 }) }
++    return before.back(state, RecordSession.Piece(out.uri, end))
++  }
++
++  /** The end of a recording with pieces before this one: all of them, to be joined (VideoJoiner). */
++  fun pieces(): RecordSession? {
++    val s = session ?: return null
++    val end = here
++    return if (stop(false).saved) s.back(null, RecordSession.Piece(out!!.uri, end)) else s
++  }
 +
 +  /** The stream, null: only a recording. */
 +  val live: LiveStream? = stream?.invoke(this)
@@ -3737,7 +3920,7 @@ index 0000000..e75c904
 +
 +  /** The end of it, the file finished: takes up to a few seconds. Any thread but its own; again, the same result. */
 +  @Synchronized
-+  fun stop(): Result {
++  fun stop(show: Boolean = true): Result {
 +    result?.let { return it }
 +    microphone?.close()
 +    microphone = null
@@ -3767,7 +3950,7 @@ index 0000000..e75c904
 +      runCatching { c.release() }
 +    }
 +    runCatching { surface.release() }
-+    out?.close(whole)
++    out?.close(whole, show)
 +    Log.i(TAG, "stopped: ${ms / 1000.0} s, $videoSamples frames, ${stats[1]} left out, saved: $whole")
 +    if (live != null) {
 +      return Result(whole, buildString {
@@ -3788,23 +3971,26 @@ index 0000000..e75c904
 +  }
 +
 +  /** The file: in the phone's gallery (Android 10 and on), or in the app's own folder. */
-+  private class Output(
-+    private val context: Context, val fd: ParcelFileDescriptor, private val uri: Uri?, private val file: File?, val where: String,
++  internal class Output(
++    private val context: Context, val fd: ParcelFileDescriptor, private val at: Uri?, private val file: File?, val where: String,
 +  ) {
++    val uri: String get() = (at ?: Uri.fromFile(file)).toString()
++
 +    fun free(): Long = runCatching {
 +      (file?.parentFile ?: Environment.getExternalStorageDirectory()).usableSpace
 +    }.getOrDefault(Long.MAX_VALUE).let { if (it <= 0) Long.MAX_VALUE else it }
 +
-+    fun close(keep: Boolean) {
++    /** show: in the gallery; else hidden, for a recording's piece. */
++    fun close(keep: Boolean, show: Boolean = true) {
 +      runCatching { fd.close() }
 +      if (!keep) {
-+        uri?.let { runCatching { context.contentResolver.delete(it, null, null) } }
++        at?.let { runCatching { context.contentResolver.delete(it, null, null) } }
 +        file?.delete()
-+      } else if (uri != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
++      } else if (show && at != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
 +        val shown = ContentValues().apply { put(MediaStore.Video.Media.IS_PENDING, 0) }
-+        val at: Uri = uri
++        val item: Uri = at
 +        runCatching {
-+          context.contentResolver.update(at, shown, null, null)
++          context.contentResolver.update(item, shown, null, null)
 +        }.onFailure { Log.e(TAG, "the file stays hidden: ${it.message}") }
 +      }
 +    }
@@ -3871,6 +4057,13 @@ index 0000000..e75c904
 +      return open(context, o, Want(e, o.profile, o.fps, bits(o, e, size), false), size, o.sound, game, null)
 +    }
 +
++    /** The recording s goes on: from the game's next picture, once RecordCore.ready says so. */
++    fun resume(context: Context, o: RecordOptions, s: RecordSession): GameRecorder {
++      val e = o.encoder ?: error("This phone has no video encoder an app can use.")
++      val size = VideoSize(s.width, s.height)
++      return open(context, o, Want(e, o.profile, o.fps, bits(o, e, size), false), size, o.sound, s.game, null, s)
++    }
++
 +    /** Streams are H.264's: every service takes it. */
 +    fun liveEncoder() = VideoEncoder.all.firstOrNull { it.compression == VideoCompression.H264 }
 +
@@ -3897,6 +4090,7 @@ index 0000000..e75c904
 +    /** game: the file's name, null: no file. */
 +    private fun open(
 +      context: Context, o: RecordOptions, w: Want, size: VideoSize, gameSound: Boolean, game: String?, stream: ((GameRecorder) -> LiveStream)?,
++      session: RecordSession? = null,
 +    ): GameRecorder {
 +      val e = w.encoder
 +      val (video, kept) = openVideo(w, size)
@@ -3908,10 +4102,9 @@ index 0000000..e75c904
 +        video.start()
 +        sound = runCatching { openSound(if (w.live) LiveOptions.SOUND * 1000 else 192_000) }.onFailure { Log.w(TAG, "no sound: ${it.message}") }.getOrNull()
 +        if (sound == null && w.live) error("This phone's sound encoder can't be used now.") // the services want both
-+        val stamp = SimpleDateFormat("yyyy-MM-dd HH.mm.ss", Locale.US).format(Date())
-+        out = game?.let { Output.open(context.applicationContext, fileName(it, stamp)) }
++        out = game?.let { Output.open(context.applicationContext, fileName(it, stamp())) }
 +        val line = "${size.width}×${size.height}, ${e.compression.title}" + if (kept) "" else " (the profile wasn't taken)"
-+        return GameRecorder(context.applicationContext, video, surface, sound, out, size, line, o, gameSound, stream).also {
++        return GameRecorder(context.applicationContext, video, surface, sound, out, size, line, o, gameSound, stream, session).also {
 +          runCatching { it.start(w.fps) }.onFailure { x ->
 +            it.live?.stop()
 +            throw x
@@ -3928,6 +4121,8 @@ index 0000000..e75c904
 +        throw x
 +      }
 +    }
++
++    fun stamp(): String = SimpleDateFormat("yyyy-MM-dd HH.mm.ss", Locale.US).format(Date())
 +
 +    fun fileName(game: String, stamp: String): String {
 +      val clean = game.replace(Regex("[\\\\/:*?\"<>|\\p{Cntrl}]"), "").trim(' ', '.').take(60).ifEmpty { "Game" }
@@ -4674,10 +4869,10 @@ index 0000000..549100d
 +}
 diff --git a/android/app/src/main/java/com/rfandango/haku_x/record/RecordCore.kt b/android/app/src/main/java/com/rfandango/haku_x/record/RecordCore.kt
 new file mode 100644
-index 0000000..4674b2c
+index 0000000..f819d65
 --- /dev/null
 +++ b/android/app/src/main/java/com/rfandango/haku_x/record/RecordCore.kt
-@@ -0,0 +1,55 @@
+@@ -0,0 +1,61 @@
 +package com.rfandango.haku_x.record
 +
 +import android.view.Surface
@@ -4699,6 +4894,12 @@ index 0000000..4674b2c
 +  @JvmStatic external fun endPicture(): Boolean
 +
 +  @JvmStatic external fun endSound()
++
++  /** The surface is ready: the game's next picture goes in. */
++  @JvmStatic external fun ready(): Boolean
++
++  /** The game waits, as in a menu, or no more: for a recording that goes on after a savestate's load. */
++  @JvmStatic external fun hold(on: Boolean)
 +
 +  /** A time of System.nanoTime's as the recording's, in ns. */
 +  @JvmStatic external fun time(mono: Long): Long
@@ -4735,10 +4936,10 @@ index 0000000..4674b2c
 +}
 diff --git a/android/app/src/main/java/com/rfandango/haku_x/record/RecordMenu.kt b/android/app/src/main/java/com/rfandango/haku_x/record/RecordMenu.kt
 new file mode 100644
-index 0000000..1fcd17b
+index 0000000..dab5bbe
 --- /dev/null
 +++ b/android/app/src/main/java/com/rfandango/haku_x/record/RecordMenu.kt
-@@ -0,0 +1,82 @@
+@@ -0,0 +1,83 @@
 +package com.rfandango.haku_x.record
 +
 +import com.rfandango.haku_x.cheats.MenuPage
@@ -4760,6 +4961,7 @@ index 0000000..1fcd17b
 +      return listOf(
 +        MenuRow("Stop Recording", "Finishes the video and saves it.", GameRecorder.clock(on.length)) { stop(menu) },
 +        MenuRow("Continue Recording", "Back to the game. This menu isn't in the video.") { menu.dismiss() },
++        MenuRow("Going Back", "Save a state, and loading it later takes the video back there too. What came after it is cut, with no gap."),
 +      ) + voice.rows(menu) + MenuRow("Recording at ${on.size}", "The other settings can be changed once it has stopped.")
 +    }
 +    val encoders = VideoEncoder.all
@@ -5082,6 +5284,109 @@ index 0000000..9addf2d
 +    "Gate Depth", "How quiet it is while the gate is shut. A few dB is gentler than silence.", false,
 +    listOf(6, 8, 12, 20, 30, 0), listOf(0, 0, 0, 0, 0), 1f, { if (it == 0) "Silent" else "-$it dB" },
 +  ),
++}
+diff --git a/android/app/src/main/java/com/rfandango/haku_x/record/RecordSession.kt b/android/app/src/main/java/com/rfandango/haku_x/record/RecordSession.kt
+new file mode 100644
+index 0000000..34f7221
+--- /dev/null
++++ b/android/app/src/main/java/com/rfandango/haku_x/record/RecordSession.kt
+@@ -0,0 +1,97 @@
++package com.rfandango.haku_x.record
++
++import java.io.File
++
++/**
++ * A recording the game's savestates go back in: the pieces it is made of, in
++ * order, each used up to where the state loaded after it was saved. Loading
++ * one starts the core again in a new process, so each piece is a video of its
++ * own, hidden, until VideoJoiner makes one of them.
++ *
++ * Beside a savestate made while recording is the session as it was at that
++ * moment (sidecar): loaded in the same recording, everything after it is cut.
++ */
++data class RecordSession(
++  /** Which recording: a state of another one, or of none, doesn't cut this one. */
++  val id: String, val game: String, val width: Int, val height: Int, val pieces: List<Piece>,
++  /** Every piece ever made for it, those cut out too: deleted at the end. */
++  val files: List<String> = pieces.map { it.uri },
++) {
++  /** uri: its video; end: how much of it is used, in µs. */
++  data class Piece(val uri: String, val end: Long)
++
++  val length: Long get() = pieces.sumOf { it.end }
++
++  /** Loading a state now, the piece just made being current: what is kept. saved: the state's sidecar. */
++  fun back(saved: RecordSession?, current: Piece): RecordSession {
++    val all = (files + current.uri).distinct()
++    return if (saved != null && saved.id == id) copy(pieces = saved.pieces.filter { it.end > 0 }, files = all)
++    else copy(pieces = pieces + current, files = all) // a state from before it, or of something else: a cut, nothing lost
++  }
++
++  fun write(f: File) {
++    val tmp = File(f.path + ".tmp")
++    tmp.writeText(buildString {
++      append("hakuX recording 1\n$id\n${game.replace('\n', ' ')}\n$width $height\n")
++      for (p in pieces) append("piece ${p.end} ${p.uri}\n")
++      for (u in files) append("file $u\n")
++    })
++    if (!tmp.renameTo(f)) error("the recording's list can't be written")
++  }
++
++  companion object {
++    fun read(f: File): RecordSession? {
++      val l = runCatching { f.readLines() }.getOrNull() ?: return null
++      if (l.size < 4 || l[0] != "hakuX recording 1") return null
++      val (w, h) = l[3].split(' ').mapNotNull { it.toIntOrNull() }.takeIf { it.size == 2 } ?: return null
++      val pieces = l.drop(4).filter { it.startsWith("piece ") }.mapNotNull { p ->
++        val t = p.split(' ', limit = 3)
++        t.getOrNull(1)?.toLongOrNull()?.let { Piece(t.getOrElse(2) { "" }, it) }
++      }
++      return RecordSession(l[1], l[2], w, h, pieces, l.drop(4).filter { it.startsWith("file ") }.map { it.drop(5) })
++    }
++
++    fun sidecar(state: File) = File(state.path + ".rec")
++  }
++}
++
++/** What of the pieces' samples goes into the whole, and when (µs): the same for each track's samples in turn. */
++class Splice {
++  private var base = 0L
++  private var end = Long.MAX_VALUE
++  private var soundTo = 0L        // the whole's sound reaches to here
++  private var pictureAt = -1L
++
++  /** The next piece, used up to end; the last one: all of it. */
++  fun piece(end: Long, last: Boolean) {
++    if (this.end != Long.MAX_VALUE) base += this.end
++    this.end = if (last) Long.MAX_VALUE else end
++  }
++
++  /** A picture at t in its piece: its time in the whole, null: left out. */
++  fun picture(t: Long): Long? {
++    if (t >= end) return null
++    return maxOf(base + t, pictureAt + 1).also { pictureAt = it }
++  }
++
++  /**
++   * The same for a frame of sound. An encoder's sound comes late by what it
++   * needs to begin (DELAY): the last of a piece's is in the frames after its
++   * end, and the next piece's first ones hold nothing yet. So a piece's sound
++   * goes on that far, and the next one's begins after it.
++   */
++  fun sound(t: Long): Long? {
++    if (end != Long.MAX_VALUE && t >= end + DELAY) return null
++    val at = base + t
++    if (at < soundTo - FRAME / 2) return null
++    return maxOf(at, soundTo).also { soundTo = it + FRAME }
++  }
++
++  /** Nothing more of the piece at t is wanted. */
++  fun over(t: Long) = end != Long.MAX_VALUE && t >= end + DELAY
++
++  private companion object {
++    const val FRAME = 1024 * 1_000_000L / 48_000
++    const val DELAY = 2 * FRAME
++  }
 +}
 diff --git a/android/app/src/main/java/com/rfandango/haku_x/record/Rtmp.kt b/android/app/src/main/java/com/rfandango/haku_x/record/Rtmp.kt
 new file mode 100644
@@ -5521,6 +5826,135 @@ index 0000000..2359e34
 +    }
 +  }
 +}
+diff --git a/android/app/src/main/java/com/rfandango/haku_x/record/VideoJoiner.kt b/android/app/src/main/java/com/rfandango/haku_x/record/VideoJoiner.kt
+new file mode 100644
+index 0000000..7bec3bf
+--- /dev/null
++++ b/android/app/src/main/java/com/rfandango/haku_x/record/VideoJoiner.kt
+@@ -0,0 +1,123 @@
++package com.rfandango.haku_x.record
++
++import android.content.ContentValues
++import android.content.Context
++import android.media.MediaCodec
++import android.media.MediaExtractor
++import android.media.MediaFormat
++import android.media.MediaMuxer
++import android.net.Uri
++import android.provider.MediaStore
++import android.util.Log
++import java.io.File
++import java.nio.ByteBuffer
++
++/**
++ * One video of a recording's pieces (RecordSession), without encoding
++ * anything again: each piece begins with a whole picture, and no picture
++ * needs a later one, so a piece can end at any of them.
++ */
++object VideoJoiner {
++  private const val TAG = "hakuX-record"
++
++  /** The whole, in the gallery; the pieces are gone after it. Takes about as long as copying it. */
++  fun join(context: Context, s: RecordSession): GameRecorder.Result {
++    if (s.pieces.isEmpty()) {
++      discard(context, s.files)
++      return GameRecorder.Result(false, "Nothing was recorded.")
++    }
++    val t = System.nanoTime()
++    return try {
++      val (where, us) = write(context, s)
++      discard(context, s.files)
++      Log.i(TAG, "joined: ${s.pieces.size} pieces, ${us / 1e6} s, in ${(System.nanoTime() - t) / 1_000_000} ms")
++      GameRecorder.Result(true, "Saved in $where: ${GameRecorder.clock(us / 1000)}, ${s.width}×${s.height}.")
++    } catch (e: Exception) {
++      Log.e(TAG, "not joined: ${e.message}", e)
++      for (p in s.pieces) show(context, p.uri) // nothing is lost: as they are
++      GameRecorder.Result(true, "The parts couldn't be joined (${e.message}). They are saved one by one.")
++    }
++  }
++
++  private fun write(context: Context, s: RecordSession): Pair<String, Long> {
++    val out = GameRecorder.Output.open(context, GameRecorder.fileName(s.game, GameRecorder.stamp()))
++    var whole = false
++    var length = 0L
++    val muxer = MediaMuxer(out.fd.fileDescriptor, MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4)
++    try {
++      var formats: List<MediaFormat>? = null
++      var tracks: List<Int> = emptyList()
++      var room = ByteBuffer.allocateDirect(1 shl 20)
++      val info = MediaCodec.BufferInfo()
++      val splice = Splice()
++      for ((k, piece) in s.pieces.withIndex()) {
++        splice.piece(piece.end, k == s.pieces.lastIndex)
++        open(context, piece.uri).use { fd ->
++          val x = MediaExtractor()
++          try {
++            x.setDataSource(fd.fileDescriptor)
++            // the picture's track, then the sound's
++            val at = (0 until x.trackCount).sortedBy { if (isVideo(x.getTrackFormat(it))) 0 else 1 }
++            val f = at.map(x::getTrackFormat)
++            val first = formats
++            if (first == null) {
++              formats = f
++              tracks = f.map(muxer::addTrack)
++              muxer.start()
++            } else if (first.size != f.size || first.zip(f).any { (a, b) -> !same(a, b) }) {
++              error("the encoder's settings changed")
++            }
++            f.forEach { if (it.containsKey(MediaFormat.KEY_MAX_INPUT_SIZE)) room = roomFor(room, it.getInteger(MediaFormat.KEY_MAX_INPUT_SIZE)) }
++            at.forEach(x::selectTrack)
++            while (true) {
++              val t = x.sampleTime
++              if (t < 0 || splice.over(t)) break
++              val n = at.indexOf(x.sampleTrackIndex)
++              val time = if (isVideo(f[n])) splice.picture(t) else splice.sound(t)
++              if (time != null) {
++                room = roomFor(room, x.sampleSize.toInt())
++                room.clear()
++                val size = x.readSampleData(room, 0)
++                info.set(0, size, time, if (x.sampleFlags and MediaExtractor.SAMPLE_FLAG_SYNC != 0) MediaCodec.BUFFER_FLAG_KEY_FRAME else 0)
++                muxer.writeSampleData(tracks[n], room, info)
++                length = maxOf(length, time)
++              }
++              if (!x.advance()) break
++            }
++          } finally {
++            x.release()
++          }
++        }
++      }
++      muxer.stop()
++      whole = true
++    } finally {
++      runCatching { muxer.release() }
++      out.close(whole)
++    }
++    return out.where to length
++  }
++
++  private fun isVideo(f: MediaFormat) = f.getString(MediaFormat.KEY_MIME).orEmpty().startsWith("video/")
++
++  private fun same(a: MediaFormat, b: MediaFormat) =
++    a.getString(MediaFormat.KEY_MIME) == b.getString(MediaFormat.KEY_MIME) &&
++      listOf("csd-0", "csd-1", "csd-2").all { a.getByteBuffer(it) == b.getByteBuffer(it) }
++
++  private fun roomFor(b: ByteBuffer, size: Int) = if (size <= b.capacity()) b else ByteBuffer.allocateDirect(size + size / 4)
++
++  private fun open(context: Context, uri: String) =
++    context.contentResolver.openFileDescriptor(Uri.parse(uri), "r") ?: error("a part is missing")
++
++  private fun show(context: Context, uri: String) = runCatching {
++    val u = Uri.parse(uri)
++    if (u.scheme == "content") context.contentResolver.update(u, ContentValues().apply { put(MediaStore.Video.Media.IS_PENDING, 0) }, null, null)
++  }.onFailure { Log.e(TAG, "a part stays hidden: ${it.message}") }
++
++  fun discard(context: Context, uris: List<String>) {
++    for (uri in uris) runCatching {
++      val u = Uri.parse(uri)
++      if (u.scheme == "file") File(u.path!!).delete() else context.contentResolver.delete(u, null, null)
++    }
++  }
++}
 diff --git a/android/app/src/main/res/values/strings.xml b/android/app/src/main/res/values/strings.xml
 index 10732ad..5c4aa31 100644
 --- a/android/app/src/main/res/values/strings.xml
@@ -5749,8 +6183,67 @@ index 0000000..0021892
 +    assertNull(GameRecorder.avcProfile("video/avc", ByteBuffer.wrap(ByteArray(8))))
 +  }
 +}
+diff --git a/android/app/src/test/java/com/rfandango/haku_x/record/SessionTest.kt b/android/app/src/test/java/com/rfandango/haku_x/record/SessionTest.kt
+new file mode 100644
+index 0000000..0ad1f5d
+--- /dev/null
++++ b/android/app/src/test/java/com/rfandango/haku_x/record/SessionTest.kt
+@@ -0,0 +1,53 @@
++package com.rfandango.haku_x.record
++
++import com.rfandango.haku_x.record.RecordSession.Piece
++import java.io.File
++import org.junit.Assert.assertEquals
++import org.junit.Assert.assertNull
++import org.junit.Assert.assertTrue
++import org.junit.Test
++
++class SessionTest {
++  @Test fun goingBack() {
++    val s = RecordSession("r", "Game: One", 960, 720, emptyList())
++    // saved at 10 s of the first piece, loaded at 25 s
++    val at10 = s.copy(pieces = listOf(Piece("a", 10_000_000)))
++    var now = s.back(at10, Piece("a", 25_000_000))
++    assertEquals(at10.pieces, now.pieces)
++    // on from there 7 s, saved again, 3 s more, back to the second save
++    val at17 = now.copy(pieces = now.pieces + Piece("b", 7_000_000))
++    now = now.back(at17, Piece("b", 10_000_000))
++    assertEquals(17_000_000, now.length)
++    // back to the first: the second piece is out, and still to be deleted
++    now = now.back(at10, Piece("c", 1_000_000))
++    assertEquals(10_000_000, now.length)
++    assertEquals(listOf("a", "b", "c"), now.files)
++    // a state of another recording: nothing is cut
++    now = now.back(at10.copy(id = "other"), Piece("d", 2_000_000))
++    assertEquals(listOf("a", "d"), now.pieces.map { it.uri })
++    val f = File.createTempFile("session", "")
++    now.write(f)
++    assertEquals(now, RecordSession.read(f))
++    f.writeText("x")
++    assertNull(RecordSession.read(f))
++    f.delete()
++  }
++
++  /** Two pieces of a steady 60 pictures a second and their sound: the whole is steady too. */
++  @Test fun splice() {
++    val frame = 1024 * 1_000_000L / 48_000
++    val x = Splice()
++    val pictures = mutableListOf<Long>()
++    val sound = mutableListOf<Long>()
++    x.piece(5_000_000, false)
++    for (i in 0 until 500) x.picture(i * 16_667L)?.let { pictures += it }
++    for (i in 0 until 400) x.sound(i * frame)?.let { sound += it }
++    x.piece(3_000_000, true)
++    for (i in 0 until 180) x.picture(5_000 + i * 16_667L)?.let { pictures += it }
++    for (i in 0 until 140) x.sound(i * frame)?.let { sound += it }
++    assertEquals(300 + 180, pictures.size)
++    assertTrue(pictures.zipWithNext().all { (a, b) -> b - a in 4_000..22_000 })
++    assertTrue(sound.zipWithNext().all { (a, b) -> b - a in frame..frame * 3 / 2 })
++    assertTrue(sound.last() < 8_000_000)
++  }
++}
 diff --git a/hw/xbox/hle/vk/swapchain.c b/hw/xbox/hle/vk/swapchain.c
-index 398b7a0..9db1795 100644
+index 398b7a0..bb42dcd 100644
 --- a/hw/xbox/hle/vk/swapchain.c
 +++ b/hw/xbox/hle/vk/swapchain.c
 @@ -26,6 +26,12 @@
@@ -5792,7 +6285,7 @@ index 398b7a0..9db1795 100644
      uint64_t value;             /* its last submit's on the timeline */
      bool ramp_stale;            /* its share of the ramp buffer is behind */
  } PsFrame;
-@@ -104,6 +116,34 @@ static struct {
+@@ -104,6 +116,35 @@ static struct {
      uint64_t shown_key;
  } g_ps;
  
@@ -5806,6 +6299,7 @@ index 398b7a0..9db1795 100644
 +    unsigned want_fps, asked, done;     /* the asking the window's thread has followed */
 +    unsigned drawn_n, left_out; /* atomic: frames */
 +    bool failed;                /* atomic */
++    bool ready;                 /* atomic: sc is there */
 +    int64_t out_ns;             /* atomic: the last frame the encoder has given back was presented then */
 +    struct ANativeWindow *win;
 +    unsigned fps;
@@ -5827,7 +6321,7 @@ index 398b7a0..9db1795 100644
  /* ---- shaders ---- */
  
  /* rect: x0, y0, x1, y1 in the window's clip space; rot: that space turned
-@@ -395,10 +435,10 @@ static bool init(void)
+@@ -395,10 +436,10 @@ static bool init(void)
      VkPipelineLayoutCreateInfo lci = {
          .sType = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO, .setLayoutCount = 1,
          .pSetLayouts = &g_ps.dsl, .pushConstantRangeCount = 1, .pPushConstantRanges = &pcr };
@@ -5841,7 +6335,7 @@ index 398b7a0..9db1795 100644
          .poolSizeCount = 2, .pPoolSizes = ps };
      VkBufferCreateInfo bci = { .sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO, .size = PS_FRAMES * PS_RAMP,
                                 .usage = VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT };
-@@ -427,19 +467,21 @@ static bool init(void)
+@@ -427,19 +468,21 @@ static bool init(void)
                                          .flags = VK_COMMAND_POOL_CREATE_TRANSIENT_BIT,
                                          .queueFamilyIndex = g_hvk.qfam };
          VkSemaphoreCreateInfo si = { .sType = VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO };
@@ -5866,7 +6360,7 @@ index 398b7a0..9db1795 100644
              return false;
          }
          f->ramp_stale = true;
-@@ -641,8 +683,18 @@ static void lose_window(void)
+@@ -641,8 +684,18 @@ static void lose_window(void)
      drop_window();
  }
  
@@ -5885,7 +6379,7 @@ index 398b7a0..9db1795 100644
      if (!g_ps.shown || !win || win != g_ps.win || g_ps.stale || !g_ps.sc || key != g_ps.shown_key ||
          (uint32_t)ANativeWindow_getWidth(win) != g_ps.wsize.width ||
          (uint32_t)ANativeWindow_getHeight(win) != g_ps.wsize.height || hle_disp_gamma_seq() != g_ps.ramp_gen) {
-@@ -865,6 +917,357 @@ static void log_path(unsigned p, bool fxaa, uint32_t vw, uint32_t vh)
+@@ -865,6 +918,371 @@ static void log_path(unsigned p, bool fxaa, uint32_t vw, uint32_t vh)
              p == P_AREA ? "averaged down" : p == P_SGSR ? "scaled up by SGSR" : "bilinear");
  }
  
@@ -5928,6 +6422,7 @@ index 398b7a0..9db1795 100644
 +        __atomic_store_n(&g_rec.drawn_n, 0, __ATOMIC_RELAXED);
 +        __atomic_store_n(&g_rec.left_out, 0, __ATOMIC_RELAXED);
 +        __atomic_store_n(&g_rec.failed, false, __ATOMIC_RELAXED);
++        __atomic_store_n(&g_rec.ready, false, __ATOMIC_RELAXED);
 +        __atomic_store_n(&g_rec.out_ns, 0, __ATOMIC_RELAXED);
 +        g_rec.why[0] = 0;
 +    }
@@ -6123,6 +6618,19 @@ index 398b7a0..9db1795 100644
 +    pthread_mutex_unlock(&g_rec.mu);
 +}
 +
++void hle_record_prepare(void)
++{
++    if (g_rec.win && !g_rec.sc && !__atomic_load_n(&g_rec.failed, __ATOMIC_RELAXED)) {
++        rec_make();
++    }
++    __atomic_store_n(&g_rec.ready, g_rec.win && g_rec.sc, __ATOMIC_RELEASE);
++}
++
++bool hle_record_ready(void)
++{
++    return __atomic_load_n(&g_rec.ready, __ATOMIC_ACQUIRE);
++}
++
 +bool hle_record_size(uint32_t *w, uint32_t *h)
 +{
 +    if (!g_rec.win) {
@@ -6243,7 +6751,7 @@ index 398b7a0..9db1795 100644
  void hle_present_end(float sx, float sy, bool fxaa, int upscale, bool average, uint64_t key)
  {
      g_ps.shown = false;
-@@ -926,23 +1329,9 @@ void hle_present_end(float sx, float sy, bool fxaa, int upscale, bool average, u
+@@ -926,23 +1344,9 @@ void hle_present_end(float sx, float sy, bool fxaa, int upscale, bool average, u
              VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT);
      rendering(cb, g_ps.view[g_ps.idx], iw, ih, true);
      if (g_ps.have) {
@@ -6268,7 +6776,7 @@ index 398b7a0..9db1795 100644
          quad(cb, f, 0, g_ps.pipe[p], src, pc, iw, ih);
          log_path(p, fxaa_done, (uint32_t)(vw + 0.5f), (uint32_t)(vh + 0.5f));
      }
-@@ -992,7 +1381,9 @@ void hle_present_end(float sx, float sy, bool fxaa, int upscale, bool average, u
+@@ -992,7 +1396,9 @@ void hle_present_end(float sx, float sy, bool fxaa, int upscale, bool average, u
      } else {
          hle_vk_check(r, "vkQueueSubmit2 (present)");
      }
@@ -6279,7 +6787,7 @@ index 398b7a0..9db1795 100644
          g_ps.using = false;
          hle_disp_use_end();
      }
-@@ -1009,6 +1400,15 @@ void hle_present_end(float sx, float sy, bool fxaa, int upscale, bool average, u
+@@ -1009,6 +1415,15 @@ void hle_present_end(float sx, float sy, bool fxaa, int upscale, bool average, u
          g_present_ns += hle_now_ns() - tp0;
          hle_vk_queue_unlock();
      }
@@ -6296,10 +6804,10 @@ index 398b7a0..9db1795 100644
          g_ps.shown = true;
          g_ps.shown_key = key;
 diff --git a/hw/xbox/hle/vk/swapchain.h b/hw/xbox/hle/vk/swapchain.h
-index c1c1c94..82f70db 100644
+index c1c1c94..2925ed2 100644
 --- a/hw/xbox/hle/vk/swapchain.h
 +++ b/hw/xbox/hle/vk/swapchain.h
-@@ -37,4 +37,25 @@ bool hle_present_frame(uint32_t *w, uint32_t *h);
+@@ -37,4 +37,30 @@ bool hle_present_frame(uint32_t *w, uint32_t *h);
   * key: what hle_present_unchanged compares next. */
  void hle_present_end(float sx, float sy, bool fxaa, int upscale, bool average, uint64_t key);
  
@@ -6319,6 +6827,11 @@ index c1c1c94..82f70db 100644
 +/* The window's thread, at each refresh, before the calls above: what
 + * hle_record_set asked for. */
 +void hle_record_poll(void);
++/* The same thread, inside a frame: the encoder's images made now, not with
++ * the first picture to go in (which then waits for them). */
++void hle_record_prepare(void);
++/* They are there; any thread. */
++bool hle_record_ready(void);
 +/* The recording's size (false: none), and the frame's half size in it, as
 + * hle_present_end's: before that. */
 +bool hle_record_size(uint32_t *w, uint32_t *h);
@@ -6708,7 +7221,7 @@ index 0000000..22d14be
 +    return a;
 +}
 diff --git a/native/app/present.c b/native/app/present.c
-index dfd48bd..0773175 100644
+index dfd48bd..5a4320a 100644
 --- a/native/app/present.c
 +++ b/native/app/present.c
 @@ -121,39 +121,42 @@ static void debug_poll(void)
@@ -6795,7 +7308,11 @@ index dfd48bd..0773175 100644
      debug_poll();
      const bool fxaa = g_dbg.fxaa < 0 ? g_fxaa : g_dbg.fxaa != 0;
      const int upscale = g_dbg.upscale < 0 ? g_upscale : g_dbg.upscale;
-@@ -186,6 +202,16 @@ bool nc_present_frame(struct ANativeWindow *win)
+@@ -183,9 +199,20 @@ bool nc_present_frame(struct ANativeWindow *win)
+         return false;
+     }
+     nc_dev_nv2a_display_pickup(now_ns()); /* the vblank keeps clear of it */
++    hle_record_prepare();
      float sx = 1.0f, sy = 1.0f;
      if (hle_present_frame(&fw, &fh)) {
          place(fw, fh, ww, wh, &sx, &sy);
@@ -6814,10 +7331,10 @@ index dfd48bd..0773175 100644
      hle_present_end(sx, sy, fxaa, upscale, g_dbg.average, key);
 diff --git a/native/app/record_jni.c b/native/app/record_jni.c
 new file mode 100644
-index 0000000..0928f45
+index 0000000..9d79cb9
 --- /dev/null
 +++ b/native/app/record_jni.c
-@@ -0,0 +1,150 @@
+@@ -0,0 +1,163 @@
 +/*
 + * hakuX native core, app front end — recording the game to a video
 + * (com.rfandango.haku_x.record.RecordCore): the encoder's surface to the
@@ -6827,6 +7344,7 @@ index 0000000..0928f45
 +#include "native/core/denoise.h"
 +#include "native/core/irq.h"
 +#include "native/core/record.h"
++#include "native/kernel/kernel.h"
 +#include "hw/xbox/hle/vk/swapchain.h"
 +
 +#include <android/native_window_jni.h>
@@ -6859,6 +7377,18 @@ index 0000000..0928f45
 +FN(jboolean, endPicture)(JNIEnv *env, jclass cls)
 +{
 +    return hle_record_set(NULL, 0, false);
++}
++
++/* The game's next picture goes in. */
++FN(jboolean, ready)(JNIEnv *env, jclass cls)
++{
++    return hle_record_ready();
++}
++
++/* The game waits (for a recording that goes on after a savestate's load), or no more. */
++FN(void, hold)(JNIEnv *env, jclass cls, jboolean on)
++{
++    nc_kernel_hold(NC_HOLD_RECORD, on);
 +}
 +
 +FN(void, endSound)(JNIEnv *env, jclass cls)
@@ -9089,7 +9619,7 @@ index 04ea925..b510975 100644
  {
      time_write(true, 0);
 diff --git a/native/kernel/kernel.c b/native/kernel/kernel.c
-index 801f0ff..7504ab2 100644
+index 801f0ff..807206f 100644
 --- a/native/kernel/kernel.c
 +++ b/native/kernel/kernel.c
 @@ -6,6 +6,7 @@
@@ -9100,18 +9630,39 @@ index 801f0ff..7504ab2 100644
  #include "native/core/irq.h"
  #include "hw/xbox/hle/hitch.h"
  
-@@ -1506,6 +1507,9 @@ static void slow_sysop(NcKernel *k, enum NcSysOp op, uint32_t eip, uint16_t ordi
+@@ -1506,7 +1507,29 @@ static void slow_sysop(NcKernel *k, enum NcSysOp op, uint32_t eip, uint16_t ordi
  void nc_kernel_set_paused(NcKernel *k, bool on)
  {
      nc_log("hakuX-native", "%s requested (the activity: paused, or its menu open)", on ? "pause" : "resume");
-+    struct timespec ts;
-+    clock_gettime(CLOCK_MONOTONIC, &ts);
-+    nc_rec_pause(on, (int64_t)ts.tv_sec * 1000000000ll + ts.tv_nsec);
-     nc_pause_set(on);
+-    nc_pause_set(on);
++    nc_kernel_hold(NC_HOLD_APP, on);
++}
++
++static pthread_mutex_t g_hold_mu = PTHREAD_MUTEX_INITIALIZER;
++static unsigned g_hold;
++
++void nc_kernel_hold(unsigned who, bool on)
++{
++    pthread_mutex_lock(&g_hold_mu);
++    const unsigned was = g_hold;
++    __atomic_store_n(&g_hold, on ? was | who : was & ~who, __ATOMIC_RELEASE);
++    if (!was != !g_hold) {
++        struct timespec ts;
++        clock_gettime(CLOCK_MONOTONIC, &ts);
++        nc_rec_pause(g_hold != 0, (int64_t)ts.tv_sec * 1000000000ll + ts.tv_nsec);
++        nc_pause_set(g_hold != 0);
++    }
++    pthread_mutex_unlock(&g_hold_mu);
++}
++
++bool nc_kernel_held(void)
++{
++    return __atomic_load_n(&g_hold, __ATOMIC_ACQUIRE) != 0;
  }
  
+ /* The emulation pauses with the activity (the device suspends, another app
 diff --git a/native/kernel/kernel.h b/native/kernel/kernel.h
-index 68d2c9f..95b4001 100644
+index 68d2c9f..8a4258f 100644
 --- a/native/kernel/kernel.h
 +++ b/native/kernel/kernel.h
 @@ -471,6 +471,9 @@ void nc_ke_time_stale(void);
@@ -9124,6 +9675,81 @@ index 68d2c9f..95b4001 100644
  /* The guest's CPU held by the host on its own thread (hle_host_guest_hold):
   * the guest's time goes on for the hold's first 8 ms, then stands still
   * till its end, as through a pause, the devices going on. _begin: false if
+@@ -486,6 +489,11 @@ unsigned nc_ke_held(uint64_t *out_ns, uint64_t *max_ns);
+  * while the time stands still, as if it went on now. */
+ uint64_t nc_ke_host_ns(uint64_t guest_ns);
+ /* The activity paused or resumed (NativeCoreActivity): see nc_pause_set. */
++/* What keeps the emulation paused: it runs while none does. Any thread. */
++enum { NC_HOLD_APP = 1, NC_HOLD_RECORD = 2 };
++void nc_kernel_hold(unsigned who, bool on);
++/* Whether one does (a savestate's load goes on by it). */
++bool nc_kernel_held(void);
+ void nc_kernel_set_paused(NcKernel *k, bool on);
+ /* The guest's CPU in a kernel entry: blocks while the emulation is paused,
+  * its time (kernel and RDTSC) and the hitch monitor stopped meanwhile. */
+diff --git a/native/state/save.c b/native/state/save.c
+index 5456c33..5781872 100644
+--- a/native/state/save.c
++++ b/native/state/save.c
+@@ -17,6 +17,7 @@
+ #include "native/state/sections.h"
+ #include "native/core/core.h"
+ #include "native/core/irq.h"
++#include "native/core/record.h"
+ #include "hw/xbox/hle/host.h"
+ #include "hw/xbox/hle/pb/pbmode.h"
+ #include "hw/xbox/hle/pb/pbstate.h"
+@@ -206,6 +207,14 @@ void nc_state_cpu_work(NcKernel *k, const NcFrame *f, bool idle)
+     pthread_mutex_unlock(&g_req.mu);
+ }
+ 
++/* The emulation, and a recording's clock with it: a recording goes from the
++ * moment saved right on to what comes after. */
++static void pause_all(bool on)
++{
++    nc_rec_pause(on, (int64_t)mono_ns());
++    nc_pause_set(on);
++}
++
+ const char *nc_state_save(const char *path)
+ {
+     if (!g_core) {
+@@ -220,7 +229,7 @@ const char *nc_state_save(const char *path)
+     /* the frame before the next flip: the decoder stops at its stall, the
+      * guest runs on to its next kernel entry (paused meanwhile: for that) */
+     if (was_paused) {
+-        nc_pause_set(false);
++        pause_all(false);           /* what it still draws and plays is in a recording, too */
+     }
+     bool parked = hle_pb_park(true, 500000000ull);
+     if (!parked) {
+@@ -238,7 +247,7 @@ const char *nc_state_save(const char *path)
+         g_req.done = false;
+         g_req.result = NULL;
+         pthread_mutex_unlock(&g_req.mu);
+-        nc_pause_set(true);
++        pause_all(true);
+         nc_pause_kick();
+         struct timespec ts;
+         clock_gettime(CLOCK_MONOTONIC, &ts);
+@@ -257,7 +266,7 @@ const char *nc_state_save(const char *path)
+         pthread_mutex_unlock(&g_req.mu);
+     }
+     hle_pb_unpark();
+-    nc_pause_set(was_paused);
++    pause_all(was_paused);
+     nc_log("hakuX-native-state", "save: %s in %.0f ms", result ? result : "saved", (mono_ns() - t0) / 1e6);
+     return result;
+ }
+@@ -334,7 +343,7 @@ const char *nc_state_load(const char *path)
+          * for the GPU). */
+         hle_pb_kick();
+     }
+-    nc_pause_set(false);
++    nc_pause_set(nc_kernel_held());
+     nc_log("hakuX-native-state", "load %s: %s in %.0f ms (made by %s %s, guest time %.1f s)", path, err ? err : "done",
+            (mono_ns() - t0) / 1e6, info.core_version, info.core_git, info.guest_ns / 1e9);
+     return err;
 diff --git a/tests/hle/CMakeLists.txt b/tests/hle/CMakeLists.txt
 index d58451f..84f40de 100644
 --- a/tests/hle/CMakeLists.txt

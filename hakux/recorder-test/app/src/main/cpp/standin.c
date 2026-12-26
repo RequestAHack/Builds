@@ -263,7 +263,7 @@ static void *sound(void *arg)
     return NULL;
 }
 
-JNIEXPORT void JNICALL Java_test_recorder_Main_pauseGame(JNIEnv *env, jobject o, jboolean on)
+static void pause_game(bool on)
 {
     const int64_t now = mono();
     pthread_mutex_lock(&g_mu);
@@ -282,6 +282,27 @@ JNIEXPORT void JNICALL Java_test_recorder_Main_pauseGame(JNIEnv *env, jobject o,
     }
     pthread_mutex_unlock(&g_mu);
 }
+
+JNIEXPORT void JNICALL Java_test_recorder_Main_pauseGame(JNIEnv *env, jobject o, jboolean on)
+{
+    pause_game(on);
+}
+
+/* The game stopped: where it is, and put back there (a savestate). */
+JNIEXPORT jlong JNICALL Java_test_recorder_Main_saveGame(JNIEnv *env, jobject o)
+{
+    return g_game_ns;
+}
+
+JNIEXPORT void JNICALL Java_test_recorder_Main_loadGame(JNIEnv *env, jobject o, jlong at)
+{
+    pthread_mutex_lock(&g_mu);
+    g_game_ns = at;
+    pthread_mutex_unlock(&g_mu);
+}
+
+FN(jboolean, ready)(JNIEnv *env, jclass cls) { return g_win != NULL; }
+FN(void, hold)(JNIEnv *env, jclass cls, jboolean on) { pause_game(on); }
 
 FN(jboolean, begin)(JNIEnv *env, jclass cls, jobject surface, jint fps, jboolean live)
 {
