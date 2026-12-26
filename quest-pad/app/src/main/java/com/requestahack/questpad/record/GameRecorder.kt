@@ -164,7 +164,7 @@ class GameRecorder private constructor(
         }
       } else if (i >= 0) {
         if (info.size > 0 && info.flags and MediaCodec.BUFFER_FLAG_CODEC_CONFIG == 0) {
-          val mono = info.presentationTimeUs * 1000 // the surface's: System.nanoTime's
+          val mono = GamePicture.shownAt(info.presentationTimeUs * 1000) // the surface's: System.nanoTime's
           // never the same time twice: a frame that was on its way as the game stopped
           info.presentationTimeUs = maxOf(RecordCore.time(mono) / 1000, last + 1)
           last = info.presentationTimeUs

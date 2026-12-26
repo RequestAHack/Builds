@@ -33,6 +33,22 @@ internal object GamePicture {
     private set
   private var run: Run? = null
 
+  /** When the last frames were handed to the encoder, which stamps them so, and when each was on the screen. */
+  private val handed = LongArray(64)
+  private val seen = LongArray(64)
+  private var frames = 0
+
+  private fun note(given: Long, shot: Long) = synchronized(handed) {
+    handed[frames % 64] = given
+    seen[frames++ % 64] = shot
+  }
+
+  /** For a frame out of the encoder: copying takes a while, so it was on the screen before its stamp. */
+  fun shownAt(stamp: Long): Long = synchronized(handed) {
+    val i = (0 until minOf(frames, 64)).minByOrNull { abs(handed[it] - stamp) } ?: return stamp
+    if (abs(handed[i] - stamp) < 40_000_000L) minOf(stamp, seen[i]) else stamp
+  }
+
   fun shape(): FloatArray? {
     val p = place
     if (p.isEmpty) return null
@@ -78,7 +94,7 @@ internal object GamePicture {
       if (still) {
         next = 0
         badSince = 0
-        if (live && !copying && vsync - lastAt >= AGAIN_NS) last?.let(::draw)
+        if (live && !copying && vsync - lastAt >= AGAIN_NS) last?.let { draw(it, System.nanoTime()) }
         return
       }
       if (vsync < next - EARLY_NS) return
@@ -102,12 +118,13 @@ internal object GamePicture {
       val into = spare?.takeIf { it.width == w && it.height == h } ?: Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
       spare = null
       copying = true
+      val shot = System.nanoTime()
       try {
         PixelCopy.request(v, from, into, { r ->
           copying = false
           if (r == PixelCopy.SUCCESS && going) {
             badSince = 0
-            if (draw(into)) {
+            if (draw(into, shot)) {
               spare = last
               last = into
             }
@@ -134,7 +151,7 @@ internal object GamePicture {
       why = why ?: what
     }
 
-    private fun draw(b: Bitmap): Boolean {
+    private fun draw(b: Bitmap, shot: Long): Boolean {
       if (!going || why != null) return false
       return try {
         val c = surface.lockHardwareCanvas()
@@ -142,6 +159,7 @@ internal object GamePicture {
           if (b.width != c.width || b.height != c.height) c.drawColor(Color.BLACK)
           c.drawBitmap(b, (c.width - b.width) / 2f, (c.height - b.height) / 2f, paint)
         } finally {
+          note(System.nanoTime(), shot)
           surface.unlockCanvasAndPost(c)
         }
         lastAt = System.nanoTime()

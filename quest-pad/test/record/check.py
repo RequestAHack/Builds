@@ -44,6 +44,8 @@ for f in sys.argv[1:]:
     print(f"CHECK   beeps after flashes by {[round(x * 1000) for x in off]} ms")
     print(f"CHECK   seconds between flashes {[round(y - x, 3) for x, y in zip(flash, flash[1:])]}")
     print(f"CHECK   seconds between beeps {[round(y - x, 3) for x, y in zip(beep, beep[1:])]}")
+    if off:
+        print(f"CHECK   in the middle {sorted(off)[len(off) // 2] * 1000:.0f} ms")
     if pts != sorted(pts):
         bad.append(f'{n}: times out of order ' + str([(x, y) for x, y in zip(pts, pts[1:]) if y < x][:5]))
     if len(off) < 3 or max(map(abs, off)) > 0.09:

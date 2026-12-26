@@ -15,7 +15,8 @@ page.sound(e => {
     return;
   }
   const b = e.outputBuffer, now = page.gameTime();
-  if (at === null || Math.abs(now - at) > 120) { console.log("questpad: beep clock put right by " + (now - at)); at = now; }
+  if (at === null || Math.abs(now - at) > 200) { console.log("questpad: beep clock put right by " + (now - at)); at = now; }
+  else at += (now - at) / 32; // the callbacks come unevenly: the mean of them
   for (let i = 0; i < b.length; i++) {
     const t = at + i * 1000 / b.sampleRate, v = t % 1000 < 100 ? 0.5 * Math.sin(t * 2 * Math.PI) : 0;
     for (let c = 0; c < b.numberOfChannels; c++) b.getChannelData(c)[i] = v;
