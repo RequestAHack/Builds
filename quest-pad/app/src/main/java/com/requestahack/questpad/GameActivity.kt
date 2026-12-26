@@ -250,6 +250,13 @@ class GameActivity : Activity(), OnScreenController.ControllerListener {
         setWays()
       }
       "state" -> stateDone(m)
+      "states" -> {
+        states.clear()
+        val all = m.optJSONArray("all")
+        for (i in 0 until (all?.length() ?: 0)) all?.optJSONObject(i)?.let { states[it.optInt("slot")] = Kept(it.optLong("at"), it.optBoolean("fits")) }
+        Log.i(TAG, "states kept ${states.keys}")
+        stateMenu?.takeIf { it.isShowing }?.refresh()
+      }
       "pcm" -> {
         val at = pageClock.nanos(m.optDouble("sent"), m.optDouble("at"))
         RecordCore.gameSound(Base64.decode(m.optString("data"), Base64.DEFAULT), m.optInt("rate"), at + PICTURE_LATE_NS)
@@ -479,8 +486,9 @@ class GameActivity : Activity(), OnScreenController.ControllerListener {
 
   // ------------------------------------------------------------ save states
 
-  /** What is in each slot of this run: its time and the clock it was saved at. */
-  private val states = java.util.TreeMap<Int, String>()
+  /** What is in this quest's slots, as the page says: when it was saved, and whether the engine still is the one it fits. */
+  private class Kept(val at: Long, val fits: Boolean)
+  private val states = java.util.TreeMap<Int, Kept>()
   private var stateMenu: RetroMenu? = null
 
   private fun showStates(save: Boolean) {
@@ -493,10 +501,14 @@ class GameActivity : Activity(), OnScreenController.ControllerListener {
       MenuPage(if (save) "Save State" else "Load State") {
         (1..STATE_SLOTS).map { slot ->
           val there = states[slot]
-          MenuRow("Slot $slot", if (there == null) "Empty" else "Saved $there", tap = if (!save && there == null) null else ({
+          MenuRow("Slot $slot", when {
+            there == null -> "Empty"
+            there.fits -> "Saved " + java.text.DateFormat.getDateTimeInstance(java.text.DateFormat.MEDIUM, java.text.DateFormat.SHORT).format(java.util.Date(there.at))
+            else -> "From before the game engine was updated: it can't be loaded any more."
+          }, tap = if (!save && there == null) null else ({
             if (save && there != null) menu.confirm("Replace the state in slot $slot?") { state(save, slot) } else state(save, slot)
           }))
-        } + MenuRow("States last until you close the quest.", "Use the game's own save as well: that one stays.")
+        } + MenuRow("States stay when you close the app.", "An update of the game engine ends them, so use the game's own save as well.")
       }
     }) { stateMenu = null }
   }
@@ -508,7 +520,6 @@ class GameActivity : Activity(), OnScreenController.ControllerListener {
     val save = m.optString("op") == "save"
     val wrong = m.optString("error")
     Log.i(TAG, "state ${m.optString("op")} $slot $wrong")
-    if (wrong.isEmpty() && save) states[slot] = java.text.DateFormat.getTimeInstance().format(java.util.Date())
     Toast.makeText(this, when {
       wrong.isNotEmpty() -> if (save) "Not saved. $wrong" else "Not loaded. $wrong"
       save -> "State saved in slot $slot."
