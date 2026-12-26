@@ -1,0 +1,5 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+  <application android:label="recorder test">
+    <activity android:name=".Main" android:exported="true"/>
+  </application>
+</manifest>

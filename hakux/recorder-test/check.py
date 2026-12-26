@@ -1,0 +1,56 @@
+"""python3 check.py <folder of the videos> <log>: whether each is a whole video, seven seconds
+long without its pause, with the flash and the beep together."""
+import array, glob, json, os, re, subprocess, sys
+
+folder, log = sys.argv[1], open(sys.argv[2], errors='replace').read()
+bad = []
+
+
+def out(*cmd):
+    return subprocess.run(cmd, check=True, capture_output=True).stdout
+
+
+def starts(times, on):
+    r, was = [], True
+    for t, x in zip(times, on):
+        if x and not was:
+            r.append(t)
+        was = x
+    return r
+
+
+names = re.findall(r'RECTEST *: (\w+): saved true', log)
+files = {re.sub(r' \d{4}-.*', '', os.path.basename(f)): f for f in glob.glob(folder + '/**/*.mp4', recursive=True)}
+print('recorded:', names)
+if 'FAILED' in log or 'DONE' not in log or 'none: saved false' not in log:
+    bad.append('the run itself')
+if len(names) < 6 or set(names) - set(files):
+    bad.append(f'videos missing: {set(names) - set(files)}')
+for n, f in sorted(files.items()):
+    info = json.loads(out('ffprobe', '-v', 'error', '-count_frames', '-show_streams', '-show_format', '-of', 'json', f))
+    v = next(s for s in info['streams'] if s['codec_type'] == 'video')
+    a = next((s for s in info['streams'] if s['codec_type'] == 'audio'), None)
+    length = float(info['format']['duration'])
+    frames = int(v['nb_read_frames'])
+    line = f"{n}: {v['codec_name']} {v.get('profile')} {v['width']}x{v['height']}, {frames} frames, {length:.2f} s, sound {a and a['codec_name']}"
+    pts = [float(x) for x in out('ffprobe', '-v', 'error', '-select_streams', 'v', '-show_entries', 'frame=pts_time', '-of', 'csv=p=0', f).decode().replace(',', ' ').split()]
+    w = out('ffmpeg', '-v', 'error', '-i', f, '-map', '0:v', '-fps_mode', 'passthrough', '-vf', 'scale=16:16', '-pix_fmt', 'gray', '-f', 'rawvideo', '-')
+    flash = starts(pts, [sum(w[i * 256:i * 256 + 256]) > 200 * 256 for i in range(len(w) // 256)])
+    if not 6.4 < length < 8.2:
+        bad.append(f'{n}: {length} s long')
+    if pts != sorted(pts) or max(y - x for x, y in zip(pts, pts[1:])) > 0.5:
+        bad.append(f'{n}: times out of order, or a gap')
+    if a:
+        pcm = array.array('h', out('ffmpeg', '-v', 'error', '-i', f, '-map', '0:a', '-ac', '1', '-ar', '48000', '-f', 's16le', '-'))
+        k = 240
+        at = float(a['start_time'])
+        beep = starts([at + i / 48000 for i in range(0, len(pcm), k)], [max(map(abs, pcm[i:i + k])) > 3000 for i in range(0, len(pcm), k)])
+        off = [min((b - x for b in beep), key=abs) for x in flash] if beep else []
+        line += f"; beeps after flashes by {[round(x * 1000) for x in off]} ms"
+        if len(off) < 5 or max(map(abs, off)) > 0.09:
+            bad.append(f'{n}: picture and sound apart')
+    elif n != 'mute':
+        bad.append(f'{n}: no sound')
+    print(line)
+print('\n'.join('BAD ' + b for b in bad) or 'all good')
+sys.exit(bool(bad))

@@ -1,8 +1,8 @@
 diff --git a/CHANGELOG.md b/CHANGELOG.md
-index c3867ea..9620ec9 100644
+index c3867ea..49c8cc1 100644
 --- a/CHANGELOG.md
 +++ b/CHANGELOG.md
-@@ -1,5 +1,17 @@
+@@ -1,5 +1,18 @@
  # Changelog
  
 +## v1.3.0-cheats (unofficial build)
@@ -14,6 +14,7 @@ index c3867ea..9620ec9 100644
 +- **duke-custom** — a third overlay preset, the Duke with a player's own arrangement
 +- **Controls** — every preset's layout saved to a file, and loaded from one
 +- **Memory editor** — the console's memory in hexadecimal, changed in place
++- **Record video** — the game's own picture and sound as an MP4, without the on-screen controls and the menus: H.264, H.265 or AV1, its profile, the resolution, frame rate and bitrate; from the in-game menu, or the overlay's record button
 +- **On-screen overlay** — the retropad-fast-forward preset, after RetroArch's, beside the Duke's; menu → On-Screen Overlay
 +- **Fast-forward** — the overlay's button (tap or hold), 1.5x to 4x
 +
@@ -21,7 +22,7 @@ index c3867ea..9620ec9 100644
  
  Xbox Live through Insignia, and game fixes.
 diff --git a/android/app/build.gradle.kts b/android/app/build.gradle.kts
-index 6d3022c..8895f25 100644
+index 6d3022c..33ef0db 100644
 --- a/android/app/build.gradle.kts
 +++ b/android/app/build.gradle.kts
 @@ -74,7 +74,10 @@ android {
@@ -31,13 +32,13 @@ index 6d3022c..8895f25 100644
 -      resValue("string", "app_name", "hakuX")
 +      // an unofficial build: beside hakuX's own app, not in its place
 +      applicationIdSuffix = ".cheats"
-+      versionNameSuffix = "-cheats5"
++      versionNameSuffix = "-cheats6"
 +      resValue("string", "app_name", "hakuX Cheats")
        isMinifyEnabled = true
        proguardFiles(
          getDefaultProguardFile("proguard-android-optimize.txt"),
 diff --git a/android/app/src/main/java/com/rfandango/haku_x/NativeCoreActivity.kt b/android/app/src/main/java/com/rfandango/haku_x/NativeCoreActivity.kt
-index 93fc02f..42dab47 100644
+index 93fc02f..18a3545 100644
 --- a/android/app/src/main/java/com/rfandango/haku_x/NativeCoreActivity.kt
 +++ b/android/app/src/main/java/com/rfandango/haku_x/NativeCoreActivity.kt
 @@ -1,6 +1,7 @@
@@ -61,16 +62,27 @@ index 93fc02f..42dab47 100644
  import com.rfandango.haku_x.data.AppPrefs
  import com.rfandango.haku_x.data.CheatInfo
  import com.rfandango.haku_x.data.Controllers
-@@ -47,6 +54,8 @@ import com.rfandango.haku_x.data.XboxDisc
+@@ -47,6 +54,11 @@ import com.rfandango.haku_x.data.XboxDisc
  import com.rfandango.haku_x.data.hdd.Dashboard
  import com.rfandango.haku_x.input.PadRouter
  import com.rfandango.haku_x.overlay.OverlayEditorBar
 +import com.rfandango.haku_x.overlay.OverlayPreset
 +import com.rfandango.haku_x.overlay.OverlayStore
++import com.rfandango.haku_x.record.GameRecorder
++import com.rfandango.haku_x.record.RecordMenu
++import com.rfandango.haku_x.record.RecordOptions
  import com.rfandango.haku_x.ui.theme.AppTheme
  import java.io.File
  import java.util.TimeZone
-@@ -285,6 +294,8 @@ class NativeCoreActivity : SDLActivity(), InputManager.InputDeviceListener {
+@@ -200,6 +212,7 @@ class NativeCoreActivity : SDLActivity(), InputManager.InputDeviceListener {
+   private fun restartGame() {
+     if (relaunchStarted) return
+     relaunchStarted = true
++    finishRecording()
+     RelaunchActivity.heldFrame(this).delete()
+     startActivity(
+       Intent(this, RelaunchActivity::class.java)
+@@ -285,6 +298,8 @@ class NativeCoreActivity : SDLActivity(), InputManager.InputDeviceListener {
      /* The game's mods (their files and XBE patches) and cheats (mods/):
       * the manifest the core reads as the disc opens. */
      modsArg()?.let { args += it }
@@ -79,7 +91,7 @@ index 93fc02f..42dab47 100644
      /* The players with a controller plugged in at boot: player 1 and those a
       * connected controller plays as (later ones: syncPads). */
      plugged = Controllers.load(this).padMask(Controllers.connected())
-@@ -363,6 +374,152 @@ class NativeCoreActivity : SDLActivity(), InputManager.InputDeviceListener {
+@@ -363,6 +378,232 @@ class NativeCoreActivity : SDLActivity(), InputManager.InputDeviceListener {
      return b.show()
    }
  
@@ -193,6 +205,86 @@ index 93fc02f..42dab47 100644
 +    }
 +  }
 +
++  /** The recording that runs (record/GameRecorder.kt); it is set and cleared on the UI thread. */
++  private var recorder: GameRecorder? = null
++  private var outOfSight = false
++  /** The one being finished. */
++  private var finishing: Thread? = null
++  /** One is being started or finished. */
++  private var recorderBusy = false
++  private val recordOptions by lazy { RecordOptions(this) }
++  private val recordMenu by lazy {
++    RecordMenu(recordOptions, { recorder }, start = { m -> startRecording { m.dismiss() } }, stop = { m -> stopRecording { m.dismiss() } })
++  }
++
++  private fun showRecordMenu() = showRetroMenu(recordMenu::root)
++
++  /** The overlay's button: starts one as last set, or ends the one that runs; the game goes on. */
++  private fun toggleRecording() {
++    if (menuDialogs > 0) return
++    if (recorder == null) startRecording() else stopRecording()
++  }
++
++  private fun startRecording(done: () -> Unit = {}) {
++    if (recorderBusy || recorder != null) return
++    recorderBusy = true
++    val game = gameName()
++    Thread {
++      val r = runCatching { GameRecorder.start(this, recordOptions, game) }
++      runOnUiThread {
++        recorderBusy = false
++        r.onSuccess {
++          recorder = it
++          onScreenController?.recording = true
++          fpsHandler.postDelayed(recordRunnable, RECORD_POLL_MS)
++          Toast.makeText(this, "Recording at ${it.size}.", Toast.LENGTH_SHORT).show()
++          done()
++          if (outOfSight) finishRecording()
++        }.onFailure {
++          Log.e(TAG, "record: ${it.message}", it)
++          Toast.makeText(this, it.message ?: "The recording didn't start.", Toast.LENGTH_LONG).show()
++        }
++      }
++    }.start()
++  }
++
++  private fun stopRecording(done: () -> Unit = {}) {
++    val r = recorder ?: return
++    recorder = null
++    recorderBusy = true
++    recordOver()
++    finishing = Thread {
++      val result = r.stop()
++      runOnUiThread {
++        recorderBusy = false
++        finishing = null
++        Toast.makeText(applicationContext, result.text, Toast.LENGTH_LONG).show()
++      }
++    }.also { it.start() }
++    done()
++  }
++
++  private fun recordOver() {
++    onScreenController?.recording = false
++    fpsHandler.removeCallbacks(recordRunnable)
++  }
++
++  /** The recording's end, waited for: this process is about to go, or may. */
++  private fun finishRecording(): GameRecorder.Result? {
++    finishing?.join(FINISH_MS)
++    val r = recorder ?: return null
++    recorder = null
++    recordOver()
++    return r.stop()
++  }
++
++  /** A recording that can't go on (no space left, no encoder any more) ends, with what it has. */
++  private val recordRunnable = object : Runnable {
++    override fun run() {
++      if (recorder?.trouble != null) stopRecording() else if (recorder != null) fpsHandler.postDelayed(this, RECORD_POLL_MS)
++    }
++  }
++
 +  private var fastForward = false
 +
 +  private fun setFastForward(on: Boolean) {
@@ -232,7 +324,37 @@ index 93fc02f..42dab47 100644
    /** Savestates (push-buffer mode): the menu's Save state and Load state. */
    private val saveStates by lazy {
      SaveStates(
-@@ -573,6 +730,7 @@ class NativeCoreActivity : SDLActivity(), InputManager.InputDeviceListener {
+@@ -409,6 +650,7 @@ class NativeCoreActivity : SDLActivity(), InputManager.InputDeviceListener {
+   fun restartInto(path: String) {
+     if (relaunchStarted) return
+     relaunchStarted = true
++    finishRecording()
+     Log.i(TAG, "savestate: starting the core again into $path")
+     val uri = discUri?.toString() ?: intent.getStringExtra(EXTRA_DVD_URI)
+     startActivity(
+@@ -430,6 +672,7 @@ class NativeCoreActivity : SDLActivity(), InputManager.InputDeviceListener {
+   override fun onResume() {
+     super.onResume()
+     activityPaused = false
++    outOfSight = false
+     syncPause() /* where it stopped (onPause), unless the menu is open */
+     hideSystemBars()
+     val prefs = getSharedPreferences("x1box_prefs", Context.MODE_PRIVATE)
+@@ -489,6 +732,13 @@ class NativeCoreActivity : SDLActivity(), InputManager.InputDeviceListener {
+     super.onPause()
+   }
+ 
++  /** Out of sight, the app may be ended at any time, and an unfinished video can't be played: it is saved now. */
++  override fun onStop() {
++    outOfSight = true
++    finishRecording()?.let { Toast.makeText(applicationContext, it.text, Toast.LENGTH_LONG).show() }
++    super.onStop()
++  }
++
+   override fun onDestroy() {
+     fpsHandler.removeCallbacks(fpsRunnable)
+     fpsHandler.removeCallbacks(fatalRunnable)
+@@ -573,6 +823,7 @@ class NativeCoreActivity : SDLActivity(), InputManager.InputDeviceListener {
      }
      mLayout?.addView(fps, params)
      fpsView = fps
@@ -240,16 +362,17 @@ index 93fc02f..42dab47 100644
  
      if (!BuildConfig.DEBUG) {
        return
-@@ -694,6 +852,8 @@ class NativeCoreActivity : SDLActivity(), InputManager.InputDeviceListener {
+@@ -694,6 +945,9 @@ class NativeCoreActivity : SDLActivity(), InputManager.InputDeviceListener {
      }
      overlay.setControllerListener(OverlayBridge())
      overlay.onMenuButtonTapped = { showMenu() }
 +    overlay.onFastForward = ::setFastForward
 +    overlay.onCheatsButton = ::resumeCheatMenu
++    overlay.onRecordButton = ::toggleRecording
      overlay.drawGate = overlayPacer::mayDraw
      mLayout?.addView(overlay)
      overlayPacer.attach(overlay)
-@@ -712,6 +872,17 @@ class NativeCoreActivity : SDLActivity(), InputManager.InputDeviceListener {
+@@ -712,6 +966,17 @@ class NativeCoreActivity : SDLActivity(), InputManager.InputDeviceListener {
      val shown = controlsShown ?: !hasPad
      onScreenController?.minimal = !shown
      onScreenController?.jewelHidden = hasPad && !shown
@@ -261,13 +384,13 @@ index 93fc02f..42dab47 100644
 +    val overlay = onScreenController ?: return
 +    val beside = !overlay.minimal && overlay.preset == OverlayPreset.RETROPAD
 +    val height = minOf(resources.displayMetrics.heightPixels, resources.displayMetrics.widthPixels)
-+    val x = if (beside) height * 0.24f else 0f
++    val x = if (beside) height * 0.36f else 0f
 +    fpsView?.translationX = x
 +    hitchView?.translationX = x
    }
  
    private fun hasGamepad() = Controllers.connected().isNotEmpty()
-@@ -751,9 +922,8 @@ class NativeCoreActivity : SDLActivity(), InputManager.InputDeviceListener {
+@@ -751,9 +1016,9 @@ class NativeCoreActivity : SDLActivity(), InputManager.InputDeviceListener {
        items += getString(R.string.overlay_menu_save_state) to { saveStates.showSlots(save = true) }
        items += getString(R.string.overlay_menu_load_state) to { saveStates.showSlots(save = false) }
      }
@@ -276,10 +399,27 @@ index 93fc02f..42dab47 100644
 -    }
 +    items += getString(R.string.overlay_menu_cheats) to ::showCheatMenu
 +    items += getString(R.string.overlay_menu_overlay) to ::showOverlayMenu
++    items += getString(if (recorder == null) R.string.overlay_menu_record else R.string.overlay_menu_recording) to ::showRecordMenu
      val exit = if (launchedExternally) R.string.overlay_menu_exit_frontend else R.string.overlay_menu_exit
      items += getString(exit) to ::exitGame
      showMenuDialog(
-@@ -981,6 +1151,7 @@ class NativeCoreActivity : SDLActivity(), InputManager.InputDeviceListener {
+@@ -861,6 +1126,7 @@ class NativeCoreActivity : SDLActivity(), InputManager.InputDeviceListener {
+    * goes with the game.
+    */
+   private fun exitGame() {
++    finishRecording()
+     if (!launchedExternally) {
+       startActivity(
+         Intent(this, LauncherActivity::class.java)
+@@ -914,6 +1180,7 @@ class NativeCoreActivity : SDLActivity(), InputManager.InputDeviceListener {
+   private fun startRelaunch() {
+     if (relaunchStarted) return
+     relaunchStarted = true
++    finishRecording()
+     val uri = discUri?.toString() ?: intent.getStringExtra(EXTRA_DVD_URI)
+     startActivity(
+       Intent(this, RelaunchActivity::class.java)
+@@ -981,6 +1248,7 @@ class NativeCoreActivity : SDLActivity(), InputManager.InputDeviceListener {
  
    private fun closeEditor() {
      onScreenController?.editing = false
@@ -287,16 +427,20 @@ index 93fc02f..42dab47 100644
      editorBar?.let { mLayout?.removeView(it) }
      editorBar = null
      updateControllerVisibility()
-@@ -1129,6 +1300,7 @@ class NativeCoreActivity : SDLActivity(), InputManager.InputDeviceListener {
+@@ -1129,7 +1397,11 @@ class NativeCoreActivity : SDLActivity(), InputManager.InputDeviceListener {
      private const val PAD_LTHUMB = 0x40
      private const val PAD_RTHUMB = 0x80
  
 +    private const val PICK_CHEAT_FILE = 0x4348
      private const val FPS_INTERVAL_MS = 500L
++    private const val RECORD_POLL_MS = 1000L
++    /** A recording's end takes a second at most; an encoder that hangs isn't waited for longer. */
++    private const val FINISH_MS = 4000L
      /** The FPS and stutter lines' update held back (OverlayPacer): tried again this soon. */
      private const val LINES_RETRY_MS = 50L
+     private const val STATE_POLL_MS = 500L
 diff --git a/android/app/src/main/java/com/rfandango/haku_x/OnScreenController.kt b/android/app/src/main/java/com/rfandango/haku_x/OnScreenController.kt
-index c017abd..65ed5c5 100644
+index c017abd..3c9356b 100644
 --- a/android/app/src/main/java/com/rfandango/haku_x/OnScreenController.kt
 +++ b/android/app/src/main/java/com/rfandango/haku_x/OnScreenController.kt
 @@ -20,6 +20,7 @@ import com.rfandango.haku_x.overlay.ControlKind
@@ -307,7 +451,7 @@ index c017abd..65ed5c5 100644
  import com.rfandango.haku_x.overlay.OverlayStore
  import kotlin.math.abs
  import kotlin.math.atan2
-@@ -64,6 +65,18 @@ class OnScreenController @JvmOverloads constructor(
+@@ -64,6 +65,28 @@ class OnScreenController @JvmOverloads constructor(
  
    /** The jewel was tapped, or the swipe up from the lower screen. */
    var onMenuButtonTapped: (() -> Unit)? = null
@@ -315,6 +459,16 @@ index c017abd..65ed5c5 100644
 +  var onFastForward: ((Boolean) -> Unit)? = null
 +  /** The cheats shortcut was tapped. */
 +  var onCheatsButton: (() -> Unit)? = null
++  /** The record button was tapped. */
++  var onRecordButton: (() -> Unit)? = null
++  /** A recording runs: its button shows it. */
++  var recording = false
++    set(value) {
++      if (field != value) {
++        field = value
++        invalidate()
++      }
++    }
 +  /** Fast-forward is on: its button is lit. */
 +  var fastForward = false
 +    set(value) {
@@ -326,7 +480,7 @@ index c017abd..65ed5c5 100644
    /** Editing: the selected control changed (null: none). */
    var onSelectionChanged: ((ControlId?) -> Unit)? = null
    /** Editing: a size, visibility or the opacity changed. */
-@@ -109,7 +122,50 @@ class OnScreenController @JvmOverloads constructor(
+@@ -109,7 +132,50 @@ class OnScreenController @JvmOverloads constructor(
      }
  
    /** Not drawn and not touchable while playing. */
@@ -378,7 +532,7 @@ index c017abd..65ed5c5 100644
  
    private val touchSlop = ViewConfiguration.get(context).scaledTouchSlop.toFloat()
    private val swipeUp = SwipeUpGestureRecognizer(
-@@ -129,6 +185,7 @@ class OnScreenController @JvmOverloads constructor(
+@@ -129,6 +195,7 @@ class OnScreenController @JvmOverloads constructor(
      set(value) {
        if (field == value) return
        field = value
@@ -386,7 +540,7 @@ index c017abd..65ed5c5 100644
        resetAllInputs()
        select(null)
        invalidate()
-@@ -170,7 +227,7 @@ class OnScreenController @JvmOverloads constructor(
+@@ -170,7 +237,7 @@ class OnScreenController @JvmOverloads constructor(
          s.radius *= sy
        }
      }
@@ -395,16 +549,17 @@ index c017abd..65ed5c5 100644
    }
  
    // =========================================================== drawing
-@@ -239,6 +296,8 @@ class OnScreenController @JvmOverloads constructor(
+@@ -239,6 +306,9 @@ class OnScreenController @JvmOverloads constructor(
      }
      ControlKind.DPAD -> Look(s.cx, s.cy, s.radius, dpadBits != 0, 0f, 0f, dpadBits)
      ControlKind.MENU -> Look(s.cx, s.cy, s.radius, menuPressed, 0f, 0f, 0)
 +    ControlKind.FAST -> Look(s.cx, s.cy, s.radius, fastForward, 0f, 0f, 0)
 +    ControlKind.HIDE -> Look(s.cx, s.cy, s.radius, tucked, 0f, 0f, 0)
++    ControlKind.RECORD -> Look(s.cx, s.cy, s.radius, recording, 0f, 0f, 0)
      else -> Look(s.cx, s.cy, s.radius, s.id in held, 0f, 0f, 0)
    }
  
-@@ -275,14 +334,17 @@ class OnScreenController @JvmOverloads constructor(
+@@ -275,14 +345,18 @@ class OnScreenController @JvmOverloads constructor(
    }
  
    private fun drawControl(canvas: Canvas, s: ControlSpec) {
@@ -422,11 +577,12 @@ index c017abd..65ed5c5 100644
 +      ControlKind.MENU -> painter.draw(canvas, s, menuPressed, preset = p)
 +      ControlKind.FAST -> painter.draw(canvas, s, fastForward, preset = p)
 +      ControlKind.HIDE -> painter.draw(canvas, s, tucked, preset = p)
++      ControlKind.RECORD -> painter.draw(canvas, s, recording, preset = p)
 +      else -> painter.draw(canvas, s, s.id in held, preset = p)
      }
    }
  
-@@ -446,10 +508,55 @@ class OnScreenController @JvmOverloads constructor(
+@@ -446,10 +520,56 @@ class OnScreenController @JvmOverloads constructor(
          dpadPointer = pointer
          moveDpad(x, y)
        }
@@ -438,6 +594,7 @@ index c017abd..65ed5c5 100644
 +      }
 +      ControlKind.HIDE -> tuck()
 +      ControlKind.CHEATS -> post { onCheatsButton?.invoke() }
++      ControlKind.RECORD -> post { onRecordButton?.invoke() }
 +      ControlKind.FACE -> pressFaces(pointer, facesAt(x, y).ifEmpty { listOf(id) })
        else -> if (id !in held) press(id, pointer)
      }
@@ -482,7 +639,7 @@ index c017abd..65ed5c5 100644
    private fun move(x: Float, y: Float, pointer: Int) {
      val l = layout ?: return
      if (pointer == menuPointer) {
-@@ -468,6 +575,16 @@ class OnScreenController @JvmOverloads constructor(
+@@ -468,6 +588,16 @@ class OnScreenController @JvmOverloads constructor(
        return
      }
      val id = held.entries.firstOrNull { it.value == pointer }?.key ?: return
@@ -499,16 +656,17 @@ index c017abd..65ed5c5 100644
      val s = l[id]
      if (hypot(x - s.cx, y - s.cy) <= s.radius * ControlPainter.reach(id.kind)) {
        return
-@@ -476,7 +593,7 @@ class OnScreenController @JvmOverloads constructor(
+@@ -476,7 +606,8 @@ class OnScreenController @JvmOverloads constructor(
      release(id)
      val next = hit(x, y) ?: return
      if (next.kind != ControlKind.STICK && next.kind != ControlKind.DPAD && next.kind != ControlKind.MENU &&
 -      next !in held
-+      next.kind != ControlKind.FAST && next.kind != ControlKind.HIDE && next.kind != ControlKind.CHEATS && next !in held
++      next.kind != ControlKind.FAST && next.kind != ControlKind.HIDE && next.kind != ControlKind.CHEATS &&
++      next.kind != ControlKind.RECORD && next !in held
      ) {
        press(next, pointer)
      }
-@@ -499,6 +616,7 @@ class OnScreenController @JvmOverloads constructor(
+@@ -499,6 +630,7 @@ class OnScreenController @JvmOverloads constructor(
        dpadPointer = -1
        setDpad(0)
      }
@@ -516,7 +674,7 @@ index c017abd..65ed5c5 100644
      held.entries.filter { it.value == pointer }.map { it.key }.forEach(::release)
    }
  
-@@ -511,6 +629,7 @@ class OnScreenController @JvmOverloads constructor(
+@@ -511,6 +643,7 @@ class OnScreenController @JvmOverloads constructor(
      }
      dpadPointer = -1
      setDpad(0)
@@ -524,7 +682,7 @@ index c017abd..65ed5c5 100644
      held.keys.toList().forEach(::release)
    }
  
-@@ -799,7 +918,7 @@ class OnScreenController @JvmOverloads constructor(
+@@ -799,7 +932,7 @@ class OnScreenController @JvmOverloads constructor(
    /** The default layout (kept once saved). */
    fun resetLayout() {
      if (width == 0 || height == 0) return
@@ -533,7 +691,7 @@ index c017abd..65ed5c5 100644
      select(null)
      onLayoutChanged?.invoke()
      invalidate()
-@@ -816,6 +935,12 @@ class OnScreenController @JvmOverloads constructor(
+@@ -816,6 +949,12 @@ class OnScreenController @JvmOverloads constructor(
  
    private companion object {
      const val STICK_DEAD_ZONE = 0.15f
@@ -2303,7 +2461,7 @@ index 0000000..5f05ebd
 +  }
 +}
 diff --git a/android/app/src/main/java/com/rfandango/haku_x/overlay/ControlPainter.kt b/android/app/src/main/java/com/rfandango/haku_x/overlay/ControlPainter.kt
-index 3e1a224..9adb623 100644
+index 3e1a224..3e2c69b 100644
 --- a/android/app/src/main/java/com/rfandango/haku_x/overlay/ControlPainter.kt
 +++ b/android/app/src/main/java/com/rfandango/haku_x/overlay/ControlPainter.kt
 @@ -24,6 +24,7 @@ class ControlPainter {
@@ -2334,7 +2492,7 @@ index 3e1a224..9adb623 100644
        ControlKind.TRIGGER -> trigger(c, s, pressed)
        ControlKind.CLICK -> click(c, s, pressed)
        ControlKind.MENU -> menu(c, s, pressed)
-+      ControlKind.FAST, ControlKind.HIDE, ControlKind.CHEATS -> {}
++      ControlKind.FAST, ControlKind.HIDE, ControlKind.CHEATS, ControlKind.RECORD -> {}
      }
    }
  
@@ -2343,7 +2501,7 @@ index 3e1a224..9adb623 100644
  
    companion object {
 +    /** Not on the console's controller: drawn flat in every preset. */
-+    private val FLAT_KINDS = setOf(ControlKind.FAST, ControlKind.HIDE, ControlKind.CHEATS)
++    private val FLAT_KINDS = setOf(ControlKind.FAST, ControlKind.HIDE, ControlKind.CHEATS, ControlKind.RECORD)
      /** The tint inside the sticks' and the D-pad's outer circle (alpha). */
      private const val WELL_FILL = 45
  
@@ -2351,16 +2509,16 @@ index 3e1a224..9adb623 100644
        ControlKind.TRIGGER -> 1.3f
        ControlKind.CLICK -> 1.3f
        ControlKind.MENU -> 1.2f
-+      ControlKind.FAST, ControlKind.HIDE, ControlKind.CHEATS -> 1.3f
++      ControlKind.FAST, ControlKind.HIDE, ControlKind.CHEATS, ControlKind.RECORD -> 1.3f
      }
    }
  }
 diff --git a/android/app/src/main/java/com/rfandango/haku_x/overlay/FlatPainter.kt b/android/app/src/main/java/com/rfandango/haku_x/overlay/FlatPainter.kt
 new file mode 100644
-index 0000000..dde71ef
+index 0000000..a918405
 --- /dev/null
 +++ b/android/app/src/main/java/com/rfandango/haku_x/overlay/FlatPainter.kt
-@@ -0,0 +1,196 @@
+@@ -0,0 +1,209 @@
 +package com.rfandango.haku_x.overlay
 +
 +import android.graphics.Canvas
@@ -2415,6 +2573,18 @@ index 0000000..dde71ef
 +        line(r * 0.14f)
 +        c.drawCircle(s.cx - r * 0.12f, s.cy - r * 0.12f, r * 0.32f, p)
 +        c.drawLine(s.cx + r * 0.13f, s.cy + r * 0.13f, s.cx + r * 0.46f, s.cy + r * 0.46f, p)
++      }
++      ControlKind.RECORD -> {
++        // a red dot; recording, a white square in red
++        disc(c, s.cx, s.cy, r, false)
++        p.style = Paint.Style.FILL
++        p.color = RED
++        c.drawCircle(s.cx, s.cy, if (pressed) r * 0.9f else r * 0.46f, p)
++        if (pressed) {
++          p.color = Color.WHITE
++          rect.set(s.cx - r * 0.34f, s.cy - r * 0.34f, s.cx + r * 0.34f, s.cy + r * 0.34f)
++          c.drawRoundRect(rect, r * 0.08f, r * 0.08f, p)
++        }
 +      }
 +      ControlKind.HIDE -> {
 +        disc(c, s.cx, s.cy, r, false)
@@ -2546,6 +2716,7 @@ index 0000000..dde71ef
 +
 +  private companion object {
 +    val LIT = 0xFF5FA82E.toInt()
++    val RED = 0xFFE5352B.toInt()
 +    val FACES = mapOf(
 +      ControlId.A to 0xFF7BD35F.toInt(),
 +      ControlId.B to 0xFFFF6B5E.toInt(),
@@ -2589,7 +2760,7 @@ index 4564a48..e3834ad 100644
      // Size and opacity: the selected control's, or with none selected all of them.
      val scale = controller.scalePercent()
 diff --git a/android/app/src/main/java/com/rfandango/haku_x/overlay/OverlayLayout.kt b/android/app/src/main/java/com/rfandango/haku_x/overlay/OverlayLayout.kt
-index 2f1ba76..4e5630a 100644
+index 2f1ba76..41b3972 100644
 --- a/android/app/src/main/java/com/rfandango/haku_x/overlay/OverlayLayout.kt
 +++ b/android/app/src/main/java/com/rfandango/haku_x/overlay/OverlayLayout.kt
 @@ -5,7 +5,19 @@ import org.json.JSONObject
@@ -2597,7 +2768,7 @@ index 2f1ba76..4e5630a 100644
  
  /** How a control is drawn and how it takes touches. */
 -enum class ControlKind { FACE, GEM, PILL, STICK, DPAD, TRIGGER, CLICK, MENU }
-+enum class ControlKind { FACE, GEM, PILL, STICK, DPAD, TRIGGER, CLICK, MENU, FAST, HIDE, CHEATS }
++enum class ControlKind { FACE, GEM, PILL, STICK, DPAD, TRIGGER, CLICK, MENU, FAST, HIDE, CHEATS, RECORD }
 +
 +/**
 + * The overlay's looks and arrangements, each with a layout of its own:
@@ -2613,7 +2784,7 @@ index 2f1ba76..4e5630a 100644
  
  /** The on-screen controller's controls, laid out like the original Xbox controller (the "Duke"). */
  enum class ControlId(val kind: ControlKind, val label: String, val title: String) {
-@@ -25,6 +37,11 @@ enum class ControlId(val kind: ControlKind, val label: String, val title: String
+@@ -25,6 +37,13 @@ enum class ControlId(val kind: ControlKind, val label: String, val title: String
    RIGHT_STICK_CLICK(ControlKind.CLICK, "RS", "Right stick click"),
    DPAD(ControlKind.DPAD, "", "D-pad"),
    MENU(ControlKind.MENU, "", "Menu"),
@@ -2622,10 +2793,12 @@ index 2f1ba76..4e5630a 100644
 +  HIDE(ControlKind.HIDE, "", "Hide controls"),
 +  /** The Cheats menu, where it was left. */
 +  CHEATS(ControlKind.CHEATS, "", "Cheats shortcut"),
++  /** Starts and stops a recording (record/GameRecorder.kt). */
++  RECORD(ControlKind.RECORD, "", "Record video"),
  }
  
  /**
-@@ -42,10 +59,10 @@ class ControlSpec(
+@@ -42,10 +61,10 @@ class ControlSpec(
    fun copy() = ControlSpec(id, cx, cy, radius, visible, opacity)
  }
  
@@ -2639,7 +2812,7 @@ index 2f1ba76..4e5630a 100644
  }
  
  /**
-@@ -55,13 +72,23 @@ class OverlayLayout(val controls: MutableMap<ControlId, ControlSpec>) {
+@@ -55,13 +74,23 @@ class OverlayLayout(val controls: MutableMap<ControlId, ControlSpec>) {
   * fractions of its height. Missing: the defaults for the screen at hand.
   */
  object OverlayStore {
@@ -2667,7 +2840,7 @@ index 2f1ba76..4e5630a 100644
      if (!file.isFile) {
        return layout
      }
-@@ -70,15 +97,15 @@ object OverlayStore {
+@@ -70,15 +99,15 @@ object OverlayStore {
        val controls = root.optJSONObject("controls") ?: return layout
        for (id in ControlId.entries) {
          val c = controls.optJSONObject(id.name) ?: continue
@@ -2686,7 +2859,7 @@ index 2f1ba76..4e5630a 100644
      }
      return layout
    }
-@@ -98,21 +125,113 @@ object OverlayStore {
+@@ -98,21 +127,114 @@ object OverlayStore {
        put("version", 2)
        put("controls", controls)
      }
@@ -2797,6 +2970,7 @@ index 2f1ba76..4e5630a 100644
 +    val small = 0.0463f
 +    put(ControlId.FAST_FORWARD, 0.03f, 0.055f, small)
 +    put(ControlId.CHEATS, 0.095f, 0.055f, small)
++    put(ControlId.RECORD, 0.16f, 0.055f, small)
 +    put(ControlId.MENU, 0.9f, 0.055f, small)
 +    put(ControlId.HIDE, 0.97f, 0.055f, small)
 +    return OverlayLayout(c, OverlayPreset.RETROPAD)
@@ -2805,7 +2979,7 @@ index 2f1ba76..4e5630a 100644
    /**
     * The Duke's arrangement on a landscape screen: left stick up and left with
     * the D-pad below and inside it; the face buttons in two offset columns
-@@ -120,7 +239,7 @@ object OverlayStore {
+@@ -120,7 +242,7 @@ object OverlayStore {
     * black above them; the right stick below and inside them; back, the jewel
     * (the menu) and start at the bottom centre; the triggers in the top corners.
     */
@@ -2814,7 +2988,7 @@ index 2f1ba76..4e5630a 100644
      val c = LinkedHashMap<ControlId, ControlSpec>()
      fun put(id: ControlId, x: Float, y: Float, r: Float) {
        c[id] = ControlSpec(id, x, y, r)
-@@ -151,6 +270,11 @@ object OverlayStore {
+@@ -151,6 +273,13 @@ object OverlayStore {
  
      put(ControlId.LEFT_TRIGGER, h * 0.12f, h * 0.12f, h * 0.075f)
      put(ControlId.RIGHT_TRIGGER, w - h * 0.12f, h * 0.12f, h * 0.075f)
@@ -2824,11 +2998,716 @@ index 2f1ba76..4e5630a 100644
 +    c.getValue(ControlId.FAST_FORWARD).visible = false
 +    put(ControlId.CHEATS, w * 0.56f, h * 0.06f, h * 0.045f)
 +    c.getValue(ControlId.CHEATS).visible = false
++    put(ControlId.RECORD, w * 0.5f, h * 0.06f, h * 0.045f)
++    c.getValue(ControlId.RECORD).visible = false
 +    return OverlayLayout(c, OverlayPreset.DUKE)
    }
  }
+diff --git a/android/app/src/main/java/com/rfandango/haku_x/record/GameRecorder.kt b/android/app/src/main/java/com/rfandango/haku_x/record/GameRecorder.kt
+new file mode 100644
+index 0000000..f09bff6
+--- /dev/null
++++ b/android/app/src/main/java/com/rfandango/haku_x/record/GameRecorder.kt
+@@ -0,0 +1,420 @@
++package com.rfandango.haku_x.record
++
++import android.content.ContentValues
++import android.content.Context
++import android.media.MediaCodec
++import android.media.MediaCodecInfo
++import android.media.MediaFormat
++import android.media.MediaMuxer
++import android.net.Uri
++import android.os.Build
++import android.os.Environment
++import android.os.ParcelFileDescriptor
++import android.os.SystemClock
++import android.provider.MediaStore
++import android.util.Log
++import android.view.Surface
++import java.io.File
++import java.nio.ByteBuffer
++import java.nio.ByteOrder
++import java.text.SimpleDateFormat
++import java.util.Date
++import java.util.Locale
++import kotlin.concurrent.thread
++
++/**
++ * One recording of the game: what the core draws into the video encoder's
++ * surface and the sound it plays, into an MP4 in the phone's Movies/hakuX.
++ * Only the game is in it: the on-screen controls and the menus are views of
++ * the app's, which the core never sees, and a pause leaves nothing behind.
++ */
++class GameRecorder private constructor(
++  private val context: Context, private val video: MediaCodec, private val surface: Surface,
++  private val sound: MediaCodec?, private val out: Output, val size: VideoSize, private val description: String,
++) {
++  /** What became of it: a line for the player. */
++  class Result(val saved: Boolean, val text: String)
++
++  private val muxer = MediaMuxer(out.fd.fileDescriptor, MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4)
++  private val lock = Object()
++  private var videoTrack = -1
++  private var soundTrack = -1
++  private var soundGone = sound == null
++  private var muxing = false
++  private var videoSamples = 0
++  private var profile: String? = null
++
++  @Volatile private var stopping = false
++  @Volatile private var abandoned = false
++  /** Why it can't go on, once it can't: it is to be stopped. */
++  @Volatile var trouble: String? = null
++    private set
++  /** The video's length so far, in ms. */
++  val length: Long get() = RecordCore.time(System.nanoTime()) / 1_000_000
++
++  private lateinit var videoThread: Thread
++  private var soundThread: Thread? = null
++  private var result: Result? = null
++
++  private fun start(fps: Int) {
++    if (!RecordCore.begin(surface, fps)) error("the core didn't take the encoder's surface")
++    videoThread = thread(name = "record.video") { guard("video") { drainVideo() } }
++    sound?.let { s -> soundThread = thread(name = "record.sound") { guard("sound") { encodeSound(s) } } }
++  }
++
++  private fun guard(what: String, work: () -> Unit) {
++    try {
++      work()
++    } catch (e: Exception) {
++      Log.e(TAG, "$what: ${e.message}", e)
++      if (what == "sound") {
++        synchronized(lock) { // the picture goes on
++          soundGone = true
++          startMuxer()
++        }
++      } else {
++        trouble = trouble ?: "The video encoder stopped."
++      }
++    }
++  }
++
++  /** lock held: the file begins once every track is known. */
++  private fun startMuxer() {
++    if (!muxing && videoTrack >= 0 && (soundTrack >= 0 || soundGone)) {
++      muxer.start()
++      muxing = true
++      lock.notifyAll()
++    }
++  }
++
++  /** A sample into the file, once it has begun; the sound is waited for only so long. */
++  private fun write(isVideo: Boolean, buffer: ByteBuffer, info: MediaCodec.BufferInfo) = synchronized(lock) {
++    val until = SystemClock.uptimeMillis() + SOUND_WAIT_MS
++    while (!muxing && !abandoned) {
++      val left = until - SystemClock.uptimeMillis()
++      if (left <= 0) {
++        if (!isVideo) return // no picture yet
++        soundGone = true
++        startMuxer()
++        break
++      }
++      lock.wait(left)
++    }
++    if (!muxing || (!isVideo && soundTrack < 0)) return
++    muxer.writeSampleData(if (isVideo) videoTrack else soundTrack, buffer, info)
++    if (isVideo) videoSamples++
++  }
++
++  private fun drainVideo() {
++    val info = MediaCodec.BufferInfo()
++    var last = -1L
++    var checkSpace = 0L
++    var endBy = 0L
++    while (!abandoned) {
++      val i = video.dequeueOutputBuffer(info, 20_000)
++      if (i == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED) {
++        val f = video.outputFormat
++        profile = f.getByteBuffer("csd-0")?.let { avcProfile(f.getString(MediaFormat.KEY_MIME), it) }
++        Log.i(TAG, "video: $f")
++        synchronized(lock) {
++          videoTrack = muxer.addTrack(f)
++          startMuxer()
++        }
++      } else if (i >= 0) {
++        if (info.size > 0 && info.flags and MediaCodec.BUFFER_FLAG_CODEC_CONFIG == 0) {
++          val mono = info.presentationTimeUs * 1000 // the surface's: System.nanoTime's
++          RecordCore.encoded(mono)
++          // never the same time twice: a frame that was on its way as the game stopped
++          info.presentationTimeUs = maxOf(RecordCore.time(mono) / 1000, last + 1)
++          last = info.presentationTimeUs
++          video.getOutputBuffer(i)?.let { write(true, it, info) }
++        }
++        val end = info.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM != 0
++        video.releaseOutputBuffer(i, false)
++        if (end) return
++      }
++      val now = SystemClock.uptimeMillis()
++      if (stopping) { // an encoder that never says it is done
++        if (endBy == 0L) endBy = now + END_WAIT_MS else if (now > endBy) return
++      } else if (now - checkSpace > 3000) {
++        checkSpace = now
++        if (out.free() < SPACE_KEPT) trouble = trouble ?: "The phone is almost out of space."
++        if (RecordCore.stats()[2] != 0) trouble = trouble ?: "This phone's encoder didn't take the game's picture."
++      }
++    }
++  }
++
++  private fun encodeSound(codec: MediaCodec) {
++    val pcm = ByteBuffer.allocateDirect(PCM_FRAMES * 4).order(ByteOrder.nativeOrder())
++    val info = MediaCodec.BufferInfo()
++    var frames = 0L
++    var ended = false
++    var have = 0 // frames in pcm still to go, from the from-th on
++    var from = 0
++    var endBy = 0L
++    while (!abandoned) {
++      val last = stopping // before the pull: all there was goes in
++      if (have == 0 && !ended) {
++        have = RecordCore.sound(pcm, PCM_FRAMES)
++        from = 0
++      }
++      if (have > 0 || (last && !ended)) {
++        val i = codec.dequeueInputBuffer(10_000)
++        if (i >= 0) {
++          val time = frames * 1_000_000 / RATE
++          if (have > 0) {
++            val into = codec.getInputBuffer(i) ?: error("no input buffer")
++            val n = minOf(have, into.remaining() / 4)
++            pcm.clear()
++            pcm.position(from * 4).limit((from + n) * 4)
++            into.put(pcm)
++            codec.queueInputBuffer(i, 0, n * 4, time, 0)
++            have -= n
++            from += n
++            frames += n
++          } else {
++            codec.queueInputBuffer(i, 0, 0, time, MediaCodec.BUFFER_FLAG_END_OF_STREAM)
++            ended = true
++            endBy = SystemClock.uptimeMillis() + END_WAIT_MS
++          }
++        }
++      }
++      while (true) {
++        val o = codec.dequeueOutputBuffer(info, if (have > 0) 0 else 5_000)
++        if (o == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED) {
++          synchronized(lock) {
++            if (!muxing && !soundGone) {
++              soundTrack = muxer.addTrack(codec.outputFormat)
++              startMuxer()
++            }
++          }
++        } else if (o >= 0) {
++          if (info.size > 0 && info.flags and MediaCodec.BUFFER_FLAG_CODEC_CONFIG == 0) {
++            codec.getOutputBuffer(o)?.let { write(false, it, info) }
++          }
++          val end = info.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM != 0
++          codec.releaseOutputBuffer(o, false)
++          if (end) return
++        } else {
++          break
++        }
++      }
++      if (ended && SystemClock.uptimeMillis() > endBy) return
++    }
++  }
++
++  /** The end of it, the file finished: takes up to a few seconds. Any thread but its own; again, the same result. */
++  @Synchronized
++  fun stop(): Result {
++    result?.let { return it }
++    val ms = length
++    val stats = RecordCore.stats()
++    RecordCore.endPicture()
++    runCatching { video.signalEndOfInputStream() }
++    RecordCore.endSound()
++    stopping = true
++    videoThread.join(JOIN_MS)
++    soundThread?.join(JOIN_MS)
++    abandoned = true
++    synchronized(lock) { lock.notifyAll() }
++    videoThread.join(500)
++    soundThread?.join(500)
++    val whole = synchronized(lock) {
++      runCatching {
++        if (!muxing || videoSamples == 0) error("nothing in it")
++        muxer.stop()
++      }.onFailure { Log.w(TAG, "not finished: ${it.message}") }.isSuccess
++    }
++    runCatching { muxer.release() }
++    for (c in listOfNotNull(video, sound)) {
++      runCatching { c.stop() }
++      runCatching { c.release() }
++    }
++    runCatching { surface.release() }
++    out.close(whole)
++    Log.i(TAG, "stopped: ${ms / 1000.0} s, $videoSamples frames, ${stats[1]} left out, saved: $whole")
++    return Result(
++      whole,
++      if (!whole) trouble ?: "Nothing was recorded: the video ended before the game drew a frame."
++      else buildString {
++        append("Saved in ${out.where}: ${clock(ms)}, $description")
++        profile?.let { append(", $it profile") }
++        if (stats[1] > (stats[0] + stats[1]) / 20) append(". The encoder fell behind: try a lower resolution or 30 frames.")
++        trouble?.let { append(". It ended early: $it") }
++      },
++    ).also { result = it }
++  }
++
++  /** The file: in the phone's gallery (Android 10 and on), or in the app's own folder. */
++  private class Output(
++    private val context: Context, val fd: ParcelFileDescriptor, private val uri: Uri?, private val file: File?, val where: String,
++  ) {
++    fun free(): Long = runCatching {
++      (file?.parentFile ?: Environment.getExternalStorageDirectory()).usableSpace
++    }.getOrDefault(Long.MAX_VALUE).let { if (it <= 0) Long.MAX_VALUE else it }
++
++    fun close(keep: Boolean) {
++      runCatching { fd.close() }
++      if (!keep) {
++        uri?.let { runCatching { context.contentResolver.delete(it, null, null) } }
++        file?.delete()
++      } else if (uri != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
++        runCatching {
++          context.contentResolver.update(uri, ContentValues().apply { put(MediaStore.Video.Media.IS_PENDING, 0) }, null, null)
++        }.onFailure { Log.e(TAG, "the file stays hidden: ${it.message}") }
++      }
++    }
++
++    companion object {
++      fun open(context: Context, name: String): Output {
++        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
++          val values = ContentValues().apply {
++            put(MediaStore.Video.Media.DISPLAY_NAME, name)
++            put(MediaStore.Video.Media.MIME_TYPE, "video/mp4")
++            put(MediaStore.Video.Media.RELATIVE_PATH, "${Environment.DIRECTORY_MOVIES}/hakuX")
++            put(MediaStore.Video.Media.IS_PENDING, 1)
++          }
++          val uri = context.contentResolver.insert(
++            MediaStore.Video.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY), values,
++          ) ?: error("no place for the video")
++          val fd = runCatching { context.contentResolver.openFileDescriptor(uri, "rw") }.getOrNull()
++          if (fd == null) {
++            context.contentResolver.delete(uri, null, null)
++            error("the video's file can't be written")
++          }
++          return Output(context, fd, uri, null, "Movies/hakuX")
++        }
++        val dir = context.getExternalFilesDir(Environment.DIRECTORY_MOVIES) ?: context.filesDir
++        dir.mkdirs()
++        val f = File(dir, name)
++        val mode = ParcelFileDescriptor.MODE_READ_WRITE or ParcelFileDescriptor.MODE_CREATE or ParcelFileDescriptor.MODE_TRUNCATE
++        return Output(context, ParcelFileDescriptor.open(f, mode), null, f, dir.path)
++      }
++    }
++  }
++
++  companion object {
++    private const val TAG = "hakuX-record"
++    private const val RATE = 48_000
++    private const val PCM_FRAMES = 4096
++    private const val SOUND_WAIT_MS = 2000L
++    private const val END_WAIT_MS = 2000L
++    private const val JOIN_MS = 3000L
++    private const val SPACE_KEPT = 300L shl 20
++
++    fun clock(ms: Long): String {
++      val s = ms / 1000
++      return if (s >= 3600) "%d:%02d:%02d".format(s / 3600, s / 60 % 60, s % 60) else "%d:%02d".format(s / 60, s % 60)
++    }
++
++    /** The size of a recording started now; null: the encoder has none like it. */
++    fun size(o: RecordOptions, e: VideoEncoder, height: Int = o.height): VideoSize? {
++      val shape = RecordCore.shape() ?: return null
++      return e.size(shape[2], if (height == 0) shape[1].toInt() else height)
++    }
++
++    /** Bits a second of a recording started now. */
++    fun bits(o: RecordOptions, e: VideoEncoder, s: VideoSize): Int {
++      val want = if (o.megabits > 0) o.megabits * 1_000_000 else RecordOptions.automatic(e.compression, s, o.fps)
++      return e.video?.bitrateRange?.clamp(want) ?: want
++    }
++
++    /** A recording from now on, or an exception that says why not. Any thread; it takes a moment. */
++    fun start(context: Context, o: RecordOptions, game: String): GameRecorder {
++      val e = o.encoder ?: error("This phone has no video encoder an app can use.")
++      if (RecordCore.shape() == null) error("The game hasn't drawn anything yet.")
++      val size = size(o, e) ?: error("This phone can't record ${e.compression.title} at this resolution. Choose a lower one.")
++      val (video, kept) = openVideo(o, e, size)
++      var sound: MediaCodec? = null
++      var out: Output? = null
++      var surface: Surface? = null
++      try {
++        surface = video.createInputSurface()
++        video.start()
++        if (o.sound) sound = runCatching { openSound() }.onFailure { Log.w(TAG, "no sound: ${it.message}") }.getOrNull()
++        val stamp = SimpleDateFormat("yyyy-MM-dd HH.mm.ss", Locale.US).format(Date())
++        out = Output.open(context.applicationContext, fileName(game, stamp))
++        val line = "${size.width}×${size.height}, ${e.compression.title}" + if (kept) "" else " (the profile wasn't taken)"
++        return GameRecorder(context.applicationContext, video, surface, sound, out, size, line).also { it.start(o.fps) }
++      } catch (x: Exception) {
++        RecordCore.endPicture()
++        RecordCore.endSound()
++        runCatching { video.release() }
++        runCatching { sound?.release() }
++        runCatching { surface?.release() }
++        out?.close(false)
++        throw x
++      }
++    }
++
++    fun fileName(game: String, stamp: String): String {
++      val clean = game.replace(Regex("[\\\\/:*?\"<>|\\p{Cntrl}]"), "").trim(' ', '.').take(60).ifEmpty { "Game" }
++      return "$clean $stamp.mp4"
++    }
++
++    /** The encoder set up; false: only without the profile asked for. */
++    private fun openVideo(o: RecordOptions, e: VideoEncoder, s: VideoSize): Pair<MediaCodec, Boolean> {
++      fun format(profile: Boolean, plain: Boolean) = MediaFormat.createVideoFormat(e.compression.mime, s.width, s.height).apply {
++        setInteger(MediaFormat.KEY_COLOR_FORMAT, MediaCodecInfo.CodecCapabilities.COLOR_FormatSurface)
++        setInteger(MediaFormat.KEY_BIT_RATE, bits(o, e, s))
++        setInteger(MediaFormat.KEY_FRAME_RATE, o.fps)
++        setInteger(MediaFormat.KEY_I_FRAME_INTERVAL, 2)
++        if (profile) o.profile?.let { setInteger(MediaFormat.KEY_PROFILE, it.id) }
++        if (!plain) {
++          setInteger(MediaFormat.KEY_PRIORITY, 0)
++          if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) setInteger(MediaFormat.KEY_MAX_B_FRAMES, 0)
++          setInteger(MediaFormat.KEY_COLOR_STANDARD, MediaFormat.COLOR_STANDARD_BT709)
++          setInteger(MediaFormat.KEY_COLOR_RANGE, MediaFormat.COLOR_RANGE_LIMITED)
++          setInteger(MediaFormat.KEY_COLOR_TRANSFER, MediaFormat.COLOR_TRANSFER_SDR_VIDEO)
++          if (e.hasBitrateMode(MediaCodecInfo.EncoderCapabilities.BITRATE_MODE_VBR)) {
++            setInteger(MediaFormat.KEY_BITRATE_MODE, MediaCodecInfo.EncoderCapabilities.BITRATE_MODE_VBR)
++          }
++        }
++      }
++      var why: Exception? = null
++      for ((profile, plain) in listOf(true to false, true to true, false to false, false to true)) {
++        val c = MediaCodec.createByCodecName(e.info.name)
++        try {
++          c.configure(format(profile, plain), null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
++          return c to (profile || o.profile == null)
++        } catch (x: Exception) {
++          Log.w(TAG, "${e.info.name}: profile $profile, plain $plain: ${x.message}")
++          c.release()
++          why = x
++        }
++      }
++      throw IllegalStateException("This phone's encoder didn't take these settings. Try a lower resolution.", why)
++    }
++
++    private fun openSound(): MediaCodec {
++      val f = MediaFormat.createAudioFormat(MediaFormat.MIMETYPE_AUDIO_AAC, RATE, 2).apply {
++        setInteger(MediaFormat.KEY_AAC_PROFILE, MediaCodecInfo.CodecProfileLevel.AACObjectLC)
++        setInteger(MediaFormat.KEY_BIT_RATE, 192_000)
++        setInteger(MediaFormat.KEY_MAX_INPUT_SIZE, PCM_FRAMES * 4)
++      }
++      val c = MediaCodec.createEncoderByType(MediaFormat.MIMETYPE_AUDIO_AAC)
++      try {
++        c.configure(f, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
++        c.start()
++      } catch (x: Exception) {
++        c.release()
++        throw x
++      }
++      return c
++    }
++
++    /** The profile an H.264 stream really has, by its parameter set. */
++    fun avcProfile(mime: String?, csd: ByteBuffer): String? {
++      if (mime != MediaFormat.MIMETYPE_VIDEO_AVC || csd.remaining() < 6) return null
++      val b = ByteArray(csd.remaining()).also { csd.duplicate().get(it) }
++      val at = (0..b.size - 5).firstOrNull { b[it] == 0.toByte() && b[it + 1] == 0.toByte() && b[it + 2] == 1.toByte() && b[it + 3].toInt() and 31 == 7 }
++        ?: return null
++      return when (b[at + 4].toInt() and 0xFF) {
++        66 -> "Baseline"
++        77 -> "Main"
++        100 -> "High"
++        else -> null
++      }
++    }
++  }
++}
+diff --git a/android/app/src/main/java/com/rfandango/haku_x/record/RecordCore.kt b/android/app/src/main/java/com/rfandango/haku_x/record/RecordCore.kt
+new file mode 100644
+index 0000000..62e948d
+--- /dev/null
++++ b/android/app/src/main/java/com/rfandango/haku_x/record/RecordCore.kt
+@@ -0,0 +1,34 @@
++package com.rfandango.haku_x.record
++
++import android.view.Surface
++import java.nio.ByteBuffer
++
++/**
++ * The core's side of Record Video (native/app/record_jni.c): the game's own
++ * picture drawn into the encoder's surface, the recording's clock, which
++ * stands still while the game does, and the game's sound.
++ */
++internal object RecordCore {
++  /** Each new frame into surface from now on, at most fps a second. */
++  @JvmStatic external fun begin(surface: Surface, fps: Int): Boolean
++
++  /** No more frames; false: the surface is let go of later (the app is in the background). */
++  @JvmStatic external fun endPicture(): Boolean
++
++  @JvmStatic external fun endSound()
++
++  /** A time of System.nanoTime's as the recording's, in ns. */
++  @JvmStatic external fun time(mono: Long): Long
++
++  /** The encoder is done with the frame drawn at that time (System.nanoTime's). */
++  @JvmStatic external fun encoded(mono: Long)
++
++  /** 48 kHz stereo into a direct buffer: how many frames, up to max. */
++  @JvmStatic external fun sound(buffer: ByteBuffer, max: Int): Int
++
++  /** {frames drawn, frames left out, 1: the picture failed}. */
++  @JvmStatic external fun stats(): IntArray
++
++  /** {the game's picture's width, its height, the shape it is shown in}, null before the first. */
++  @JvmStatic external fun shape(): FloatArray?
++}
+diff --git a/android/app/src/main/java/com/rfandango/haku_x/record/RecordMenu.kt b/android/app/src/main/java/com/rfandango/haku_x/record/RecordMenu.kt
+new file mode 100644
+index 0000000..1ce6621
+--- /dev/null
++++ b/android/app/src/main/java/com/rfandango/haku_x/record/RecordMenu.kt
+@@ -0,0 +1,81 @@
++package com.rfandango.haku_x.record
++
++import com.rfandango.haku_x.cheats.MenuPage
++import com.rfandango.haku_x.cheats.MenuRow
++import com.rfandango.haku_x.cheats.RetroMenu
++
++/** The in-game menu's Record Video: start and stop, and how it is compressed. */
++class RecordMenu(
++  private val options: RecordOptions, private val running: () -> GameRecorder?,
++  private val start: (RetroMenu) -> Unit, private val stop: (RetroMenu) -> Unit,
++) {
++  fun root(menu: RetroMenu) = MenuPage("Record Video") { rows(menu) }
++
++  private fun rows(menu: RetroMenu): List<MenuRow> {
++    val on = running()
++    if (on != null) {
++      return listOf(
++        MenuRow("Stop Recording", "Finishes the video and saves it.", GameRecorder.clock(on.length)) { stop(menu) },
++        MenuRow("Continue Recording", "Back to the game. This menu isn't in the video.") { menu.dismiss() },
++        MenuRow("Recording at ${on.size}", "The settings can be changed once it has stopped."),
++      )
++    }
++    val encoders = VideoEncoder.all
++    val e = options.encoder ?: return listOf(MenuRow("This phone has no video encoder an app can use."))
++    val rows = mutableListOf<MenuRow>()
++    val size = GameRecorder.size(options, e)
++
++    rows += MenuRow("Start Recording", "Closes this menu. Only the game is recorded, never the controls or menus.") { start(menu) }
++
++    fun <T> choice(label: String, sub: String?, all: List<T>, now: T, name: (T) -> String, set: (T) -> Unit) {
++      val at = all.indexOf(now).coerceAtLeast(0)
++      fun to(i: Int) {
++        set(all[i])
++        menu.refresh()
++      }
++      rows += MenuRow(label, sub, name(now), step = { to(Math.floorMod(at + it, all.size)) }) {
++        menu.choose(label, all.map(name), at, ::to)
++      }
++    }
++
++    choice(
++      "Compression", e.compression.sub + if (e.hardware) "" else " No hardware for it here: the game may slow down.",
++      encoders, e, { it.compression.title },
++    ) { options.encoder = it }
++    val profile = options.profile
++    choice(
++      "Profile", profile?.sub ?: "The phone's encoder chooses.", listOf<VideoProfile?>(null) + e.profiles, profile,
++      { it?.title ?: "Automatic" },
++    ) { options.profile = it }
++
++    fun height(h: Int): String {
++      val s = GameRecorder.size(options, e, h)
++      val name = if (h == 0) "Same as Game" else "${h}p"
++      return if (s == null) name else "$name ($s)"
++    }
++    val heights = RecordOptions.HEIGHTS.filter { it == 0 || GameRecorder.size(options, e, it) != null }
++    choice(
++      "Resolution",
++      when {
++        size == null -> "This phone can't record this one."
++        !e.keepsUp(size, options.fps) -> "The phone may not keep up with this at ${options.fps} frames a second."
++        else -> "The game's shape, without black bars."
++      },
++      heights, options.height.takeIf { it in heights } ?: options.height, ::height,
++    ) { options.height = it }
++    choice("Frame Rate", "The most frames a second. A slower game stays as it is.", listOf(60, 30), options.fps, { "$it" }) { options.fps = it }
++
++    val bits = size?.let { GameRecorder.bits(options, e, it) }
++    choice(
++      "Bitrate",
++      bits?.let { "More is sharper and larger: about %d MB a minute.".format((it / 8.0 * 60 / 1e6).toInt() + 1) },
++      RecordOptions.MEGABITS, options.megabits,
++      { m ->
++        val auto = size?.let { RecordOptions.automatic(e.compression, it, options.fps) / 1e6 }
++        if (m > 0) "$m Mbps" else if (auto == null) "Automatic" else "Automatic (%.1f Mbps)".format(auto)
++      },
++    ) { options.megabits = it }
++    choice("Game Sound", "The game's own sound, not the microphone.", listOf(true, false), options.sound, { if (it) "ON" else "OFF" }) { options.sound = it }
++    return rows
++  }
++}
+diff --git a/android/app/src/main/java/com/rfandango/haku_x/record/RecordOptions.kt b/android/app/src/main/java/com/rfandango/haku_x/record/RecordOptions.kt
+new file mode 100644
+index 0000000..34701db
+--- /dev/null
++++ b/android/app/src/main/java/com/rfandango/haku_x/record/RecordOptions.kt
+@@ -0,0 +1,144 @@
++package com.rfandango.haku_x.record
++
++import android.content.Context
++import android.media.MediaCodecInfo
++import android.media.MediaCodecInfo.CodecProfileLevel
++import android.media.MediaCodecList
++import android.media.MediaFormat
++import android.os.Build
++import kotlin.math.roundToInt
++
++/** A profile of a compression: its name, MediaCodec's number, and a line on what it is for. */
++class VideoProfile(val title: String, val id: Int, val sub: String)
++
++/** The compressions an MP4 takes and phones have encoders for. bits: Automatic's, per pixel. */
++enum class VideoCompression(
++  val title: String, val sub: String, val mime: String, val bits: Double, val profiles: List<VideoProfile>,
++) {
++  H264(
++    "H.264 (AVC)", "Plays everywhere. The largest files.", MediaFormat.MIMETYPE_VIDEO_AVC, 0.12,
++    listOf(
++      VideoProfile("Baseline", CodecProfileLevel.AVCProfileBaseline, "For very old players. The lowest quality for its size."),
++      VideoProfile("Main", CodecProfileLevel.AVCProfileMain, "A middle way."),
++      VideoProfile("High", CodecProfileLevel.AVCProfileHigh, "The best quality for its size. Plays nearly everywhere."),
++    ),
++  ),
++  H265(
++    "H.265 (HEVC)", "Smaller files at the same quality. Plays on most newer devices.", MediaFormat.MIMETYPE_VIDEO_HEVC, 0.08,
++    listOf(VideoProfile("Main", CodecProfileLevel.HEVCProfileMain, "The one for an 8-bit picture, as the Xbox's.")),
++  ),
++  AV1(
++    "AV1", "The smallest files. Needs a recent device to play.", "video/av01", 0.065,
++    listOf(VideoProfile("Main", CodecProfileLevel.AV1ProfileMain8, "The one for an 8-bit picture, as the Xbox's.")),
++  ),
++}
++
++/** The phone's encoder for a compression, and what it can do. */
++class VideoEncoder(val compression: VideoCompression, val info: MediaCodecInfo, val hardware: Boolean) {
++  private val caps = info.getCapabilitiesForType(compression.mime)
++  val video: MediaCodecInfo.VideoCapabilities? = caps.videoCapabilities
++  private val levels = caps.profileLevels.orEmpty()
++
++  /** The profiles it says it has (H.264's constrained ones count as theirs). */
++  val profiles = compression.profiles.filter { p ->
++    levels.any { l ->
++      l.profile == p.id || compression == VideoCompression.H264 && (
++        p.id == CodecProfileLevel.AVCProfileBaseline && l.profile == CodecProfileLevel.AVCProfileConstrainedBaseline ||
++          p.id == CodecProfileLevel.AVCProfileHigh && l.profile == CodecProfileLevel.AVCProfileConstrainedHigh
++        )
++    }
++  }
++
++  fun hasBitrateMode(mode: Int) = caps.encoderCapabilities?.isBitrateModeSupported(mode) == true
++
++  /** The nearest size it takes to one of that shape and height; null: none like it. */
++  fun size(shape: Float, height: Int): VideoSize? {
++    val v = video ?: return VideoSize.of(shape, height, 2, 2)
++    val aw = maxOf(2, v.widthAlignment)
++    val ah = maxOf(2, v.heightAlignment)
++    val s = VideoSize.of(shape, height, aw, ah)
++    return s.takeIf { runCatching { v.isSizeSupported(s.width, s.height) }.getOrDefault(false) }
++  }
++
++  /** Whether it keeps up with the game at that size, as far as it says. */
++  fun keepsUp(s: VideoSize, fps: Int) =
++    runCatching { video?.areSizeAndRateSupported(s.width, s.height, fps.toDouble()) != false }.getOrDefault(false)
++
++  companion object {
++    /** The compressions with an encoder that takes a surface, the hardware's before a software one. */
++    val all: List<VideoEncoder> by lazy {
++      val infos = runCatching { MediaCodecList(MediaCodecList.REGULAR_CODECS).codecInfos.toList() }.getOrDefault(emptyList())
++      VideoCompression.entries.mapNotNull { c ->
++        infos.filter { i ->
++          i.isEncoder && i.supportedTypes.any { it.equals(c.mime, true) } && runCatching {
++            MediaCodecInfo.CodecCapabilities.COLOR_FormatSurface in i.getCapabilitiesForType(c.mime).colorFormats
++          }.getOrDefault(false)
++        }.map { VideoEncoder(c, it, hardware(it)) }.sortedByDescending { it.hardware }.firstOrNull()
++      }
++    }
++
++    private fun hardware(i: MediaCodecInfo) =
++      if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) i.isHardwareAccelerated
++      else !i.name.startsWith("OMX.google.") && !i.name.startsWith("c2.android.")
++  }
++}
++
++data class VideoSize(val width: Int, val height: Int) {
++  override fun toString() = "$width × $height"
++
++  companion object {
++    /** A size of that shape and height, both multiples of what the encoder asks for. */
++    fun of(shape: Float, height: Int, alignWidth: Int = 2, alignHeight: Int = 2): VideoSize {
++      fun near(v: Float, a: Int) = maxOf(a, (v / a).roundToInt() * a)
++      return VideoSize(near(height * shape, alignWidth), near(height.toFloat(), alignHeight))
++    }
++  }
++}
++
++/** What the player chose for recordings, kept with the menus' settings. */
++class RecordOptions(context: Context) {
++  private val prefs = context.getSharedPreferences("record", Context.MODE_PRIVATE)
++
++  /** One the phone has an encoder for; null: it has none at all. */
++  var encoder: VideoEncoder?
++    get() {
++      val name = prefs.getString("compression", null)
++      return VideoEncoder.all.firstOrNull { it.compression.name == name } ?: VideoEncoder.all.firstOrNull()
++    }
++    set(v) = prefs.edit().putString("compression", v?.compression?.name).apply()
++
++  /** For the compression chosen; null: the encoder's own choice. */
++  var profile: VideoProfile?
++    get() = encoder?.let { e -> prefs.getString("profile_${e.compression.name}", null)?.let { n -> e.profiles.firstOrNull { it.title == n } } }
++    set(v) {
++      val e = encoder ?: return
++      prefs.edit().putString("profile_${e.compression.name}", v?.title).apply()
++    }
++
++  /** The picture's height; 0: the game's own. */
++  var height: Int
++    get() = prefs.getInt("height", 720)
++    set(v) = prefs.edit().putInt("height", v).apply()
++
++  var fps: Int
++    get() = if (prefs.getInt("fps", 60) == 30) 30 else 60
++    set(v) = prefs.edit().putInt("fps", v).apply()
++
++  /** In Mbit/s; 0: by the size, the frame rate and the compression. */
++  var megabits: Int
++    get() = prefs.getInt("megabits", 0)
++    set(v) = prefs.edit().putInt("megabits", v).apply()
++
++  var sound: Boolean
++    get() = prefs.getBoolean("sound", true)
++    set(v) = prefs.edit().putBoolean("sound", v).apply()
++
++  companion object {
++    val HEIGHTS = listOf(0, 480, 720, 1080, 1440)
++    val MEGABITS = listOf(0, 3, 5, 8, 12, 16, 24, 35, 50)
++
++    /** Automatic's bits a second. */
++    fun automatic(c: VideoCompression, s: VideoSize, fps: Int): Int =
++      (s.width.toDouble() * s.height * fps * c.bits).toInt().coerceIn(1_500_000, 60_000_000)
++  }
++}
 diff --git a/android/app/src/main/res/values/strings.xml b/android/app/src/main/res/values/strings.xml
-index 10732ad..a6cc9d2 100644
+index 10732ad..1ab8aef 100644
 --- a/android/app/src/main/res/values/strings.xml
 +++ b/android/app/src/main/res/values/strings.xml
 @@ -286,6 +286,7 @@
@@ -2839,11 +3718,13 @@ index 10732ad..a6cc9d2 100644
    <string name="overlay_editor_cancel">Cancel</string>
    <string name="overlay_editor_done">Done</string>
    <string name="overlay_editor_fold">▲</string>
-@@ -319,6 +320,7 @@
+@@ -319,6 +320,9 @@
    <string name="mods_section_cheats">Cheats</string>
    <string name="mods_cheats_desc">Cheats can also be turned on and off from the in-game menu.</string>
    <string name="overlay_menu_cheats">Cheats</string>
 +  <string name="overlay_menu_overlay">On-Screen Overlay</string>
++  <string name="overlay_menu_record">Record video</string>
++  <string name="overlay_menu_recording">Recording: stop or continue</string>
    <string name="migrate_title">hakuX has a new core</string>
    <string name="migrate_subtitle">Games now run on hakuX\'s own core instead of xemu\'s. What the previous version kept comes along.</string>
    <string name="migrate_hdd_title">Xbox hard disk</string>
@@ -2945,6 +3826,586 @@ index 0000000..0e5d039
 +    assertEquals(0, c.words()[9])
 +  }
 +}
+diff --git a/android/app/src/test/java/com/rfandango/haku_x/record/RecordTest.kt b/android/app/src/test/java/com/rfandango/haku_x/record/RecordTest.kt
+new file mode 100644
+index 0000000..0021892
+--- /dev/null
++++ b/android/app/src/test/java/com/rfandango/haku_x/record/RecordTest.kt
+@@ -0,0 +1,41 @@
++package com.rfandango.haku_x.record
++
++import java.nio.ByteBuffer
++import org.junit.Assert.assertEquals
++import org.junit.Assert.assertNull
++import org.junit.Assert.assertTrue
++import org.junit.Test
++
++class RecordTest {
++  @Test fun sizes() {
++    assertEquals(VideoSize(1440, 1080), VideoSize.of(4f / 3f, 1080))
++    assertEquals(VideoSize(1280, 720), VideoSize.of(16f / 9f, 720))
++    assertEquals(VideoSize(854, 480), VideoSize.of(16f / 9f, 480))
++    assertEquals(VideoSize(848, 480), VideoSize.of(16f / 9f, 480, 16, 16))
++    assertEquals(VideoSize(1440, 1088), VideoSize.of(4f / 3f, 1080, 16, 16))
++  }
++
++  @Test fun bitrates() {
++    val s = VideoSize(1440, 1080)
++    val all = VideoCompression.entries.map { RecordOptions.automatic(it, s, 60) }
++    assertTrue(all[0] in 10_000_000..13_000_000)
++    assertEquals(all.sortedDescending(), all) // a better compression needs less
++    assertEquals(1_500_000, RecordOptions.automatic(VideoCompression.AV1, VideoSize(320, 240), 30))
++  }
++
++  @Test fun names() {
++    assertEquals("Jet Set Radio Future 2026.mp4", GameRecorder.fileName("Jet Set: Radio/ Future.", "2026"))
++    assertEquals("Game 2026.mp4", GameRecorder.fileName("::", "2026"))
++    assertEquals("1:05", GameRecorder.clock(65_900))
++    assertEquals("1:01:01", GameRecorder.clock(3_661_000))
++  }
++
++  @Test fun profileOfAStream() {
++    fun sps(profile: Int) = ByteBuffer.wrap(byteArrayOf(0, 0, 0, 1, 0x67, profile.toByte(), 0, 40, 1))
++    assertEquals("High", GameRecorder.avcProfile("video/avc", sps(100)))
++    assertEquals("Main", GameRecorder.avcProfile("video/avc", sps(77)))
++    assertEquals("Baseline", GameRecorder.avcProfile("video/avc", sps(66)))
++    assertNull(GameRecorder.avcProfile("video/hevc", sps(100)))
++    assertNull(GameRecorder.avcProfile("video/avc", ByteBuffer.wrap(ByteArray(8))))
++  }
++}
+diff --git a/hw/xbox/hle/vk/swapchain.c b/hw/xbox/hle/vk/swapchain.c
+index 398b7a0..c8e2c25 100644
+--- a/hw/xbox/hle/vk/swapchain.c
++++ b/hw/xbox/hle/vk/swapchain.c
+@@ -26,6 +26,12 @@
+  * strip batching (batch.c). The surface follows the window: a new
+  * ANativeWindow (the activity's surface made again) gets a new surface and
+  * swapchain, none drops them.
++ *
++ * Recording (hle_record_set), each new frame is drawn once more into the
++ * video encoder's input surface, through a swapchain of that one's: the
++ * game's picture at the video's own size, with nothing the app has over it.
++ * The window goes first, and a frame the encoder has no room for is left out
++ * of the video: the game doesn't wait for it.
+  */
+ #include "hw/xbox/hle/base.h"
+ #include "hw/xbox/hle/hle.h"
+@@ -37,6 +43,8 @@
+ #include "hw/xbox/hle/vk/swapchain.h"
+ 
+ #include <android/native_window.h>
++#include <pthread.h>
++#include <time.h>
+ 
+ #define T (g_ps.t)
+ #define PS_FRAMES 3             /* the presenter's submits in flight */
+@@ -49,7 +57,9 @@ typedef struct PsFrame {
+     VkCommandPool pool;
+     VkCommandBuffer cb;
+     VkSemaphore acquired;       /* its swapchain image is ready */
+-    VkDescriptorSet set[2];     /* the window pass's, FXAA's */
++    VkDescriptorSet set[3];     /* the window pass's, FXAA's, the recording's */
++    VkCommandBuffer rec_cb;     /* the recording's pass */
++    VkSemaphore rec_acquired;
+     uint64_t value;             /* its last submit's on the timeline */
+     bool ramp_stale;            /* its share of the ramp buffer is behind */
+ } PsFrame;
+@@ -104,6 +114,32 @@ static struct {
+     uint64_t shown_key;
+ } g_ps;
+ 
++/* The recording: what was asked for (any thread, under mu), and its
++ * swapchain (the window's thread). */
++static struct {
++    pthread_mutex_t mu;
++    pthread_cond_t cv;
++    struct ANativeWindow *want; /* a reference of ours */
++    unsigned want_fps, asked, done;     /* the asking the window's thread has followed */
++    unsigned drawn_n, left_out; /* atomic: frames */
++    bool failed;                /* atomic */
++    int64_t out_ns;             /* atomic: the last frame the encoder has given back was presented then */
++    struct ANativeWindow *win;
++    unsigned fps;
++    VkSurfaceKHR surf;
++    VkSwapchainKHR sc;
++    VkExtent2D ext;
++    VkFormat pipe_fmt;
++    VkPipeline pipe[P_FXAA];
++    uint32_t nimg;
++    VkImage img[PS_IMAGES];
++    VkImageView view[PS_IMAGES];
++    VkSemaphore drawn[PS_IMAGES];
++    float sx, sy;               /* the frame's half size in it */
++    uint64_t serial;            /* the last frame drawn or left out */
++    int64_t due_ns, last_ns;    /* the next frame's time, the last one's */
++} g_rec = { .mu = PTHREAD_MUTEX_INITIALIZER, .cv = PTHREAD_COND_INITIALIZER };
++
+ /* ---- shaders ---- */
+ 
+ /* rect: x0, y0, x1, y1 in the window's clip space; rot: that space turned
+@@ -395,10 +431,10 @@ static bool init(void)
+     VkPipelineLayoutCreateInfo lci = {
+         .sType = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO, .setLayoutCount = 1,
+         .pSetLayouts = &g_ps.dsl, .pushConstantRangeCount = 1, .pPushConstantRanges = &pcr };
+-    VkDescriptorPoolSize ps[2] = { { VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, PS_FRAMES * 2 },
+-                                   { VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, PS_FRAMES * 2 } };
++    VkDescriptorPoolSize ps[2] = { { VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, PS_FRAMES * 3 },
++                                   { VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, PS_FRAMES * 3 } };
+     VkDescriptorPoolCreateInfo pci = {
+-        .sType = VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO, .maxSets = PS_FRAMES * 2,
++        .sType = VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO, .maxSets = PS_FRAMES * 3,
+         .poolSizeCount = 2, .pPoolSizes = ps };
+     VkBufferCreateInfo bci = { .sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO, .size = PS_FRAMES * PS_RAMP,
+                                .usage = VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT };
+@@ -427,19 +463,21 @@ static bool init(void)
+                                         .flags = VK_COMMAND_POOL_CREATE_TRANSIENT_BIT,
+                                         .queueFamilyIndex = g_hvk.qfam };
+         VkSemaphoreCreateInfo si = { .sType = VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO };
+-        VkDescriptorSetLayout l[2] = { g_ps.dsl, g_ps.dsl };
++        VkDescriptorSetLayout l[3] = { g_ps.dsl, g_ps.dsl, g_ps.dsl };
+         VkDescriptorSetAllocateInfo dai = { .sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO,
+-                                            .descriptorPool = g_ps.dp, .descriptorSetCount = 2,
++                                            .descriptorPool = g_ps.dp, .descriptorSetCount = 3,
+                                             .pSetLayouts = l };
+         if (T.vkCreateCommandPool(g_hvk.dev, &cpi, NULL, &f->pool) != VK_SUCCESS ||
+             T.vkCreateSemaphore(g_hvk.dev, &si, NULL, &f->acquired) != VK_SUCCESS ||
++            T.vkCreateSemaphore(g_hvk.dev, &si, NULL, &f->rec_acquired) != VK_SUCCESS ||
+             T.vkAllocateDescriptorSets(g_hvk.dev, &dai, f->set) != VK_SUCCESS) {
+             return false;
+         }
+         VkCommandBufferAllocateInfo ai = { .sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO,
+                                            .commandPool = f->pool, .level = VK_COMMAND_BUFFER_LEVEL_PRIMARY,
+                                            .commandBufferCount = 1 };
+-        if (T.vkAllocateCommandBuffers(g_hvk.dev, &ai, &f->cb) != VK_SUCCESS) {
++        if (T.vkAllocateCommandBuffers(g_hvk.dev, &ai, &f->cb) != VK_SUCCESS ||
++            T.vkAllocateCommandBuffers(g_hvk.dev, &ai, &f->rec_cb) != VK_SUCCESS) {
+             return false;
+         }
+         f->ramp_stale = true;
+@@ -865,6 +903,344 @@ static void log_path(unsigned p, bool fxaa, uint32_t vw, uint32_t vh)
+             p == P_AREA ? "averaged down" : p == P_SGSR ? "scaled up by SGSR" : "bilinear");
+ }
+ 
++/* The pass that draws the frame vw by vh pixels large, and what it needs in extra. */
++static unsigned choose_pass(float vw, float vh, int upscale, bool average, const VkPipeline *pipe, float extra[4])
++{
++    /* the frame's pixels per target pixel: over 1 (either axis) averaged
++     * down, under 1 scaled up as chosen */
++    const float rx = (float)g_ps.f.w / vw, ry = (float)g_ps.f.h / vh;
++    if ((rx > 1.01f || ry > 1.01f) && average && pipe[P_AREA]) {
++        extra[0] = rx;
++        extra[1] = ry;
++        return P_AREA;
++    }
++    if ((rx < 0.99f || ry < 0.99f) && upscale == HLE_UPSCALE_SGSR && pipe[P_SGSR]) {
++        extra[0] = 1.0f / (float)g_ps.f.w;
++        extra[1] = 1.0f / (float)g_ps.f.h;
++        extra[2] = (float)g_ps.f.w;
++        extra[3] = (float)g_ps.f.h;
++        return P_SGSR;
++    }
++    return P_BILINEAR;
++}
++
++/* ---- the recording ---- */
++
++bool hle_record_set(struct ANativeWindow *win, unsigned fps)
++{
++    if (win) {
++        ANativeWindow_acquire(win);
++    }
++    pthread_mutex_lock(&g_rec.mu);
++    if (g_rec.want) {
++        ANativeWindow_release(g_rec.want);
++    }
++    g_rec.want = win;
++    g_rec.want_fps = fps;
++    if (win) {
++        __atomic_store_n(&g_rec.drawn_n, 0, __ATOMIC_RELAXED);
++        __atomic_store_n(&g_rec.left_out, 0, __ATOMIC_RELAXED);
++        __atomic_store_n(&g_rec.failed, false, __ATOMIC_RELAXED);
++        __atomic_store_n(&g_rec.out_ns, 0, __ATOMIC_RELAXED);
++    }
++    const unsigned asked = ++g_rec.asked;
++    struct timespec until;
++    clock_gettime(CLOCK_REALTIME, &until);
++    until.tv_sec += 1;
++    int r = 0;
++    /* the window's thread may stand still (the activity in the background):
++     * it lets go of the old one when it goes on */
++    while (!win && (int)(g_rec.done - asked) < 0 && r == 0) {
++        r = pthread_cond_timedwait(&g_rec.cv, &g_rec.mu, &until);
++    }
++    pthread_mutex_unlock(&g_rec.mu);
++    return r == 0;
++}
++
++void hle_record_stats(unsigned *drawn, unsigned *left_out, bool *failed)
++{
++    *drawn = __atomic_load_n(&g_rec.drawn_n, __ATOMIC_RELAXED);
++    *left_out = __atomic_load_n(&g_rec.left_out, __ATOMIC_RELAXED);
++    *failed = __atomic_load_n(&g_rec.failed, __ATOMIC_RELAXED);
++}
++
++void hle_record_encoded(int64_t ns)
++{
++    __atomic_store_n(&g_rec.out_ns, ns, __ATOMIC_RELAXED);
++}
++
++static void rec_drop(void)
++{
++    if (g_rec.sc || g_rec.surf) {
++        idle();
++    }
++    for (uint32_t i = 0; i < g_rec.nimg; i++) {
++        T.vkDestroyImageView(g_hvk.dev, g_rec.view[i], NULL);
++        T.vkDestroySemaphore(g_hvk.dev, g_rec.drawn[i], NULL);
++    }
++    g_rec.nimg = 0;
++    if (g_rec.sc) {
++        T.vkDestroySwapchainKHR(g_hvk.dev, g_rec.sc, NULL);
++        g_rec.sc = VK_NULL_HANDLE;
++    }
++    if (g_rec.surf) {
++        vkDestroySurfaceKHR(g_hvk.inst, g_rec.surf, NULL);
++        g_rec.surf = VK_NULL_HANDLE;
++    }
++    if (g_rec.win) {
++        ANativeWindow_release(g_rec.win);
++        g_rec.win = NULL;
++    }
++}
++
++static void rec_fail(const char *what, int r)
++{
++    hle_log("hakuX-hle-back", "record: %s: %d; the recording's picture ends", what, r);
++    __atomic_store_n(&g_rec.failed, true, __ATOMIC_RELAXED);
++    rec_drop();
++}
++
++/* The encoder's surface and its swapchain, at the size the encoder has. */
++static bool rec_make(void)
++{
++    VkAndroidSurfaceCreateInfoKHR ai = { .sType = VK_STRUCTURE_TYPE_ANDROID_SURFACE_CREATE_INFO_KHR,
++                                         .window = g_rec.win };
++    VkSurfaceCapabilitiesKHR caps;
++    VkBool32 ok = VK_FALSE;
++    VkResult r = vkCreateAndroidSurfaceKHR(g_hvk.inst, &ai, NULL, &g_rec.surf);
++    if (r != VK_SUCCESS) {
++        g_rec.surf = VK_NULL_HANDLE;
++        rec_fail("no surface for the encoder", r);
++        return false;
++    }
++    vkGetPhysicalDeviceSurfaceSupportKHR(g_hvk.phys, g_hvk.qfam, g_rec.surf, &ok);
++    r = vkGetPhysicalDeviceSurfaceCapabilitiesKHR(g_hvk.phys, g_rec.surf, &caps);
++    if (!ok || r != VK_SUCCESS) {
++        rec_fail("the encoder's surface can't be drawn to", r);
++        return false;
++    }
++    VkSurfaceFormatKHR fmts[32];
++    uint32_t nf = 32;
++    vkGetPhysicalDeviceSurfaceFormatsKHR(g_hvk.phys, g_rec.surf, &nf, fmts);
++    VkSurfaceFormatKHR fmt = { VK_FORMAT_UNDEFINED, VK_COLOR_SPACE_SRGB_NONLINEAR_KHR };
++    for (uint32_t i = 0; i < nf; i++) {
++        if (fmts[i].format == VK_FORMAT_R8G8B8A8_UNORM && fmts[i].colorSpace == VK_COLOR_SPACE_SRGB_NONLINEAR_KHR) {
++            fmt = fmts[i];
++        }
++    }
++    if (fmt.format == VK_FORMAT_UNDEFINED) {
++        rec_fail("no RGBA on the encoder's surface", (int)nf);
++        return false;
++    }
++    uint32_t w = (uint32_t)ANativeWindow_getWidth(g_rec.win), h = (uint32_t)ANativeWindow_getHeight(g_rec.win);
++    w = MIN(MAX(w, caps.minImageExtent.width), caps.maxImageExtent.width);
++    h = MIN(MAX(h, caps.minImageExtent.height), caps.maxImageExtent.height);
++    uint32_t n = MAX(caps.minImageCount, 4u);   /* the encoder keeps some a while */
++    if (caps.maxImageCount) {
++        n = MIN(n, caps.maxImageCount);
++    }
++    const VkCompositeAlphaFlagBitsKHR ca = (caps.supportedCompositeAlpha & VK_COMPOSITE_ALPHA_OPAQUE_BIT_KHR)
++                                               ? VK_COMPOSITE_ALPHA_OPAQUE_BIT_KHR
++                                               : VK_COMPOSITE_ALPHA_INHERIT_BIT_KHR;
++    const VkSurfaceTransformFlagBitsKHR tf = (caps.supportedTransforms & VK_SURFACE_TRANSFORM_IDENTITY_BIT_KHR)
++                                                 ? VK_SURFACE_TRANSFORM_IDENTITY_BIT_KHR
++                                                 : caps.currentTransform;
++    VkSwapchainCreateInfoKHR ci = {
++        .sType = VK_STRUCTURE_TYPE_SWAPCHAIN_CREATE_INFO_KHR, .surface = g_rec.surf,
++        .minImageCount = MIN(n, (uint32_t)PS_IMAGES), .imageFormat = fmt.format, .imageColorSpace = fmt.colorSpace,
++        .imageExtent = { w, h }, .imageArrayLayers = 1, .imageUsage = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT,
++        .imageSharingMode = VK_SHARING_MODE_EXCLUSIVE, .preTransform = tf, .compositeAlpha = ca,
++        .presentMode = VK_PRESENT_MODE_FIFO_KHR, .clipped = VK_TRUE };
++    r = T.vkCreateSwapchainKHR(g_hvk.dev, &ci, NULL, &g_rec.sc);
++    if (r != VK_SUCCESS) {
++        g_rec.sc = VK_NULL_HANDLE;
++        rec_fail("vkCreateSwapchainKHR for the encoder", r);
++        return false;
++    }
++    uint32_t ni = 0;
++    T.vkGetSwapchainImagesKHR(g_hvk.dev, g_rec.sc, &ni, NULL);
++    if (!ni || ni > PS_IMAGES) {
++        rec_fail("too many images for the encoder", (int)ni);
++        return false;
++    }
++    r = T.vkGetSwapchainImagesKHR(g_hvk.dev, g_rec.sc, &ni, g_rec.img);
++    if (r != VK_SUCCESS) {
++        rec_fail("vkGetSwapchainImagesKHR for the encoder", r);
++        return false;
++    }
++    for (uint32_t i = 0; i < ni; i++) {
++        VkImageViewCreateInfo vci = {
++            .sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO, .image = g_rec.img[i],
++            .viewType = VK_IMAGE_VIEW_TYPE_2D, .format = fmt.format,
++            .subresourceRange = { VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1 } };
++        const VkSemaphoreCreateInfo sci = { .sType = VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO };
++        g_rec.view[i] = VK_NULL_HANDLE;
++        g_rec.drawn[i] = VK_NULL_HANDLE;
++        g_rec.nimg = i + 1;
++        if (T.vkCreateImageView(g_hvk.dev, &vci, NULL, &g_rec.view[i]) != VK_SUCCESS ||
++            T.vkCreateSemaphore(g_hvk.dev, &sci, NULL, &g_rec.drawn[i]) != VK_SUCCESS) {
++            rec_fail("no view of the encoder's image", (int)i);
++            return false;
++        }
++    }
++    g_rec.ext = (VkExtent2D){ w, h };
++    if (g_rec.pipe_fmt != fmt.format) {
++        for (unsigned i = 0; i < P_FXAA; i++) {
++            g_rec.pipe[i] = pipeline(g_ps.fs[i], fmt.format);
++        }
++        g_rec.pipe_fmt = fmt.format;
++    }
++    if (!g_rec.pipe[P_BILINEAR]) {
++        rec_fail("no pipeline for the encoder's images", 0);
++        return false;
++    }
++    hle_log("hakuX-hle-back", "record: %ux%u, %u images, up to %u frames a second", w, h, ni, g_rec.fps);
++    return true;
++}
++
++void hle_record_poll(void)
++{
++    pthread_mutex_lock(&g_rec.mu);
++    if (g_rec.done == g_rec.asked) {
++        pthread_mutex_unlock(&g_rec.mu);
++        return;
++    }
++    const unsigned asked = g_rec.asked;
++    struct ANativeWindow *want = g_rec.want;
++    g_rec.want = NULL;                  /* its reference is this thread's now */
++    g_rec.fps = g_rec.want_fps ? g_rec.want_fps : 60;
++    pthread_mutex_unlock(&g_rec.mu);
++
++    if (g_ps.inited && !g_ps.failed) {
++        rec_drop();
++    }
++    g_rec.win = want;
++    g_rec.serial = 0;
++    g_rec.due_ns = g_rec.last_ns = 0;
++
++    pthread_mutex_lock(&g_rec.mu);
++    g_rec.done = asked;
++    pthread_cond_broadcast(&g_rec.cv);
++    pthread_mutex_unlock(&g_rec.mu);
++}
++
++bool hle_record_size(uint32_t *w, uint32_t *h)
++{
++    if (!g_rec.win) {
++        return false;
++    }
++    *w = (uint32_t)ANativeWindow_getWidth(g_rec.win);
++    *h = (uint32_t)ANativeWindow_getHeight(g_rec.win);
++    return *w && *h;
++}
++
++void hle_record_place(float sx, float sy)
++{
++    g_rec.sx = sx;
++    g_rec.sy = sy;
++}
++
++/* Whether the frame shown goes into the recording: a new one, at its time. */
++static bool rec_due(void)
++{
++    if (!g_rec.win || !g_ps.have || g_rec.serial == g_ps.serial ||
++        __atomic_load_n(&g_rec.failed, __ATOMIC_RELAXED)) {
++        return false;
++    }
++    g_rec.serial = g_ps.serial;
++    const int64_t now = hle_now_ns(), step = 1000000000ll / g_rec.fps;
++    if (now < g_rec.due_ns - 8000000ll) {
++        return false;                   /* over the video's frame rate */
++    }
++    g_rec.due_ns = g_rec.due_ns < now - step ? now + step : g_rec.due_ns + step;
++    /* An encoder that is behind has its images, and waiting for one (older
++     * Androids do, whatever the timeout) would hold the window up. */
++    const int64_t out = __atomic_load_n(&g_rec.out_ns, __ATOMIC_RELAXED);
++    if (out && g_rec.last_ns - out > 250000000ll && now - g_rec.last_ns < 1000000000ll) {
++        __atomic_fetch_add(&g_rec.left_out, 1, __ATOMIC_RELAXED);
++        return false;
++    }
++    return g_rec.sc || rec_make();
++}
++
++/* The frame drawn into the encoder's next image, after the window's pass on
++ * the queue; src as that one sampled it. */
++static void rec_frame(PsFrame *f, VkImageView src, int upscale, bool average)
++{
++    uint32_t idx = 0;
++    VkResult r = T.vkAcquireNextImageKHR(g_hvk.dev, g_rec.sc, 0, f->rec_acquired, VK_NULL_HANDLE, &idx);
++    if (r == VK_TIMEOUT || r == VK_NOT_READY) {
++        __atomic_fetch_add(&g_rec.left_out, 1, __ATOMIC_RELAXED);
++        return;
++    }
++    if (r == VK_ERROR_DEVICE_LOST) {
++        hle_vk_lose(r, "vkAcquireNextImageKHR (record)");
++        return;
++    }
++    if (r != VK_SUCCESS && r != VK_SUBOPTIMAL_KHR) {
++        rec_fail("vkAcquireNextImageKHR for the encoder", r);
++        return;
++    }
++    const uint32_t w = g_rec.ext.width, h = g_rec.ext.height;
++    VkCommandBuffer cb = f->rec_cb;
++    VkCommandBufferBeginInfo bi = { .sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO,
++                                    .flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT };
++    T.vkBeginCommandBuffer(cb, &bi);
++    barrier(cb, g_rec.img[idx], VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
++            VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT, 0, VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT,
++            VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT);
++    rendering(cb, g_rec.view[idx], w, h, true);
++    float pc[12] = { -g_rec.sx, -g_rec.sy, g_rec.sx, g_rec.sy, 0, 0, 0, 0, 1.0f, 0, 0, 1.0f };
++    const unsigned p = choose_pass(g_rec.sx * (float)w, g_rec.sy * (float)h, upscale, average, g_rec.pipe, pc + 4);
++    quad(cb, f, 2, g_rec.pipe[p], src, pc, w, h);
++    T.vkCmdEndRendering(cb);
++    barrier(cb, g_rec.img[idx], VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, VK_IMAGE_LAYOUT_PRESENT_SRC_KHR,
++            VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT, VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT,
++            VK_PIPELINE_STAGE_2_NONE, 0);
++    T.vkEndCommandBuffer(cb);
++
++    const bool cpu_wait = hle_quirk(HLE_QUIRK_PRESENT_CPU_WAIT);        /* as the window's */
++    const uint64_t value = g_ps.submitted + 1;
++    VkSemaphoreSubmitInfo wait = { .sType = VK_STRUCTURE_TYPE_SEMAPHORE_SUBMIT_INFO, .semaphore = f->rec_acquired,
++                                   .stageMask = VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT };
++    VkSemaphoreSubmitInfo sig[2] = {
++        { .sType = VK_STRUCTURE_TYPE_SEMAPHORE_SUBMIT_INFO, .semaphore = g_ps.tl, .value = value,
++          .stageMask = VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT },
++        { .sType = VK_STRUCTURE_TYPE_SEMAPHORE_SUBMIT_INFO, .semaphore = g_rec.drawn[idx],
++          .stageMask = VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT } };
++    VkCommandBufferSubmitInfo cbi = { .sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_SUBMIT_INFO, .commandBuffer = cb };
++    VkSubmitInfo2 si = { .sType = VK_STRUCTURE_TYPE_SUBMIT_INFO_2, .waitSemaphoreInfoCount = 1,
++                         .pWaitSemaphoreInfos = &wait, .commandBufferInfoCount = 1, .pCommandBufferInfos = &cbi,
++                         .signalSemaphoreInfoCount = cpu_wait ? 1 : 2, .pSignalSemaphoreInfos = sig };
++    hle_vk_queue_lock();
++    r = T.vkQueueSubmit2(g_hvk.queue, 1, &si, VK_NULL_HANDLE);
++    hle_vk_queue_unlock();
++    if (r != VK_SUCCESS) {
++        hle_vk_check(r, "vkQueueSubmit2 (record)");
++        rec_fail("the recording's submit", r);
++        return;
++    }
++    g_ps.submitted = value;
++    f->value = value;
++    if (cpu_wait) {
++        wait_value(value);
++    }
++    VkPresentInfoKHR pi = { .sType = VK_STRUCTURE_TYPE_PRESENT_INFO_KHR, .waitSemaphoreCount = cpu_wait ? 0 : 1,
++                            .pWaitSemaphores = &g_rec.drawn[idx], .swapchainCount = 1, .pSwapchains = &g_rec.sc,
++                            .pImageIndices = &idx };
++    g_rec.last_ns = hle_now_ns();
++    hle_vk_queue_lock();
++    r = T.vkQueuePresentKHR(g_hvk.queue, &pi);
++    hle_vk_queue_unlock();
++    if (r == VK_ERROR_DEVICE_LOST) {
++        hle_vk_lose(r, "vkQueuePresentKHR (record)");
++    } else if (r != VK_SUCCESS && r != VK_SUBOPTIMAL_KHR) {
++        rec_fail("vkQueuePresentKHR for the encoder", r);
++    } else {
++        __atomic_fetch_add(&g_rec.drawn_n, 1, __ATOMIC_RELAXED);
++    }
++}
++
+ void hle_present_end(float sx, float sy, bool fxaa, int upscale, bool average, uint64_t key)
+ {
+     g_ps.shown = false;
+@@ -926,23 +1302,9 @@ void hle_present_end(float sx, float sy, bool fxaa, int upscale, bool average, u
+             VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT);
+     rendering(cb, g_ps.view[g_ps.idx], iw, ih, true);
+     if (g_ps.have) {
+-        /* the frame's pixels per window pixel: over 1 (either axis) averaged
+-         * down, under 1 scaled up as chosen */
+         const float vw = sx * (float)ww, vh = sy * (float)wh;
+-        const float rx = (float)g_ps.f.w / vw, ry = (float)g_ps.f.h / vh;
+-        unsigned p = P_BILINEAR;
+         float pc[12] = { -sx, -sy, sx, sy, 0.0f, 0.0f, 0.0f, 0.0f, g_ps.rot[0], g_ps.rot[1], g_ps.rot[2], g_ps.rot[3] };
+-        if ((rx > 1.01f || ry > 1.01f) && average && g_ps.pipe[P_AREA]) {
+-            p = P_AREA;
+-            pc[4] = rx;
+-            pc[5] = ry;
+-        } else if ((rx < 0.99f || ry < 0.99f) && upscale == HLE_UPSCALE_SGSR && g_ps.pipe[P_SGSR]) {
+-            p = P_SGSR;
+-            pc[4] = 1.0f / (float)g_ps.f.w;
+-            pc[5] = 1.0f / (float)g_ps.f.h;
+-            pc[6] = (float)g_ps.f.w;
+-            pc[7] = (float)g_ps.f.h;
+-        }
++        const unsigned p = choose_pass(vw, vh, upscale, average, g_ps.pipe, pc + 4);
+         quad(cb, f, 0, g_ps.pipe[p], src, pc, iw, ih);
+         log_path(p, fxaa_done, (uint32_t)(vw + 0.5f), (uint32_t)(vh + 0.5f));
+     }
+@@ -992,7 +1354,9 @@ void hle_present_end(float sx, float sy, bool fxaa, int upscale, bool average, u
+     } else {
+         hle_vk_check(r, "vkQueueSubmit2 (present)");
+     }
+-    if (g_ps.using) {
++    /* a frame that goes into the recording too stays held until it has */
++    const bool rec = r == VK_SUCCESS && rec_due();
++    if (g_ps.using && !rec) {
+         g_ps.using = false;
+         hle_disp_use_end();
+     }
+@@ -1009,6 +1373,15 @@ void hle_present_end(float sx, float sy, bool fxaa, int upscale, bool average, u
+         g_present_ns += hle_now_ns() - tp0;
+         hle_vk_queue_unlock();
+     }
++    if (rec) {
++        if (!hle_vk_lost()) {
++            rec_frame(f, src, upscale, average);
++        }
++        if (g_ps.using) {
++            g_ps.using = false;
++            hle_disp_use_end();
++        }
++    }
+     if (pr == VK_SUCCESS || pr == VK_SUBOPTIMAL_KHR) {
+         g_ps.shown = true;
+         g_ps.shown_key = key;
+diff --git a/hw/xbox/hle/vk/swapchain.h b/hw/xbox/hle/vk/swapchain.h
+index c1c1c94..0adec53 100644
+--- a/hw/xbox/hle/vk/swapchain.h
++++ b/hw/xbox/hle/vk/swapchain.h
+@@ -37,4 +37,22 @@ bool hle_present_frame(uint32_t *w, uint32_t *h);
+  * key: what hle_present_unchanged compares next. */
+ void hle_present_end(float sx, float sy, bool fxaa, int upscale, bool average, uint64_t key);
+ 
++/* The recording (native/core/record.h): each new front frame, at most fps a
++ * second, drawn into win too, a video encoder's input surface, at its size.
++ * NULL: it ends; false if the window's thread hasn't let go of the surface
++ * within a second (it will, before it draws again). Any thread. */
++bool hle_record_set(struct ANativeWindow *win, unsigned fps);
++/* Frames drawn, and left out because the encoder was behind; failed: the
++ * surface can't be drawn to (any more). Any thread. */
++void hle_record_stats(unsigned *drawn, unsigned *left_out, bool *failed);
++/* The encoder is done with the frame presented at ns (CLOCK_MONOTONIC). */
++void hle_record_encoded(int64_t ns);
++/* The window's thread, at each refresh, before the calls above: what
++ * hle_record_set asked for. */
++void hle_record_poll(void);
++/* The recording's size (false: none), and the frame's half size in it, as
++ * hle_present_end's: before that. */
++bool hle_record_size(uint32_t *w, uint32_t *h);
++void hle_record_place(float sx, float sy);
++
+ #endif
 diff --git a/mods/README.md b/mods/README.md
 index 7e542cf..1068743 100644
 --- a/mods/README.md
@@ -2961,10 +4422,10 @@ index 7e542cf..1068743 100644
  
  ```
 diff --git a/native/CMakeLists.txt b/native/CMakeLists.txt
-index 99fbd3e..214a194 100644
+index 99fbd3e..d834928 100644
 --- a/native/CMakeLists.txt
 +++ b/native/CMakeLists.txt
-@@ -63,6 +63,11 @@ add_library(hakux_native STATIC
+@@ -63,6 +63,12 @@ add_library(hakux_native STATIC
    core/options.c
    core/cheats.c
    core/memscan.c
@@ -2973,9 +4434,23 @@ index 99fbd3e..214a194 100644
 +  core/usercheats.c
 +  core/memedit.c
 +  core/ffwd.c
++  core/record.c
    core/core.c
    core/mmio.c
    core/irq.c
+diff --git a/native/app/app.h b/native/app/app.h
+index 7f48661..49608f5 100644
+--- a/native/app/app.h
++++ b/native/app/app.h
+@@ -17,6 +17,8 @@ bool nc_present_init(void);
+  * into win, waiting for the panel; false when nothing could be presented
+  * (the HLE GPU not up yet, no window). */
+ bool nc_present_frame(struct ANativeWindow *win);
++/* The last frame's size and the shape it is shown in (width by height); any thread. */
++bool nc_present_shape(uint32_t *w, uint32_t *h, float *shape);
+ /* The picture's shape on screen: the frame's own (auto: 4:3 for 640x480),
+  * 4:3, 16:9 (a widescreen title's anamorphic 640x480), or the whole window. */
+ enum { NC_ASPECT_AUTO, NC_ASPECT_4_3, NC_ASPECT_16_9, NC_ASPECT_STRETCH };
 diff --git a/native/app/app_main.c b/native/app/app_main.c
 index c6f88cb..dadfba1 100644
 --- a/native/app/app_main.c
@@ -3312,15 +4787,224 @@ index 0000000..22d14be
 +    }
 +    return a;
 +}
+diff --git a/native/app/present.c b/native/app/present.c
+index dfd48bd..0773175 100644
+--- a/native/app/present.c
++++ b/native/app/present.c
+@@ -121,39 +121,42 @@ static void debug_poll(void)
+     g_dbg.average = !strstr(v, "noaverage");
+ }
+ 
+-/* The frame's half size in the window (clip space): letterboxed to the
+- * chosen shape, the frame's own (4:3 for 640x480), 4:3, 16:9, or the
++/* The frame's shape as chosen: its own (4:3 for 640x480), 4:3, 16:9, or the
+  * window's (stretched). */
+-static void place(uint32_t fw, uint32_t fh, uint32_t ww, uint32_t wh, float *sx, float *sy)
++static float shape(uint32_t fw, uint32_t fh, float window)
+ {
+-    const float wa = (float)ww / (float)wh;
+-    float fa = (float)fw / (float)fh;
++    const float fa = (float)fw / (float)fh;
+     switch (g_aspect) {
+     case NC_ASPECT_4_3:
+-        fa = 4.0f / 3.0f;
+-        break;
++        return 4.0f / 3.0f;
+     case NC_ASPECT_16_9:
+-        fa = 16.0f / 9.0f;
+-        break;
++        return 16.0f / 9.0f;
+     case NC_ASPECT_STRETCH:
+-        fa = wa;
+-        break;
++        return window;
+     default:
+         /* A standard-definition frame (640x480, 720x480: under 16:10) from a
+          * console set to widescreen is anamorphic 16:9. */
+-        if (g_widescreen && fa < 1.6f) {
+-            fa = 16.0f / 9.0f;
+-        }
+-        break;
++        return g_widescreen && fa < 1.6f ? 16.0f / 9.0f : fa;
+     }
++}
++
++/* A picture's half size in something of another shape (clip space), letterboxed. */
++static void fit(float shape, float in, float *sx, float *sy)
++{
+     *sx = *sy = 1.0f;
+-    if (wa > fa) {
+-        *sx = fa / wa;
++    if (in > shape) {
++        *sx = shape / in;
+     } else {
+-        *sy = wa / fa;
++        *sy = in / shape;
+     }
+ }
+ 
++static void place(uint32_t fw, uint32_t fh, uint32_t ww, uint32_t wh, float *sx, float *sy)
++{
++    const float wa = (float)ww / (float)wh;
++    fit(shape(fw, fh, wa), wa, sx, sy);
++}
++
+ /* With nothing new to show, the refresh goes by: the panel keeps the image,
+  * and the loop waits for the next vsync, as acquiring an image paced it. */
+ static void wait_next_vsync(void)
+@@ -164,9 +167,22 @@ static void wait_next_vsync(void)
+     clock_nanosleep(CLOCK_MONOTONIC, TIMER_ABSTIME, &ts, NULL);
+ }
+ 
++/* The last frame's size and shape (the recording's, chosen when it starts). */
++static uint32_t g_frame_w, g_frame_h;
++static float g_frame_shape;
++
++bool nc_present_shape(uint32_t *w, uint32_t *h, float *shape)
++{
++    *w = __atomic_load_n(&g_frame_w, __ATOMIC_RELAXED);
++    *h = __atomic_load_n(&g_frame_h, __ATOMIC_RELAXED);
++    __atomic_load(&g_frame_shape, shape, __ATOMIC_RELAXED);
++    return *w && *h && *shape > 0.0f;
++}
++
+ bool nc_present_frame(struct ANativeWindow *win)
+ {
+     count_frames();
++    hle_record_poll();
+     debug_poll();
+     const bool fxaa = g_dbg.fxaa < 0 ? g_fxaa : g_dbg.fxaa != 0;
+     const int upscale = g_dbg.upscale < 0 ? g_upscale : g_dbg.upscale;
+@@ -186,6 +202,16 @@ bool nc_present_frame(struct ANativeWindow *win)
+     float sx = 1.0f, sy = 1.0f;
+     if (hle_present_frame(&fw, &fh)) {
+         place(fw, fh, ww, wh, &sx, &sy);
++        float fa = shape(fw, fh, (float)ww / (float)wh);
++        __atomic_store_n(&g_frame_w, fw, __ATOMIC_RELAXED);
++        __atomic_store_n(&g_frame_h, fh, __ATOMIC_RELAXED);
++        __atomic_store(&g_frame_shape, &fa, __ATOMIC_RELAXED);
++        uint32_t rw, rh;
++        if (hle_record_size(&rw, &rh)) {
++            float rx, ry;
++            fit(fa, (float)rw / (float)rh, &rx, &ry);
++            hle_record_place(rx, ry);
++        }
+         __atomic_store_n(&g_shown, true, __ATOMIC_RELAXED);
+     }
+     hle_present_end(sx, sy, fxaa, upscale, g_dbg.average, key);
+diff --git a/native/app/record_jni.c b/native/app/record_jni.c
+new file mode 100644
+index 0000000..70ea380
+--- /dev/null
++++ b/native/app/record_jni.c
+@@ -0,0 +1,97 @@
++/*
++ * hakuX native core, app front end — recording the game to a video
++ * (com.rfandango.haku_x.record.RecordCore): the encoder's surface to the
++ * presenter, the recording's clock and its sound to the app.
++ */
++#include "native/app/app.h"
++#include "native/core/irq.h"
++#include "native/core/record.h"
++#include "hw/xbox/hle/vk/swapchain.h"
++
++#include <android/native_window_jni.h>
++#include <jni.h>
++#include <time.h>
++
++#define FN(ret, name) \
++    __attribute__((visibility("default"))) JNIEXPORT ret JNICALL Java_com_rfandango_haku_1x_record_RecordCore_##name
++
++static int64_t mono_ns(void)
++{
++    struct timespec ts;
++    clock_gettime(CLOCK_MONOTONIC, &ts);
++    return (int64_t)ts.tv_sec * 1000000000ll + ts.tv_nsec;
++}
++
++FN(jboolean, begin)(JNIEnv *env, jclass cls, jobject surface, jint fps)
++{
++    struct ANativeWindow *win = ANativeWindow_fromSurface(env, surface);
++    if (!win) {
++        return false;
++    }
++    nc_rec_begin(mono_ns(), nc_paused());
++    hle_record_set(win, (unsigned)fps);
++    ANativeWindow_release(win);         /* the presenter has its own */
++    return true;
++}
++
++/* No more picture; false: the surface is still held (the app in the background). */
++FN(jboolean, endPicture)(JNIEnv *env, jclass cls)
++{
++    return hle_record_set(NULL, 0);
++}
++
++FN(void, endSound)(JNIEnv *env, jclass cls)
++{
++    nc_rec_end();
++}
++
++FN(jlong, time)(JNIEnv *env, jclass cls, jlong mono)
++{
++    return nc_rec_time(mono, NULL);
++}
++
++FN(void, encoded)(JNIEnv *env, jclass cls, jlong mono)
++{
++    hle_record_encoded(mono);
++}
++
++/* Sound into a direct buffer: how many frames, up to max. */
++FN(jint, sound)(JNIEnv *env, jclass cls, jobject buffer, jint max)
++{
++    int16_t *p = (*env)->GetDirectBufferAddress(env, buffer);
++    const jlong room = (*env)->GetDirectBufferCapacity(env, buffer) / 4;
++    if (!p || max <= 0) {
++        return 0;
++    }
++    return (jint)nc_rec_pull(p, (unsigned)(max < room ? max : room));
++}
++
++/* {frames in the video, frames left out, 1: its picture failed} */
++FN(jintArray, stats)(JNIEnv *env, jclass cls)
++{
++    unsigned drawn, left_out;
++    bool failed;
++    hle_record_stats(&drawn, &left_out, &failed);
++    const jint v[3] = {(jint)drawn, (jint)left_out, failed};
++    jintArray a = (*env)->NewIntArray(env, 3);
++    if (a) {
++        (*env)->SetIntArrayRegion(env, a, 0, 3, v);
++    }
++    return a;
++}
++
++/* {the game's picture's width, height, its shape shown (width / height)}, or null: none yet */
++FN(jfloatArray, shape)(JNIEnv *env, jclass cls)
++{
++    uint32_t w, h;
++    float shape;
++    if (!nc_present_shape(&w, &h, &shape)) {
++        return NULL;
++    }
++    const jfloat v[3] = {(jfloat)w, (jfloat)h, shape};
++    jfloatArray a = (*env)->NewFloatArray(env, 3);
++    if (a) {
++        (*env)->SetFloatArrayRegion(env, a, 0, 3, v);
++    }
++    return a;
++}
 diff --git a/native/cmake/app.cmake b/native/cmake/app.cmake
-index 35877b3..0156276 100644
+index 35877b3..c775eb2 100644
 --- a/native/cmake/app.cmake
 +++ b/native/cmake/app.cmake
-@@ -33,6 +33,7 @@ add_subdirectory("${NC_SDL3}" sdl3 EXCLUDE_FROM_ALL)
+@@ -33,6 +33,8 @@ add_subdirectory("${NC_SDL3}" sdl3 EXCLUDE_FROM_ALL)
  
  add_library(hakuxcore SHARED
    "${CMAKE_CURRENT_SOURCE_DIR}/app/app_main.c"
 +  "${CMAKE_CURRENT_SOURCE_DIR}/app/cheats_jni.c"
++  "${CMAKE_CURRENT_SOURCE_DIR}/app/record_jni.c"
    "${CMAKE_CURRENT_SOURCE_DIR}/app/present.c"
    "${CMAKE_CURRENT_SOURCE_DIR}/app/vsync.c"
    "${CMAKE_CURRENT_SOURCE_DIR}/app/vklayer.c"
@@ -3857,6 +5541,247 @@ index 0000000..e4fd2f7
 + * up to levels of them. -1: no memory for it. */
 +int nc_ptr_find(const NcPtrView *a, const NcPtrView *b, uint32_t lo, uint32_t hi, uint32_t max_off, unsigned levels,
 +                NcPtrPath *out);
++
++#ifdef __cplusplus
++}
++#endif
++
++#endif
+diff --git a/native/core/record.c b/native/core/record.c
+new file mode 100644
+index 0000000..3046b3f
+--- /dev/null
++++ b/native/core/record.c
+@@ -0,0 +1,184 @@
++/*
++ * hakuX native core — a recording's clock and sound (record.h).
++ */
++#include "native/core/record.h"
++
++#include <pthread.h>
++#include <string.h>
++
++#define BLOCK 512u                      /* frames in a block, at most */
++#define BLOCKS 512u                     /* five seconds of them */
++#define PAUSES 512u
++#define LATE_NS 50000000ll              /* the sound is put right past this much on average */
++#define GAP_NS 150000000ll              /* and at once past this */
++
++typedef struct Block {
++    int64_t at;                         /* monotonic */
++    uint32_t frames;
++    int16_t pcm[BLOCK * 2];
++} Block;
++
++static struct {
++    pthread_mutex_t mu;                 /* the clock's */
++    int64_t start;
++    int64_t from[PAUSES], to[PAUSES];   /* the pauses; the last's to: INT64_MAX while in it */
++    unsigned n;
++    bool on;                            /* atomic */
++    /* the sound: one producer, one consumer */
++    Block ring[BLOCKS];
++    uint32_t head, tail;                /* atomic */
++    /* the consumer's */
++    uint32_t used;                      /* of the block at tail */
++    bool placed;                        /* the block at tail was laid on the clock */
++    uint64_t out;                       /* frames given */
++    uint64_t silence;                   /* to give before the block */
++    int64_t late;                       /* the blocks behind the frames given, smoothed */
++} g = {.mu = PTHREAD_MUTEX_INITIALIZER};
++
++void nc_rec_begin(int64_t now_ns, bool paused)
++{
++    pthread_mutex_lock(&g.mu);
++    g.start = now_ns;
++    g.n = 0;
++    if (paused) {
++        g.from[0] = now_ns;
++        g.to[0] = INT64_MAX;
++        g.n = 1;
++    }
++    pthread_mutex_unlock(&g.mu);
++    /* what a callback still running from the last recording put in goes too */
++    __atomic_store_n(&g.tail, __atomic_load_n(&g.head, __ATOMIC_ACQUIRE), __ATOMIC_RELEASE);
++    g.used = 0;
++    g.placed = false;
++    g.out = g.silence = 0;
++    g.late = 0;
++    __atomic_store_n(&g.on, true, __ATOMIC_RELEASE);
++}
++
++void nc_rec_end(void)
++{
++    __atomic_store_n(&g.on, false, __ATOMIC_RELEASE);
++}
++
++bool nc_rec_on(void)
++{
++    return __atomic_load_n(&g.on, __ATOMIC_ACQUIRE);
++}
++
++void nc_rec_pause(bool on, int64_t now_ns)
++{
++    pthread_mutex_lock(&g.mu);
++    const bool in = g.n && g.to[g.n - 1] == INT64_MAX;
++    if (on && !in) {
++        if (g.n == PAUSES) {            /* the first two as one: only times long past them are asked for */
++            g.from[1] = g.from[0] + (g.from[1] - g.to[0]);
++            memmove(g.from, g.from + 1, (PAUSES - 1) * sizeof(g.from[0]));
++            memmove(g.to, g.to + 1, (PAUSES - 1) * sizeof(g.to[0]));
++            g.n--;
++        }
++        g.from[g.n] = now_ns;
++        g.to[g.n++] = INT64_MAX;
++    } else if (!on && in) {
++        g.to[g.n - 1] = now_ns;
++    }
++    pthread_mutex_unlock(&g.mu);
++}
++
++int64_t nc_rec_time(int64_t mono_ns, bool *in_pause)
++{
++    pthread_mutex_lock(&g.mu);
++    bool in = mono_ns < g.start;
++    int64_t t = in ? g.start : mono_ns, off = g.start;
++    for (unsigned i = 0; i < g.n && t > g.from[i]; i++) {
++        if (t < g.to[i]) {
++            t = g.from[i];              /* in it: where it began */
++            in = true;
++            break;
++        }
++        off += g.to[i] - g.from[i];
++    }
++    pthread_mutex_unlock(&g.mu);
++    if (in_pause) {
++        *in_pause = in;
++    }
++    return t > off ? t - off : 0;
++}
++
++void nc_rec_sound(const int16_t *pcm, unsigned frames, int64_t now_ns)
++{
++    if (!nc_rec_on()) {
++        return;
++    }
++    for (unsigned at = 0; at < frames;) {
++        const uint32_t head = g.head;
++        if (head - __atomic_load_n(&g.tail, __ATOMIC_ACQUIRE) == BLOCKS) {
++            return;                     /* nobody takes it: the gap becomes silence */
++        }
++        Block *b = &g.ring[head % BLOCKS];
++        b->frames = frames - at < BLOCK ? frames - at : BLOCK;
++        b->at = now_ns + (int64_t)at * 1000000000ll / NC_REC_RATE;
++        memcpy(b->pcm, pcm + (size_t)at * 2, (size_t)b->frames * 4);
++        at += b->frames;
++        __atomic_store_n(&g.head, head + 1, __ATOMIC_RELEASE);
++    }
++}
++
++/* Where the block at tail goes; false: nowhere. */
++static bool place(const Block *b)
++{
++    bool in;
++    const int64_t want = nc_rec_time(b->at, &in);
++    if (in) {
++        return false;
++    }
++    const int64_t have = (int64_t)(g.out * 1000000ull / (NC_REC_RATE / 1000));
++    const int64_t late = want - have;   /* over 0: frames are missing before it */
++    g.late += (late - g.late) / 16;
++    if (late > GAP_NS || (g.late > LATE_NS && late > 0)) {
++        g.silence = (uint64_t)late * (NC_REC_RATE / 1000) / 1000000ull;
++        g.late = 0;
++    } else if (late < -GAP_NS || (g.late < -LATE_NS && late < 0)) {
++        g.late += (int64_t)b->frames * 1000000ll / (NC_REC_RATE / 1000);
++        return false;
++    }
++    return true;
++}
++
++unsigned nc_rec_pull(int16_t *out, unsigned max)
++{
++    unsigned n = 0;
++    while (n < max) {
++        if (g.silence) {
++            const unsigned k = g.silence < max - n ? (unsigned)g.silence : max - n;
++            memset(out + (size_t)n * 2, 0, (size_t)k * 4);
++            g.silence -= k;
++            g.out += k;
++            n += k;
++            continue;
++        }
++        const uint32_t tail = g.tail;
++        if (tail == __atomic_load_n(&g.head, __ATOMIC_ACQUIRE)) {
++            break;
++        }
++        const Block *b = &g.ring[tail % BLOCKS];
++        if (!g.placed) {
++            g.used = 0;
++            if (!place(b)) {
++                __atomic_store_n(&g.tail, tail + 1, __ATOMIC_RELEASE);
++                continue;
++            }
++            g.placed = true;
++            continue;                   /* its silence first */
++        }
++        const unsigned left = b->frames - g.used, k = left < max - n ? left : max - n;
++        memcpy(out + (size_t)n * 2, b->pcm + (size_t)g.used * 2, (size_t)k * 4);
++        g.used += k;
++        g.out += k;
++        n += k;
++        if (g.used == b->frames) {
++            g.placed = false;
++            __atomic_store_n(&g.tail, tail + 1, __ATOMIC_RELEASE);
++        }
++    }
++    return n;
++}
+diff --git a/native/core/record.h b/native/core/record.h
+new file mode 100644
+index 0000000..7b593be
+--- /dev/null
++++ b/native/core/record.h
+@@ -0,0 +1,45 @@
++/*
++ * hakuX native core — recording the game to a video (the in-game menu's
++ * Record Video): its clock and its sound. The picture is the presenter's
++ * (hw/xbox/hle/vk/swapchain.h), the encoders and the file the app's
++ * (record/GameRecorder.kt).
++ *
++ * The recording's time is the monotonic clock's without the pauses: with a
++ * menu open the game stands still, and nothing of it is in the video. The
++ * sound is what the device plays, block by block with the time it was played
++ * at; pulled, it is laid on the recording's time (silence for what is
++ * missing, a block left out when it runs ahead), so it can't drift from the
++ * picture. Pure C (tests/hle/test_record.c).
++ */
++#ifndef NATIVE_CORE_RECORD_H
++#define NATIVE_CORE_RECORD_H
++
++#include <stdbool.h>
++#include <stdint.h>
++
++#ifdef __cplusplus
++extern "C" {
++#endif
++
++#define NC_REC_RATE 48000
++
++/* A recording from now on (paused: the game stands still now), and its end. */
++void nc_rec_begin(int64_t now_ns, bool paused);
++void nc_rec_end(void);
++bool nc_rec_on(void);
++/* The emulation paused or resumed; any time. */
++void nc_rec_pause(bool on, int64_t now_ns);
++/* A monotonic time as the recording's, in ns; one in a pause: the pause's.
++ * *in_pause (may be NULL): whether it was in one, or before the start. */
++int64_t nc_rec_time(int64_t mono_ns, bool *in_pause);
++
++/* 48 kHz stereo played at now_ns: the audio callback's, never waits. */
++void nc_rec_sound(const int16_t *pcm, unsigned frames, int64_t now_ns);
++/* Up to max frames of it, in order: how many. One caller at a time. */
++unsigned nc_rec_pull(int16_t *out, unsigned max);
 +
 +#ifdef __cplusplus
 +}
@@ -4550,18 +6475,19 @@ index c013db3..a1254b8 100644
      } else {
          d->next_frame_time_us = start_us;
 diff --git a/native/dev/apu/out.c b/native/dev/apu/out.c
-index a7c29f4..b281109 100644
+index a7c29f4..556a9b5 100644
 --- a/native/dev/apu/out.c
 +++ b/native/dev/apu/out.c
-@@ -11,6 +11,7 @@
+@@ -11,6 +11,8 @@
   * stream again (reopen_thread).
   */
  #include "native/dev/apu/apu_int.h"
 +#include "native/core/ffwd.h"
++#include "native/core/record.h"
  
  #include <aaudio/AAudio.h>
  
-@@ -59,6 +60,23 @@ static int pop(uint8_t *out, int bytes)
+@@ -59,6 +61,23 @@ static int pop(uint8_t *out, int bytes)
      return n;
  }
  
@@ -4585,7 +6511,7 @@ index a7c29f4..b281109 100644
  void apu_out_stats(uint32_t *callbacks, uint32_t *short_callbacks)
  {
      *callbacks = apu_xchg(&g_out.callbacks, 0);
-@@ -76,7 +94,7 @@ static void fill(uint8_t *stream, int bytes)
+@@ -76,12 +95,18 @@ static void fill(uint8_t *stream, int bytes)
          memset(stream, 0, (size_t)bytes);
          return;
      }
@@ -4594,6 +6520,17 @@ index a7c29f4..b281109 100644
      apu_inc(&g_out.callbacks);
      if (n < bytes) {
          apu_inc(&g_out.short_callbacks);
+         memset(stream + n, 0, (size_t)(bytes - n));
+     }
++    if (nc_rec_on()) {
++        struct timespec ts;
++        clock_gettime(CLOCK_MONOTONIC, &ts);
++        nc_rec_sound((const int16_t *)stream, (unsigned)bytes / OUT_FRAME_BYTES,
++                     (int64_t)ts.tv_sec * 1000000000ll + ts.tv_nsec);
++    }
+     pthread_cond_broadcast(g_out.wake);
+ }
+ 
 diff --git a/native/dev/dev.h b/native/dev/dev.h
 index 2c03704..3c3115c 100644
 --- a/native/dev/dev.h
@@ -4672,6 +6609,28 @@ index 04ea925..b510975 100644
  void nc_ke_pause_begin(void)
  {
      time_write(true, 0);
+diff --git a/native/kernel/kernel.c b/native/kernel/kernel.c
+index 801f0ff..7504ab2 100644
+--- a/native/kernel/kernel.c
++++ b/native/kernel/kernel.c
+@@ -6,6 +6,7 @@
+ #include "native/dev/dev.h"
+ #include "native/core/mmio.h"
+ #include "native/core/mods.h"
++#include "native/core/record.h"
+ #include "native/core/irq.h"
+ #include "hw/xbox/hle/hitch.h"
+ 
+@@ -1506,6 +1507,9 @@ static void slow_sysop(NcKernel *k, enum NcSysOp op, uint32_t eip, uint16_t ordi
+ void nc_kernel_set_paused(NcKernel *k, bool on)
+ {
+     nc_log("hakuX-native", "%s requested (the activity: paused, or its menu open)", on ? "pause" : "resume");
++    struct timespec ts;
++    clock_gettime(CLOCK_MONOTONIC, &ts);
++    nc_rec_pause(on, (int64_t)ts.tv_sec * 1000000000ll + ts.tv_nsec);
+     nc_pause_set(on);
+ }
+ 
 diff --git a/native/kernel/kernel.h b/native/kernel/kernel.h
 index 68d2c9f..95b4001 100644
 --- a/native/kernel/kernel.h
@@ -4687,28 +6646,31 @@ index 68d2c9f..95b4001 100644
   * the guest's time goes on for the hold's first 8 ms, then stands still
   * till its end, as through a pause, the devices going on. _begin: false if
 diff --git a/tests/hle/CMakeLists.txt b/tests/hle/CMakeLists.txt
-index d58451f..f026e7d 100644
+index d58451f..ae222c2 100644
 --- a/tests/hle/CMakeLists.txt
 +++ b/tests/hle/CMakeLists.txt
-@@ -29,6 +29,9 @@ set(HLE_PURE_SOURCES
+@@ -29,6 +29,10 @@ set(HLE_PURE_SOURCES
    ${REPO_ROOT}/hw/xbox/hle/shader/psh.c
    ${REPO_ROOT}/hw/xbox/hle/pb/pusher.c
    ${REPO_ROOT}/native/core/cheats.c
 +  ${REPO_ROOT}/native/core/search.c
 +  ${REPO_ROOT}/native/core/ptrscan.c
++  ${REPO_ROOT}/native/core/record.c
 +  ${REPO_ROOT}/native/core/usercheats.c
    ${NC_DEPS}/root/subprojects/nv2a_vsh_cpu/src/nv2a_vsh_disassembler.c
  )
  add_library(hle_pure STATIC ${HLE_PURE_SOURCES})
-@@ -53,6 +56,12 @@ hle_test(test_ffhw)
+@@ -53,6 +57,14 @@ hle_test(test_ffhw)
  hle_test(test_psh)
  hle_test(test_apu_hrtf)
  hle_test(test_cheats)
 +hle_test(test_search)
 +hle_test(test_ptrscan)
++hle_test(test_record)
 +if(NOT MSVC)
 +  target_link_libraries(test_search m pthread)
 +  target_link_libraries(test_ptrscan m pthread)
++  target_link_libraries(test_record m pthread)
 +endif()
  hle_test(test_vkcompat)
  # vk/compat_map.h: the Khronos headers alone (SDL3's copy)
@@ -4858,6 +6820,149 @@ index 0000000..ded3f04
 +    HT_RUN(test_two_levels);
 +    HT_RUN(test_order);
 +    HT_RUN(test_loop);
++    HT_DONE();
++}
+diff --git a/tests/hle/test_record.c b/tests/hle/test_record.c
+new file mode 100644
+index 0000000..5bff461
+--- /dev/null
++++ b/tests/hle/test_record.c
+@@ -0,0 +1,137 @@
++/*
++ * hakuX native core — a recording's clock and sound (native/core/record.c).
++ */
++#include "hle_test.h"
++
++#include "native/core/record.h"
++
++#define MS 1000000ll
++#define T0 (5000 * MS)
++
++static int16_t g_in[4096 * 2], g_out[48000 * 2];
++
++static void test_clock(void)
++{
++    bool in;
++    nc_rec_begin(T0, false);
++    HT_CHECK(nc_rec_time(T0 - 1, &in) == 0 && in);
++    HT_CHECK(nc_rec_time(T0 + 10 * MS, &in) == 10 * MS && !in);
++    nc_rec_pause(true, T0 + 100 * MS);
++    nc_rec_pause(true, T0 + 110 * MS);  /* said twice: one pause */
++    HT_CHECK(nc_rec_time(T0 + 500 * MS, &in) == 100 * MS && in);
++    nc_rec_pause(false, T0 + 1100 * MS);
++    nc_rec_pause(false, T0 + 1200 * MS);
++    HT_CHECK(nc_rec_time(T0 + 1101 * MS, &in) == 101 * MS && !in);
++    HT_CHECK(nc_rec_time(T0 + 50 * MS, &in) == 50 * MS && !in);   /* before it still */
++    nc_rec_pause(true, T0 + 1200 * MS);
++    nc_rec_pause(false, T0 + 1300 * MS);
++    HT_CHECK(nc_rec_time(T0 + 1400 * MS, &in) == 300 * MS && !in);
++    nc_rec_begin(T0, true);             /* begun from the menu */
++    HT_CHECK(nc_rec_time(T0 + 900 * MS, &in) == 0 && in);
++    nc_rec_pause(false, T0 + 900 * MS);
++    HT_CHECK(nc_rec_time(T0 + 950 * MS, &in) == 50 * MS && !in);
++}
++
++static void test_many_pauses(void)
++{
++    nc_rec_begin(T0, false);
++    int64_t t = T0;
++    for (int i = 0; i < 2000; i++) {
++        nc_rec_pause(true, t += 10 * MS);
++        nc_rec_pause(false, t += 7 * MS);
++    }
++    HT_CHECK(nc_rec_time(t + MS, NULL) == 2000 * 10 * MS + MS);
++}
++
++/* n blocks of 480 frames (10 ms), each played 10 ms + slip after the last; what comes out */
++static uint64_t play(int64_t *t, int n, int64_t slip)
++{
++    uint64_t got = 0;
++    for (int i = 0; i < n; i++) {
++        nc_rec_sound(g_in, 480, *t);
++        *t += 10 * MS + slip;
++        got += nc_rec_pull(g_out, 48000);
++    }
++    return got;
++}
++
++static void test_sound(void)
++{
++    for (int i = 0; i < 4096 * 2; i++) {
++        g_in[i] = (int16_t)(i + 1);
++    }
++    nc_rec_begin(T0, false);
++    nc_rec_sound(g_in, 1500, T0);       /* over a block: in order, all of it */
++    HT_EQ_U32(nc_rec_pull(g_out, 100), 100);
++    HT_EQ_U32(nc_rec_pull(g_out + 200, 48000), 1400);
++    HT_CHECK(!memcmp(g_out, g_in, 1500 * 4));
++    HT_EQ_U32(nc_rec_pull(g_out, 48000), 0);
++
++    /* a pause: nothing played in it, no silence for it */
++    nc_rec_begin(T0, false);
++    int64_t t = T0;
++    uint64_t n = play(&t, 50, 0);
++    nc_rec_pause(true, t);
++    nc_rec_sound(g_in, 480, t + MS);
++    t += 60000 * MS;
++    nc_rec_pause(false, t);
++    n += play(&t, 50, 0);
++    HT_CHECK(n == 48000);
++
++    /* sound missing for a second: a second of silence, then the sound */
++    nc_rec_begin(T0, false);
++    t = T0;
++    n = play(&t, 10, 0);
++    t += 1000 * MS;
++    nc_rec_sound(g_in, 480, t);
++    HT_EQ_U32(nc_rec_pull(g_out, 48000), 48000);
++    HT_CHECK(g_out[0] == 0 && g_out[95998] == 0);
++    HT_EQ_U32(nc_rec_pull(g_out, 48000), 480);
++    HT_CHECK(g_out[0] == 1);
++}
++
++/* A device whose clock runs a little off for an hour: never far from the time. */
++static void test_drift(void)
++{
++    for (int way = -1; way <= 1; way += 2) {
++        nc_rec_begin(T0, false);
++        int64_t t = T0;
++        uint64_t n = 0;
++        for (int i = 0; i < 360; i++) {
++            n += play(&t, 1000, way * 10000);   /* one part in a thousand */
++            const int64_t off = (int64_t)(n * 1000000 / 48) - (t - T0);
++            HT_CHECK(off < 80 * MS && off > -80 * MS);
++        }
++    }
++}
++
++/* Nobody pulls for a while: no harm, and it lines up again. */
++static void test_full(void)
++{
++    nc_rec_begin(T0, false);
++    int64_t t = T0;
++    for (int i = 0; i < 2000; i++) {
++        nc_rec_sound(g_in, 480, t);
++        t += 10 * MS;
++    }
++    uint64_t n = 0;
++    for (unsigned k; (k = nc_rec_pull(g_out, 48000)); n += k) {
++    }
++    n += play(&t, 1, 0);
++    for (unsigned k; (k = nc_rec_pull(g_out, 48000)); n += k) {
++    }
++    HT_CHECK(n == 2001 * 480);
++    nc_rec_end();
++    nc_rec_sound(g_in, 480, t);
++    HT_EQ_U32(nc_rec_pull(g_out, 48000), 0);
++}
++
++int main(void)
++{
++    HT_RUN(test_clock);
++    HT_RUN(test_many_pauses);
++    HT_RUN(test_sound);
++    HT_RUN(test_drift);
++    HT_RUN(test_full);
 +    HT_DONE();
 +}
 diff --git a/tests/hle/test_search.c b/tests/hle/test_search.c
