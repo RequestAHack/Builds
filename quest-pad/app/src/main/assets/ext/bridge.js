@@ -149,14 +149,14 @@ script.textContent = "(" + function () {
     Atomics.store(gate, 0, 0);
     Atomics.notify(gate, 0);
   };
-  /** The threads: [record, end of its stack, where its sleep is kept, stack pointer, what it runs, with what], the two in the middle 0 for those that wait. */
+  /** The threads: [record, end of its stack, where its sleep is kept, stack pointer, what it runs, with what, whether a loaded state began it], the third and fourth 0 for those that wait. */
   async function shutGate() {
     Atomics.store(gate, 0, 1);
     for (let i = 0; i < 200 && workers.some(w => gate[w.questpadAt + SLEEPING] && !gate[w.questpadAt + PARKED]); i++) await sleep(5);
     const u32 = new Uint32Array(Module.wasmMemory.buffer);
     return Object.entries(PThread.pthreads).map(([ptr, w]) => {
       const at = w.questpadAt, parked = gate[at + PARKED];
-      return [+ptr, u32[(+ptr + 48) >> 2], parked ? gate[at + DATA] : 0, parked ? gate[at + STACK] : 0, ...(w.questpadRuns || [0, 0])];
+      return [+ptr, u32[(+ptr + 48) >> 2], parked ? gate[at + DATA] : 0, parked ? gate[at + STACK] : 0, ...(w.questpadRuns || [0, 0]), w.questpadAnew ? 1 : 0];
     }).sort((a, b) => a[0] - b[0]);
   }
   /** Paused, and the game itself asleep between two steps. */
@@ -197,7 +197,7 @@ script.textContent = "(" + function () {
     const have = await shutGate();
     try {
       // a thread that is the same in both goes on from where it is; the others are ended, or begin anew
-      const alike = (a, b) => a[0] === b[0] && a[1] === b[1] && !a[2] === !b[2] && a[4] === b[4] && a[5] === b[5];
+      const alike = (a, b) => a[0] === b[0] && a[1] === b[1] && !a[2] === !b[2] && a[4] === b[4] && a[5] === b[5] && !a[6] && !b[6]; // one begun anew waits elsewhere than one that wasn't
       const stay = have.filter(h => head.threads.some(t => alike(h, t)));
       for (const [ptr] of have.filter(h => !stay.includes(h))) endThread(ptr);
       writeState(head, data, stay);
@@ -212,7 +212,10 @@ script.textContent = "(" + function () {
       sameSpeakers(head.speakers);
       sameFiles(head.files);
       shift[0] += head.now - clock();
-      for (const t of head.threads) if (!stay.some(h => alike(h, t))) spawnThread({ pthread_ptr: t[0], startRoutine: t[4], arg: t[5], transferList: [] });
+      for (const t of head.threads) if (!stay.some(h => alike(h, t))) {
+        spawnThread({ pthread_ptr: t[0], startRoutine: t[4], arg: t[5], transferList: [] });
+        PThread.pthreads[t[0]].questpadAnew = true;
+      }
       console.log("questpad: state put back, " + stay.length + " threads stayed of " + have.length + ", " + head.threads.length + " wanted");
     } finally { openGate(); }
   }
