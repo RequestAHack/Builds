@@ -7,20 +7,22 @@ const online = process.env.ONLINE;
   await g.p.addInitScript(() => document.addEventListener("questpad-app", e => { const m = JSON.parse(e.detail); if (m.t === "state") labApp(m); }));
   const begin = async scramble => { await g.p.evaluate(x => { localStorage.labSettle = x; }, scramble ? 0 : 40); await g.p.reload({ waitUntil: "domcontentloaded" }); await g.again(); if (online) await g.say({ t: "quest", name: "" }); };
   let last = null; await g.p.exposeFunction("labApp", x => { last = x; });
+  if (process.env.FIRST) await g.p.evaluate(() => document.addEventListener("questpad-app", e => { const m = JSON.parse(e.detail); if (m.t === "state") labApp(m); }));
   const op = async (op, slot) => { const t = Date.now(); last = null; await g.say({ t: "pause", on: true }); await g.p.waitForTimeout(300); await g.say({ t: "state", op, slot });
     const wait = async ms => { const e = Date.now() + ms; while (!last && Date.now() < e) await g.p.waitForTimeout(50); return last || { error: "HUNG" }; };
     let r = await wait(40000), starts = 0;
     while (r.op === "again") { starts++; last = null; await g.p.waitForNavigation({ waitUntil: "domcontentloaded" }).catch(() => {}); await g.again(); if (online) await g.say({ t: "quest", name: "" }); r = await wait(90000); }
     console.log("LAB", op, slot, r.error || "ok", Date.now() - t + " ms, new starts for it " + starts); if (r.error === "HUNG") throw new Error("hung");
     await g.say({ t: "pause", on: false }); await g.p.waitForTimeout(900); return r; };
-  const look = () => g.p.evaluate(() => { const c = document.getElementById("canvas"), o = document.createElement("canvas"); return { threads: Object.entries(PThread.pthreads).map(([p, w]) => p + ":" + (w.questpadRuns || [])[1]).join(" "), clock: _emscripten_get_now(), sounds: Module.SDL2?.audioContext?.state, streams: FS.streams.map((f, i) => f && i > 3 ? i + f.path : 0).filter(Boolean).join() }; });
-  await begin(); await play(g); if (online) { await g.shot("a"); for (let i = 0; i < 14; i++) await g.key(i % 3 ? "KeyZ" : "Enter", 150); await g.p.waitForTimeout(4000); await g.shot("b"); }
+  await g.p.evaluate(() => 0);
+  const look = () => g.p.evaluate(() => { const c = document.getElementById("canvas"), o = document.createElement("canvas"); return { threads: Object.entries(PThread.pthreads).map(([p, w]) => p + ":" + (w.questpadRuns || [])[1]).join(" "), clock: _emscripten_get_now(), sounds: Module.SDL2?.audioContext?.state, rew: [Asyncify.currData && HEAP32[Asyncify.currData + 8 >> 2], Asyncify.callstackFuncToId.size, [...Asyncify.callstackFuncToId.keys()].map(f => f.name).join("/")], held: 0, streams: FS.streams.map((f, i) => f && i > 3 ? i + f.path : 0).filter(Boolean).join() }; });
+  if (!process.env.FIRST) await begin(); await play(g); if (online) { await g.shot("a"); for (let i = 0; i < 14; i++) await g.key(i % 3 ? "KeyZ" : "Enter", 150); await g.p.waitForTimeout(4000); await g.shot("b"); }
   console.log("LAB first", JSON.stringify(await look()));
   await op("save", 1); await g.shot("saved");
   await g.key("ArrowRight", 1200); await g.shot("moved"); await op("save", 2);
   await op("load", 1); await g.shot("same-start");
-  for (let n = 0; n < 6; n++) {
-    await begin(n < 4); await g.p.waitForTimeout(n === 1 ? 6000 : 20000); if (n === 2) await play(g); await g.shot("new-start");
+  for (let n = 0; n < 3; n++) {
+    await begin(n === 1); await g.p.waitForTimeout(n === 1 ? 6000 : 20000); if (n === 2) await play(g); await g.shot("new-start");
     await op("load", 1); await g.shot("loaded"); console.log("LAB", n, JSON.stringify(await look()));
     await g.key("ArrowRight", 900); await g.shot("walks"); await g.p.waitForTimeout(4000); await op("load", 2); await g.shot("loaded-2");
     await g.p.mouse.move(300 + n, 200); await g.key("ArrowDown", 700); await g.shot("walks-2"); await op("save", 3); await op("load", 3); for (let q = 0; q < 6; q++) { await g.key(["ArrowLeft", "ArrowUp", "ArrowRight"][q % 3], 250); await op("load", 1 + q % 3); } await g.key("ArrowLeft", 500); await g.shot("after-eight"); console.log("LAB sound", await g.p.evaluate(() => new Promise(r => { let n = 0, e = 0; const c = Module.SDL2.audioContext, a = c.createScriptProcessor(1024, 2, 2); c.resume(); setTimeout(() => r(c.state + " callbacks " + (window.__cb || 0)), 1500); })));
