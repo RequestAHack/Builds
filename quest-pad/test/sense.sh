@@ -60,9 +60,9 @@ P
 menu() { pad MENU 100; sleep 2; find_tap "$1"; sleep 2; }
 menu "Controller Sensitivity"; shot sensitivity; find_tap "D-Pad"; sleep 1; shot d-pad-page; find_tap "Try It"; sleep 2; shot try
 adb shell "input motionevent DOWN 270 655; input motionevent MOVE 330 655; input motionevent MOVE 335 690; sleep 0.3"; shot try-right; adb shell "input motionevent MOVE 270 740; sleep 0.3"; shot try-down; adb shell input motionevent UP 270 740
-adb shell input keyevent BACK; sleep 1; find_tap '(?<=text=")Sensitivity(?=")'; sleep 1; shot levels; find_tap '(?<=text=")Low(?=")'; sleep 1; find_tap "Start Distance"; sleep 1; find_tap '(?<=text=")50%(?=")'; sleep 1; shot custom; adb shell input keyevent BACK; sleep 1; shot low; adb shell input keyevent BACK; sleep 1; adb shell input keyevent BACK; sleep 1
+adb shell input keyevent BACK; sleep 1; find_tap '(?<=text=")Sensitivity(?=")'; sleep 1; shot levels; find_tap '(?<=text=")Low(?=")'; sleep 1; find_tap "Start Distance"; sleep 1; find_tap '(?<=text=")50%(?=")'; sleep 1; shot custom; adb shell input keyevent BACK; sleep 1; shot low; adb shell input keyevent BACK; sleep 1
 W=$(adb logcat -d -s QuestPad:I | grep -c 'key Arrow'); walk 40 0 400; echo "CHECK a touch 37% out with 50% set: $(( $(adb logcat -d -s QuestPad:I | grep -c 'key Arrow') - W )) keys, wanted 0"
 W=$(adb logcat -d -s QuestPad:I | grep -c 'key Arrow'); walk 75 0 400; echo "CHECK a touch 69% out: $(( $(adb logcat -d -s QuestPad:I | grep -c 'key Arrow') - W )) keys, wanted 2"
-pad MODE 80; sleep 1; python3 d.py $(at DPAD) | sed 's/D-pad/Analog/'; shot analog
+pad MODE 80; sleep 1; for f in 20 60; do W=$(adb logcat -d -s QuestPad:I | grep -c 'key Arrow'); walk $f 0 400; echo "CHECK analog touched $f px out: $(( $(adb logcat -d -s QuestPad:I | grep -c 'key Arrow') - W )) keys, wanted 0 then 2"; done; python3 d.py $(at DPAD) | sed 's/D-pad/Analog/'; shot analog
 menu "Controller Sensitivity"; find_tap "Analog"; sleep 1; shot analog-page; find_tap "Try It"; sleep 1; adb shell "input motionevent DOWN 270 655; input motionevent MOVE 180 655; sleep 0.3"; shot try-analog; adb shell input motionevent UP 180 655
 echo LOGS; adb logcat -d | grep -E " (QuestPad|AndroidRuntime) *:" | grep -v "key " | cut -c1-230 | tail -40

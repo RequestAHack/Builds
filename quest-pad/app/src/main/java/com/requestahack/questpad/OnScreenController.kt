@@ -786,8 +786,8 @@ class OnScreenController @JvmOverloads constructor(
   }
 
   /**
-   * A thumb can't feel the stick's middle, so wherever it lands inside is the
-   * middle, and it steers from there. Only on the rim is landing a push that way.
+   * What the thumb's moves are measured from. Landing about the middle, it is right there: nobody hits
+   * the middle exactly, and what they are off isn't a push. Landing further out, it is a push that way.
    */
   private fun throwOf(i: Int) = if (i == 0) stickSteer.tune.travel / 100f else STICK_THROW
 
@@ -796,9 +796,12 @@ class OnScreenController @JvmOverloads constructor(
     val dx = x - s.cx
     val dy = y - s.cy
     val m = hypot(dx, dy)
-    val throwTo = throwOf(i)
-    val k = if (m > s.radius * maxOf(STICK_RIM, throwTo)) s.radius * throwTo / m else 0f
-    stickFrom[i].set(x - dx * k, y - dy * k)
+    if (m <= s.radius * STICK_MIDDLE) {
+      stickFrom[i].set(x, y)
+      return
+    }
+    val push = minOf(m, s.radius * throwOf(i)) // a full one at most: turning back takes hold at once
+    stickFrom[i].set(x - dx / m * push, y - dy / m * push)
   }
 
   private fun moveStick(i: Int, x: Float, y: Float) {
@@ -1113,22 +1116,22 @@ class OnScreenController @JvmOverloads constructor(
     invalidate()
   }
 
-  private companion object {
-    const val STICK_DEAD_ZONE = 0.15f
-    /** How far the thumb goes for a full push, and where the rim begins, in the stick's radii. */
-    const val STICK_THROW = 0.5f
-    const val STICK_RIM = 0.7f
+  companion object {
+    private const val STICK_DEAD_ZONE = 0.15f
+    /** How far the thumb goes for a full push (the left stick's is set by the player), and how large the middle is, in the stick's radii. */
+    private const val STICK_THROW = 0.5f
+    const val STICK_MIDDLE = 0.4f
     /** The record button's beat, and how often it is drawn. */
-    const val BEAT_MS = 1400L
-    const val BEAT_STEP_MS = 80L
+    private const val BEAT_MS = 1400L
+    private const val BEAT_STEP_MS = 80L
     /** Longer on the fast-forward button: it was held, not tapped. */
-    const val FAST_HOLD_MS = 400L
+    private const val FAST_HOLD_MS = 400L
     /** Two face buttons at once: the farther one's distance (in radii), and how evenly the finger lies. */
-    const val FACES_REACH = 1.5f
-    const val FACES_SHARED = 0.3f
-    const val FACES_KEEP = 1.7f
-    val ACCENT = 0xFF8BC34A.toInt()
-    val DPAD_BUTTONS = listOf(
+    private const val FACES_REACH = 1.5f
+    private const val FACES_SHARED = 0.3f
+    private const val FACES_KEEP = 1.7f
+    private val ACCENT = 0xFF8BC34A.toInt()
+    private val DPAD_BUTTONS = listOf(
       ControlPainter.DPAD_UP to Button.DPAD_UP,
       ControlPainter.DPAD_DOWN to Button.DPAD_DOWN,
       ControlPainter.DPAD_LEFT to Button.DPAD_LEFT,

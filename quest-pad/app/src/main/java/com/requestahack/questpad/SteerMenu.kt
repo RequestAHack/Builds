@@ -102,6 +102,10 @@ class SteerMenu(private val options: SteerOptions, private val pad: OnScreenCont
           turns = 0
           fx = mx()
           fy = my()
+          if (stick && hypot(e.x - fx, e.y - fy) <= OnScreenController.STICK_MIDDLE * r()) { // as the pad's (landStick)
+            fx = e.x
+            fy = e.y
+          }
         }
         MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
           down = false
