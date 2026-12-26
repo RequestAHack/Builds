@@ -1,6 +1,6 @@
 """python3 check.py <folder of the videos> <log>: whether each is a whole video, seven seconds
 long without its pause, with the flash and the beep together."""
-import array, glob, json, os, re, subprocess, sys
+import array, cmath, glob, json, math, os, re, subprocess, sys
 
 folder, log = sys.argv[1], open(sys.argv[2], errors='replace').read()
 bad = []
@@ -8,6 +8,18 @@ bad = []
 
 def out(*cmd):
     return subprocess.run(cmd, check=True, capture_output=True).stdout
+
+
+def hum(pcm):
+    """The game's quiet 400 Hz: (time, how much of it is missing, how far it has moved in ms) wherever it isn't steady."""
+    k, r, was = 480, [], None                   # 10 ms: four of its waves
+    for i in range(24000, len(pcm) - 24000, k):
+        c = sum(pcm[i + j] * cmath.exp(-2j * math.pi * 400 * (i + j) / 48000) for j in range(k)) * 2 / k
+        turn = cmath.phase(c / was) / (2 * math.pi) * 2.5 if was and abs(c) > 300 else 0
+        if abs(c) < 1200 or abs(turn) > 0.1:
+            r.append((round(i / 48000, 2), round(1 - abs(c) / 1500, 2), round(turn, 2)))
+        was = c if abs(c) > 300 else was
+    return r
 
 
 def starts(times, on):
@@ -64,6 +76,8 @@ for n, f in sorted(files.items()):
             line += f"; over the pause {apart[0] * 1000:.0f} ms off in the picture, {apart[1] * 1000:.0f} in the sound"
             if apart[0] > 0.05 or apart[1] > 0.011:
                 bad.append(f'{n}: the pause shows')
+        if n not in ('mute',) and not n.startswith('voice'):
+            line += f"; hum not steady at {hum(pcm)}"
         if n == 'mute':
             if beep:
                 bad.append('mute: not silent')

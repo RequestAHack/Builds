@@ -256,7 +256,9 @@ static void *sound(void *arg)
         for (int i = 0; i < 480; i++) {
             const int64_t s = at + i * 1000000000ll / 48000;
             const bool beep = s % 1000000000ll < 100000000ll;
-            pcm[i * 2] = pcm[i * 2 + 1] = beep ? (int16_t)(12000 * sin(2 * M_PI * 1000 * (double)(s % 1000000000ll) / 1e9)) : 0;
+            /* and a quiet hum all the time, that shows what is missing or moved */
+            pcm[i * 2] = pcm[i * 2 + 1] = (int16_t)((beep ? 12000 * sin(2 * M_PI * 1000 * (double)(s % 1000000000ll) / 1e9) : 0) +
+                                                    1500 * sin(2 * M_PI * 400 * (double)(s % 1000000000ll) / 1e9));
         }
         nc_rec_sound(pcm, 480, t);
     }
