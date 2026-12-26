@@ -124,6 +124,7 @@ script.textContent = "(" + function () {
       postMessage(m, ...rest) {
         if (window.__questpadTest && m && m.cmd === 2) (window.questpadRuns ||= []).push([m.pthread_ptr, m.start_routine, m.arg, Math.round(performance.now()), new Error().stack.split("\n").slice(1, 12).map(l => l.replace(/https:.*\//, "").slice(0, 90))]);
         super.postMessage(m, ...rest);
+        if (m && m.cmd === 2 && window.__settle) { const t = performance.now() + window.__settle; while (performance.now() < t); }
       }
     };
   }
