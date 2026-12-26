@@ -4,11 +4,15 @@ const online = process.env.ONLINE;
 (async () => {
   const g = await open("https://web.zquestclassic.com/play/?open=" + (online || "/questpad/t.qst"), "t.qst");
   await g.p.addInitScript(() => { window.__questpadSettle = +(localStorage.labSettle ?? 40); });
-  await g.p.addInitScript(() => document.addEventListener("questpad-app", e => { const m = JSON.parse(e.detail); if (m.t === "state" || m.t === "states") console.log("LAB app " + e.detail); }));
+  await g.p.addInitScript(() => document.addEventListener("questpad-app", e => { const m = JSON.parse(e.detail); if (m.t === "state") labApp(m); }));
   const begin = async scramble => { await g.p.evaluate(x => { localStorage.labSettle = x; }, scramble ? 0 : 40); await g.p.reload({ waitUntil: "domcontentloaded" }); await g.again(); if (online) await g.say({ t: "quest", name: "" }); };
-  const op = async (op, slot) => { const t = Date.now(); await g.say({ t: "pause", on: true }); await g.p.waitForTimeout(300);
-    const r = await Promise.race([g.p.evaluate(m => new Promise(r => { document.addEventListener("questpad-app", function f(e) { const x = JSON.parse(e.detail); if (x.t === "state") { document.removeEventListener("questpad-app", f); r(x.error || "ok"); } }); document.dispatchEvent(new CustomEvent("questpad", { detail: JSON.stringify(m) })); }), { t: "state", op, slot }), new Promise(r => setTimeout(r, 40000, "HUNG"))]);
-    console.log("LAB", op, slot, r, Date.now() - t + " ms"); await g.say({ t: "pause", on: false }); await g.p.waitForTimeout(900); return r; };
+  let last = null; await g.p.exposeFunction("labApp", x => { last = x; });
+  const op = async (op, slot) => { const t = Date.now(); last = null; await g.say({ t: "pause", on: true }); await g.p.waitForTimeout(300); await g.say({ t: "state", op, slot });
+    const wait = async ms => { const e = Date.now() + ms; while (!last && Date.now() < e) await g.p.waitForTimeout(50); return last || { error: "HUNG" }; };
+    let r = await wait(40000), starts = 0;
+    while (r.op === "again") { starts++; last = null; await g.p.waitForNavigation({ waitUntil: "domcontentloaded" }).catch(() => {}); await g.again(); if (online) await g.say({ t: "quest", name: "" }); r = await wait(90000); }
+    console.log("LAB", op, slot, r.error || "ok", Date.now() - t + " ms, new starts for it " + starts); if (r.error === "HUNG") throw new Error("hung");
+    await g.say({ t: "pause", on: false }); await g.p.waitForTimeout(900); return r; };
   const look = () => g.p.evaluate(() => { const c = document.getElementById("canvas"), o = document.createElement("canvas"); return { threads: Object.entries(PThread.pthreads).map(([p, w]) => p + ":" + (w.questpadRuns || [])[1]).join(" "), clock: _emscripten_get_now(), sounds: Module.SDL2?.audioContext?.state, streams: FS.streams.map((f, i) => f && i > 3 ? i + f.path : 0).filter(Boolean).join() }; });
   await begin(); await play(g); if (online) { await g.shot("a"); for (let i = 0; i < 14; i++) await g.key(i % 3 ? "KeyZ" : "Enter", 150); await g.p.waitForTimeout(4000); await g.shot("b"); }
   console.log("LAB first", JSON.stringify(await look()));

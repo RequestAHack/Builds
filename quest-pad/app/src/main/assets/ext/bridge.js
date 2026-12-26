@@ -15,6 +15,7 @@ script.textContent = "(" + function () {
   const chunks = [];
   const tell = m => document.dispatchEvent(new CustomEvent("questpad-app", { detail: JSON.stringify(m) }));
   // The game runs on this page's timers and frames: held back, it stands still.
+  let asked = false; // by the app: paused can be the page's own doing, for a moment
   let paused = false, held = [], stoodAt = 0, stood = 0;
   const nativeTimeout = window.setTimeout.bind(window);
   const realNow = performance.now.bind(performance);
@@ -62,6 +63,7 @@ script.textContent = "(" + function () {
   /** Always answered with the time from which it holds: the recording's clock goes by that. */
   function pause(on) {
     const at = realNow();
+    asked = on;
     if (on !== paused) stand(on);
     tell({ t: "paused", on, at, sent: realNow() });
   }
@@ -190,7 +192,8 @@ script.textContent = "(" + function () {
       speakers: speakers.map(x => x.args), events: eventsNow(), eventData: eventDataNow(), files: filesNow(), canvas: [GLctx.canvas.width, GLctx.canvas.height],
     }, data };
   }
-  async function putState({ head, data }) {
+  /** tries: how often the game has been started for this one state. */
+  async function putState({ head, data }, tries = 0) {
     await still();
     const old = JSEvents.eventHandlers;
     if (old.length !== head.events.length || old.some((h, i) => h.eventTypeString !== head.events[i][0] || h.callbackfunc !== head.events[i][1])) throw new Error("start");
@@ -199,6 +202,10 @@ script.textContent = "(" + function () {
       // a thread that is the same in both goes on from where it is; the others are ended, or begin anew
       const alike = (a, b) => a[0] === b[0] && a[1] === b[1] && !a[2] === !b[2] && a[4] === b[4] && a[5] === b[5] && !a[6] && !b[6]; // one begun anew waits elsewhere than one that wasn't
       const stay = have.filter(h => head.threads.some(t => alike(h, t)));
+      const all = have.length === head.threads.length && stay.length === have.length && !eventsNow().some((e, i) => e[2] !== head.events[i][2]);
+      // A start that came out like the state's takes it as it is. Another one takes it only when nothing was
+      // loaded into it yet; and if only the addresses differ, the next start is likely to have the same ones.
+      if (!all && (!tries || tries < 3 && have.length === head.threads.length && !head.threads.some(t => t[6]))) throw new Error("again");
       for (const [ptr] of have.filter(h => !stay.includes(h))) endThread(ptr);
       writeState(head, data, stay);
       for (const [ptr, , sleeping, stack] of head.threads.filter(t => stay.some(h => alike(h, t)))) {
@@ -429,6 +436,16 @@ script.textContent = "(" + function () {
     }
     tell({ t: "states", all });
   }
+  /** After a start that was made for a state. */
+  async function loadWaiting() {
+    const m = JSON.parse(sessionStorage.getItem("questpad-load") || "null");
+    sessionStorage.removeItem("questpad-load");
+    if (!m) return;
+    for (let i = 0; i < 600 && !(Asyncify.currData && Object.keys(PThread.pthreads).length >= 8); i++) await sleep(100);
+    await sleep(2500); // the quest is being opened
+    if (!paused) stand(true);
+    try { await stateOp({ op: "load", ...m }); } finally { if (paused && !asked) stand(false); }
+  }
   async function stateOp(m) {
     const key = [questName, m.slot];
     try {
@@ -441,10 +458,17 @@ script.textContent = "(" + function () {
         const st = await inStates("readonly", o => o.get(key));
         if (!st) throw new Error("There is nothing in this slot.");
         if (st.engine !== engineId) throw new Error("The game engine was updated since, and old states don't fit it. Use the game's own save.");
-        await putState({ head: st.head, data: new Uint8Array(await new Response(st.pack.stream().pipeThrough(new DecompressionStream("gzip"))).arrayBuffer()) });
+        await putState({ head: st.head, data: new Uint8Array(await new Response(st.pack.stream().pipeThrough(new DecompressionStream("gzip"))).arrayBuffer()) }, m.tries);
       }
       tell({ t: "state", op: m.op, slot: m.slot });
     } catch (e) {
+      if (String(e) === "Error: again") {
+        console.log("questpad: state: the game starts again for it");
+        sessionStorage.setItem("questpad-load", JSON.stringify({ slot: m.slot, tries: (m.tries || 0) + 1 }));
+        tell({ t: "state", op: "again", slot: m.slot });
+        nativeTimeout(() => location.reload(), 300);
+        return;
+      }
       console.warn("questpad: state " + m.op + ": " + e);
       tell({ t: "state", op: m.op, slot: m.slot, error: /^Error: start/.test(String(e)) ? "The engine started a little differently this time. Close the quest, open it again and try once more." : String(e.message || e) });
     }
@@ -626,7 +650,7 @@ script.textContent = "(" + function () {
     if (id) localStorage.setItem("questpad-engine", id);
     questName = (await quest)?.name || new URLSearchParams(location.search).get("open") || "web";
     navigator.storage?.persist?.().catch(() => {});
-    sayStates().catch(e => console.warn("questpad: states: " + e));
+    sayStates().then(loadWaiting).catch(e => console.warn("questpad: states: " + e));
     setTimeout(() => keepForOffline().catch(e => console.warn("questpad: " + e)), 15000);
   }
   const KEYS = {
