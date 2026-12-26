@@ -202,10 +202,13 @@ script.textContent = "(" + function () {
     }
     data.set(pics.data, pages.length * PAGE);
     return { head: {
-      size: mem.length, sp: stackSave(), sleep: Asyncify.currData, threads, pages, pics: pics.head, now: clock(),
+      crew, size: mem.length, sp: stackSave(), sleep: Asyncify.currData, threads, pages, pics: pics.head, now: clock(),
       speakers: speakers.map(x => x.args), events: eventsNow(), eventData: eventDataNow(), files: filesNow(), canvas: [GLctx.canvas.width, GLctx.canvas.height],
     }, data };
   }
+  /** Names the threads that run now, till others take their place. */
+  const newCrew = () => Date.now() + "-" + Math.random();
+  let crew = newCrew();
   async function putState({ head, data }) {
     await still();
     const old = JSEvents.eventHandlers;
@@ -213,11 +216,11 @@ script.textContent = "(" + function () {
     await readyWorkers(head.threads.length);
     const have = await shutGate();
     try {
-      // In a start that came out like the state's, every thread goes on from where it waits, over the state's
-      // memory. In another they might hold on to what isn't there: all are ended, and begin anew.
-      const alike = have.length === head.threads.length && have.every((h, i) => {
+      // The very threads that the state was taken with go on from where they wait, over the state's memory.
+      // Any others hold on to addresses that needn't be there: they are ended, and the state's begin anew.
+      const alike = head.crew === crew && have.length === head.threads.length && have.every((h, i) => {
         const t = head.threads[i];
-        return [0, 1, 4, 5].every(k => h[k] === t[k]) && !h[2] === !t[2] && !h[6] && !t[6];
+        return [0, 1, 4, 5].every(k => h[k] === t[k]) && !h[2] === !t[2];
       });
       const stay = alike ? have : [];
       if (!alike) {
@@ -240,6 +243,7 @@ script.textContent = "(" + function () {
         const gone = nobodyWaits(head);
         console.log("questpad: state: " + gone + " waiting lists emptied");
         for (const t of head.threads) beginThread(t);
+        crew = newCrew();
       }
       console.log("questpad: state put back, " + (alike ? "the threads stayed" : "the threads begin anew, " + JSON.stringify([have, head.threads].map(l => l.map(t => [t[0], t[5], t[6]].join("/"))))));
     } finally { openGate(); }
