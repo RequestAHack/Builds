@@ -63,7 +63,9 @@ script.textContent = "(" + function () {
         e.stopImmediatePropagation();
       });
       const now = performance.now.bind(performance);
+      let n = 0; const seen = {};
       performance.now = () => {
+        if (gate) { Atomics.add(gate, 64 + me, 1); if (++n < 4000) { const w = new Error().stack.split("\n").map(l => l.split("@")[0]).filter(l => !/performance|now|^$/i.test(l)).slice(0, 7).join(" < "); if (!seen[w]) { seen[w] = 1; console.log("questpad: worker " + me + " clock: " + w); } } }
         if (gate && Atomics.load(gate, 0)) {
           let h = 7;
           const at = new Error().stack.replace(/^.*?wasm/s, "");
@@ -98,7 +100,7 @@ script.textContent = "(" + function () {
   /** Paused, and the game itself asleep between two steps. */
   async function still() {
     for (let i = 0; i < 60; i++) {
-      if (paused && held.length && Asyncify.state === 0 && Asyncify.currData) return;
+      if (paused && held.length && sounds.every(s => s.state !== "running") && Asyncify.state === 0 && Asyncify.currData) return;
       await sleep(25);
     }
     throw new Error("The game is busy. Try again in a moment.");

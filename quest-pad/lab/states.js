@@ -16,12 +16,15 @@ const load = (g, slot) => step(g, "load " + slot, async slot => { await questpad
   await pause(g, true); await g.p.waitForTimeout(300); await save(g, 2); await load(g, 1); await pause(g, false); await g.p.waitForTimeout(700); await g.shot("loaded1");
   await g.key("ArrowDown", 700); await g.shot("walks-on");
   await pause(g, true); await g.p.waitForTimeout(300); await load(g, 2); await pause(g, false); await g.p.waitForTimeout(700); await g.shot("loaded2");
+  console.log("LAB clock calls by worker", await g.p.evaluate(async () => { const a = Array.from(questpadLab.gate.slice(64, 82)); await new Promise(r => setTimeout(r, 1000)); return String(Array.from(questpadLab.gate.slice(64, 82)).map((v, i) => v - a[i])); }));
   let good = 0;
   for (let i = 0; i < 40; i++) {
     await g.key(["ArrowLeft", "ArrowUp", "ArrowRight", "ArrowDown", "Enter"][i % 5], 200 + i * 7);
     await pause(g, true); await g.p.waitForTimeout(60);
-    const r = await g.p.evaluate(async s => { try { await questpadLab.putState(st[s]); return "ok"; } catch (e) { return String(e); } }, 1 + i % 2);
+    const r = await Promise.race([new Promise(r => setTimeout(r, 12000, "HUNG")), g.p.evaluate(async s => { try { await questpadLab.putState(st[s]); return "ok"; } catch (e) { return String(e); } }, 1 + i % 2)]);
+    if (r === "HUNG") { console.log("LAB hung in round", i); process.exit(1); }
     if (r !== "ok") console.log("LAB stress", i, r); else good++;
+    console.log("LAB round", i, r);
     await pause(g, false); await g.p.waitForTimeout(250);
   }
   console.log("LAB stress loads that worked:", good, "of 40");
