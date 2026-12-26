@@ -3907,7 +3907,7 @@ index 0000000..faa8cd9
 +}
 diff --git a/android/app/src/main/java/com/rfandango/haku_x/record/LiveMenu.kt b/android/app/src/main/java/com/rfandango/haku_x/record/LiveMenu.kt
 new file mode 100644
-index 0000000..430bb7a
+index 0000000..acb2aaf
 --- /dev/null
 +++ b/android/app/src/main/java/com/rfandango/haku_x/record/LiveMenu.kt
 @@ -0,0 +1,159 @@
@@ -4050,9 +4050,9 @@ index 0000000..430bb7a
 +        },
 +        gates[gate].second, step = { gate(gate + it) },
 +      ) { menu.choose("Noise Gate", gates.map { it.second }, gate, ::gate) },
-+      if (heard == null) MenuRow("Your Levels", "How loud your room and your voice are, once you have recorded with the microphone on.")
++      if (heard == null) MenuRow("Your Level", "How loud your voice is, once you have recorded with the microphone on.")
 +      else MenuRow(
-+        "Your Levels", "The room is about %.0f dB, your voice up to %.0f dB. Choose a gate between the two. Tap to measure again.".format(heard[0], heard[1]),
++        "Your Level", "Your voice reaches about %.0f dB. Choose a gate about 10 dB under that. Tap to measure again.".format(heard[1]),
 +      ) { menu.refresh() },
 +      MenuRow(
 +        "Noise Reduction", when (options.voiceClean) {
