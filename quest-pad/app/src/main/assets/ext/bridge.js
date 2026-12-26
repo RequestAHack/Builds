@@ -63,6 +63,9 @@ script.textContent = "(" + function () {
   if (gate) {
     const Plain = window.Worker, prefix = "(" + function () {
       let gate, me;
+      const lab = new BroadcastChannel("qp-lab"), wait = Atomics.wait;
+      self.addEventListener("error", e => lab.postMessage("worker " + me + " died: " + (e.error && e.error.stack || e.message).split("\n").map(l => l.split("@")[0]).slice(0, 14).join(" < ")));
+      setTimeout(() => lab.postMessage("worker " + me + " here " + typeof gate + " now hooked " + (performance.now.toString().length > 60)), 0);
       self.addEventListener("message", e => {
         if (!e.data || !e.data.questpadGate) return;
         gate = e.data.questpadGate; me = e.data.me;
@@ -71,7 +74,7 @@ script.textContent = "(" + function () {
       const now = performance.now.bind(performance);
       let n = 0; const seen = {};
       performance.now = () => {
-        if (gate) { Atomics.add(gate, 64 + me, 1); if (++n < 4000) { const w = new Error().stack.split("\n").map(l => l.split("@")[0]).filter(l => !/performance|now|^$/i.test(l)).slice(0, 7).join(" < "); if (!seen[w]) { seen[w] = 1; new BroadcastChannel("qp-lab").postMessage("worker " + me + ": " + w); } } }
+        if (gate) { Atomics.add(gate, 64 + me, 1); if (++n < 4000) { const w = new Error().stack.split("\n").map(l => l.split("@")[0]).filter(l => !/performance|now|^$/i.test(l)).slice(0, 7).join(" < "); if (!seen[w]) { seen[w] = 1; lab.postMessage("worker " + me + ": " + w); } } }
         if (gate && Atomics.load(gate, 0)) {
           let h = 7;
           const at = new Error().stack.replace(/^.*?wasm/s, "");
