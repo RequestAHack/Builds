@@ -90,6 +90,15 @@ class OnScreenController @JvmOverloads constructor(
    */
   var drawGate: ((Long) -> Boolean)? = null
 
+  /** The quest walks four ways only: the D-pad then gives one direction at a time. */
+  var fourWays = false
+    set(value) {
+      if (field != value) {
+        field = value
+        resetAllInputs()
+      }
+    }
+
   /** Touches that land on no control go to what is below. */
   var passTouches = false
 
@@ -755,7 +764,18 @@ class OnScreenController @JvmOverloads constructor(
     var bits = 0
     if (hypot(dx, dy) > s.radius * 0.22f) {
       val deg = Math.toDegrees(atan2(dy, dx).toDouble()).toFloat() // 0 right, 90 down
-      val sector = (((deg + 360f + 22.5f) % 360f) / 45f).toInt()
+      // Four ways, the direction held is kept a little past the border, so that a thumb there doesn't make it flicker.
+      val sector = if (fourWays) {
+        val now = when (dpadBits) {
+          ControlPainter.DPAD_RIGHT -> 0
+          ControlPainter.DPAD_DOWN -> 2
+          ControlPainter.DPAD_LEFT -> 4
+          ControlPainter.DPAD_UP -> 6
+          else -> -1
+        }
+        val off = if (now < 0) 180f else abs(((deg - now * 45f + 540f) % 360f) - 180f)
+        if (off < 55f) now else (((deg + 360f + 45f) % 360f) / 90f).toInt() * 2
+      } else (((deg + 360f + 22.5f) % 360f) / 45f).toInt()
       bits = when (sector) {
         0 -> ControlPainter.DPAD_RIGHT
         1 -> ControlPainter.DPAD_RIGHT or ControlPainter.DPAD_DOWN

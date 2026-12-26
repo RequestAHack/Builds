@@ -36,7 +36,7 @@ jobs:
         with: { name: quest-pad-apk, path: Quest-Pad-1.0-arm64.apk }
       - name: Prepare the test
         run: |
-          pip install -q pillow
+          pip install -q pillow; which ffmpeg || (sudo apt-get update -qq; sudo apt-get install -y -qq ffmpeg >/dev/null)
           curl -fsSL -o test.qst https://raw.githubusercontent.com/RequestAHack/Builds/e03d6d4/android/ZIslands.qst; ls -l test.qst
           curl -sSI https://web.zquestclassic.com/play/ | grep -iE "HTTP|cross-origin|content-security"
           curl -fsSL https://data.zquestclassic.com/manifest.json -o m.json

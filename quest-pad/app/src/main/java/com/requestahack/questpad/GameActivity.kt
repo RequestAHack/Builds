@@ -1,9 +1,12 @@
 package com.requestahack.questpad
 
+import android.Manifest
 import android.app.Activity
 import android.app.AlertDialog
 import android.content.ActivityNotFoundException
 import android.content.Intent
+import android.content.pm.PackageManager
+import android.graphics.Rect
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
@@ -13,7 +16,9 @@ import android.util.Log
 import android.view.Gravity
 import android.view.InputDevice
 import android.view.MotionEvent
+import android.view.SurfaceView
 import android.view.View
+import android.view.ViewGroup
 import android.view.WindowInsets
 import android.view.WindowInsetsController
 import android.view.WindowManager
@@ -21,6 +26,10 @@ import android.widget.FrameLayout
 import android.widget.Toast
 import com.requestahack.questpad.OnScreenController.Button
 import com.requestahack.questpad.OnScreenController.Stick
+import com.requestahack.questpad.capture.Capture
+import com.requestahack.questpad.capture.CaptureSettings
+import com.requestahack.questpad.capture.FileSink
+import com.requestahack.questpad.capture.RecordBar
 import com.requestahack.questpad.cheats.CheatCore
 import com.requestahack.questpad.cheats.CheatMenu
 import com.requestahack.questpad.cheats.CheatSession
@@ -115,6 +124,10 @@ class GameActivity : Activity(), OnScreenController.ControllerListener {
       it.close()
     }
     port = null
+    stopRecording()
+    states.clear()
+    questWays = 0
+    setWays()
     CheatCore.reset()
     CheatCore.send = null
     cheatScreens = emptyList()
@@ -212,6 +225,17 @@ class GameActivity : Activity(), OnScreenController.ControllerListener {
   private fun received(m: JSONObject, title: String) {
     when (m.optString("t")) {
       "cheat" -> CheatCore.received(m)
+      "ways" -> {
+        questWays = m.optInt("ways")
+        setWays()
+      }
+      "state" -> stateDone(m)
+      "pcm" -> capture?.sound(m.optInt("rate"), Base64.decode(m.optString("data"), Base64.DEFAULT))
+      "rect" -> {
+        // where the game's picture is on its surface
+        gameRect = Rect(m.optInt("x"), m.optInt("y"), (m.optDouble("x") + m.optDouble("w")).toInt(), (m.optDouble("y") + m.optDouble("h")).toInt())
+        capture?.source = gameRect
+      }
       // the game's memory is there, and which build of the engine it is
       "engine" -> {
         CheatCore.send = { port?.postMessage(it) }
@@ -308,7 +332,7 @@ class GameActivity : Activity(), OnScreenController.ControllerListener {
     // eight ways, each an equal slice of the turn; down is positive
     val far = hypot(x, y)
     val part = if (far < 0.4f) 2f else 0.3827f * far
-    val now = setOfNotNull(
+    val now = if (pad.fourWays) fourWays(x, y, far) else setOfNotNull(
       "ArrowLeft".takeIf { x < -part }, "ArrowRight".takeIf { x > part },
       "ArrowUp".takeIf { y < -part }, "ArrowDown".takeIf { y > part },
     )
@@ -316,6 +340,26 @@ class GameActivity : Activity(), OnScreenController.ControllerListener {
     for (c in this.stick - now) key(c, false)
     for (c in now - this.stick) key(c, true)
     this.stick = now
+  }
+
+  /** One way at a time; the one held is kept a little past the border to the next. */
+  private fun fourWays(x: Float, y: Float, far: Float): Set<String> {
+    if (far < 0.4f) return emptySet()
+    val pull = mapOf("ArrowLeft" to -x, "ArrowRight" to x, "ArrowUp" to -y, "ArrowDown" to y)
+    val held = stick.singleOrNull()
+    if (held != null && pull.getValue(held) > 0.57f * far) return stick // within 55 degrees of it
+    return setOf(pull.maxByOrNull { it.value }!!.key)
+  }
+
+  /** How many ways the quest lets Link walk (0: not known yet), and what the player set for it (0: by the quest). */
+  private var questWays = 0
+  private var chosenWays: Int
+    get() = getSharedPreferences("ways", MODE_PRIVATE).getInt(touchKey(), 0)
+    set(v) = getSharedPreferences("ways", MODE_PRIVATE).edit().putInt(touchKey(), v).apply()
+
+  private fun setWays() {
+    pad.fourWays = (if (chosenWays != 0) chosenWays else questWays) == 4
+    Log.i(TAG, "ways quest $questWays chosen $chosenWays four ${pad.fourWays}")
   }
 
   override fun onStickPressed(stick: Stick) = Unit
@@ -335,6 +379,7 @@ class GameActivity : Activity(), OnScreenController.ControllerListener {
     // the page keeps running while a menu is open: the cheats' answers come through it
     session?.setActive(!paused)
     send("t" to "pause", "on" to (menus > 0))
+    syncRecording()
   }
 
   private fun opened() {
@@ -379,6 +424,11 @@ class GameActivity : Activity(), OnScreenController.ControllerListener {
     opened()
     val items = listOf<Pair<String, () -> Unit>>(
       "Resume" to {},
+      "Save State" to { pad.postDelayed({ showStates(true) }, 150) },
+      "Load State" to { pad.postDelayed({ showStates(false) }, 150) },
+      (if (capture == null) "Record Video" else "Stop Recording") to {
+        if (capture == null) pad.postDelayed(::showRecording, 150) else stopRecording()
+      },
       "Cheats" to { pad.postDelayed({ showCheats(emptyList()) }, 150) },
       "Move and Resize Buttons" to { pad.postDelayed(::editControls, 150) },
       "On-Screen Overlay" to { pad.postDelayed(::showOverlayMenu, 150) },
@@ -388,6 +438,16 @@ class GameActivity : Activity(), OnScreenController.ControllerListener {
           key("Escape", true)
           pad.postDelayed({ key("Escape", false) }, 80)
         }, 300)
+      },
+      ("D-Pad Directions: " + when (chosenWays) {
+        4 -> "4"
+        8 -> "8"
+        else -> "Auto" + if (questWays != 0) " ($questWays)" else ""
+      }) to {
+        AlertDialog.Builder(this).setTitle("D-Pad Directions").setItems(arrayOf("Auto: as the quest walks", "4: no diagonals", "8: with diagonals")) { _, i ->
+          chosenWays = listOf(0, 4, 8)[i]
+          setWays()
+        }.show()
       },
       (if (touchGame) "Screen Touches as Mouse: ON" else "Screen Touches as Mouse: OFF") to {
         touchGame = !touchGame
@@ -401,6 +461,193 @@ class GameActivity : Activity(), OnScreenController.ControllerListener {
     )
     AlertDialog.Builder(this).setItems(items.map { it.first }.toTypedArray()) { _, i -> items[i].second() }
       .setOnDismissListener { closed() }.show()
+  }
+
+  // ------------------------------------------------------------ save states
+
+  /** What is in each slot of this run: its time and the clock it was saved at. */
+  private val states = java.util.TreeMap<Int, String>()
+  private var stateMenu: RetroMenu? = null
+
+  private fun showStates(save: Boolean) {
+    if (CheatCore.send == null) {
+      Toast.makeText(this, "The game hasn't started yet.", Toast.LENGTH_SHORT).show()
+      return
+    }
+    showRetroMenu({ menu ->
+      stateMenu = menu
+      MenuPage(if (save) "Save State" else "Load State") {
+        (1..STATE_SLOTS).map { slot ->
+          val there = states[slot]
+          MenuRow("Slot $slot", if (there == null) "Empty" else "Saved $there", tap = if (!save && there == null) null else ({
+            if (save && there != null) menu.confirm("Replace the state in slot $slot?") { state(save, slot) } else state(save, slot)
+          }))
+        } + MenuRow("States last until you close the quest.", "Use the game's own save as well: that one stays.")
+      }
+    }) { stateMenu = null }
+  }
+
+  private fun state(save: Boolean, slot: Int) = send("t" to "state", "op" to if (save) "save" else "load", "slot" to slot)
+
+  private fun stateDone(m: JSONObject) {
+    val slot = m.optInt("slot")
+    val save = m.optString("op") == "save"
+    val wrong = m.optString("error")
+    Log.i(TAG, "state ${m.optString("op")} $slot $wrong")
+    if (wrong.isEmpty() && save) states[slot] = java.text.DateFormat.getTimeInstance().format(java.util.Date())
+    Toast.makeText(this, when {
+      wrong.isNotEmpty() -> if (save) "Not saved. $wrong" else "Not loaded. $wrong"
+      save -> "State saved in slot $slot."
+      else -> "State loaded from slot $slot."
+    }, Toast.LENGTH_SHORT).show()
+    if (wrong.isEmpty()) stateMenu?.dismiss()
+  }
+
+  // ------------------------------------------------------------ recording
+
+  private val captureSettings by lazy { CaptureSettings(this) }
+  private var capture: Capture? = null
+  private var gameRect = Rect()
+  private var recordBar: RecordBar? = null
+  private var recorded: FileSink? = null
+
+  /** The recording rests while a menu is open or the app isn't in front. */
+  private fun syncRecording() {
+    capture?.pause(paused || menus > 0)
+  }
+
+  private fun surface(v: View): SurfaceView? = when (v) {
+    is SurfaceView -> v
+    is ViewGroup -> (0 until v.childCount).firstNotNullOfOrNull { surface(v.getChildAt(it)) }
+    else -> null
+  }
+
+  private fun showRecording() = showRetroMenu({ menu ->
+    MenuPage("Record Video") {
+      val c = captureSettings
+      fun <T> pick(label: String, sub: String, all: List<T>, now: T, name: (T) -> String, set: (T) -> Unit): MenuRow {
+        val at = all.indexOf(now)
+        return MenuRow(label, sub, name(now), step = {
+          set(all[Math.floorMod(at + it, all.size)])
+          menu.refresh()
+        }) {
+          menu.choose(label, all.map(name), at) {
+            set(all[it])
+            menu.refresh()
+          }
+        }
+      }
+      val onOff = listOf(false, true)
+      val word = { v: Boolean -> if (v) "ON" else "OFF" }
+      listOf(
+        MenuRow("Start Recording", "Only the game: no buttons, no menus. It rests while a menu is open.") {
+          menu.dismiss()
+          pad.postDelayed(::startRecording, 200)
+        },
+        pick("Microphone", "Your voice over the game. You can also turn it on and off while recording.", onOff, c.mic, word) { on ->
+          if (on) withMic { c.mic = it; menu.refresh() } else c.mic = false
+        },
+        pick("Game Sound", "The game's own music and sounds.", onOff, c.gameSound, word) { c.gameSound = it },
+        pick("Resolution", "The height of the picture, in lines.", c.heights, c.height, { "${it}p (${if (c.wide) (it * 16 / 9 + 7) / 8 * 8 else it * 4 / 3}×$it)" }) { c.height = it },
+        pick("Shape", "The game is 4:3. 16:9 adds black sides, for video sites.", onOff, c.wide, { if (it) "16:9" else "4:3" }) { c.wide = it },
+        pick("Compression", "H.264 plays everywhere. The others make smaller files.", c.formatNames, c.format, { it }) { c.format = it },
+        pick("Profile", "High packs best. Baseline is for very old players.", c.profiles, c.profile, { it.profileName }) { c.profile = it },
+        pick("Quality", "How many bits it may use.", CaptureSettings.QUALITIES.indices.toList(), c.quality,
+          { "${CaptureSettings.QUALITIES[it]} (${c.bitrate / 100_000 / 10f} Mbit/s)".takeIf { _ -> it == c.quality } ?: CaptureSettings.QUALITIES[it] }) { c.quality = it },
+        pick("Pictures per Second", "The game runs at 60.", listOf(30, 60), c.fps, { "$it" }) { c.fps = it },
+      )
+    }
+  })
+
+  private var micAnswer: ((Boolean) -> Unit)? = null
+
+  private fun withMic(then: (Boolean) -> Unit) {
+    if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
+      then(true)
+      return
+    }
+    micAnswer = then
+    requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), PICK + 1)
+  }
+
+  override fun onRequestPermissionsResult(request: Int, what: Array<out String>, results: IntArray) {
+    if (request != PICK + 1) return
+    val yes = results.firstOrNull() == PackageManager.PERMISSION_GRANTED
+    if (!yes) Toast.makeText(this, "Without the microphone permission your voice can't be recorded.", Toast.LENGTH_LONG).show()
+    micAnswer?.invoke(yes)
+    micAnswer = null
+  }
+
+  private fun startRecording() {
+    val s = surface(view)
+    if (capture != null || s == null || port == null) return
+    if (captureSettings.mic && checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) captureSettings.mic = false
+    try {
+      val sink = FileSink(this, "Quest Pad " + java.text.SimpleDateFormat("yyyy-MM-dd HH.mm.ss", java.util.Locale.US).format(java.util.Date()))
+      val c = Capture(s, captureSettings, sink) { why ->
+        runOnUiThread {
+          Toast.makeText(this, "Recording: $why", Toast.LENGTH_LONG).show()
+          stopRecording()
+        }
+      }
+      c.failedMic = {
+        runOnUiThread {
+          recordBar?.mic = false
+          Toast.makeText(this, "The microphone isn't free.", Toast.LENGTH_LONG).show()
+        }
+      }
+      c.source = gameRect
+      recorded = sink
+      capture = c
+      c.start()
+    } catch (e: Exception) {
+      Log.e(TAG, "recording", e)
+      capture = null
+      Toast.makeText(this, "This phone can't record that way. Try another compression or resolution.", Toast.LENGTH_LONG).show()
+      return
+    }
+    send("t" to "listen", "on" to true)
+    syncRecording()
+    val b = RecordBar(this, ::flipMic, ::stopRecording)
+    b.mic = captureSettings.mic
+    frame.addView(b, FrameLayout.LayoutParams(-2, -2, Gravity.TOP or Gravity.CENTER_HORIZONTAL))
+    recordBar = b
+    fun tick() {
+      if (recordBar !== b) return
+      // upright it hangs just under the game
+      b.translationY = if (frame.height > frame.width) view.height + 4 * resources.displayMetrics.density else 4 * resources.displayMetrics.density
+      b.time = (capture?.time() ?: 0) / 1000
+      b.postDelayed(::tick, 200)
+    }
+    tick()
+  }
+
+  private fun flipMic() {
+    val c = capture ?: return
+    if (c.micOn) {
+      c.micOn = false
+      recordBar?.mic = false
+      return
+    }
+    withMic {
+      c.micOn = it
+      recordBar?.mic = it
+    }
+  }
+
+  private fun stopRecording() {
+    val c = capture ?: return
+    capture = null
+    recordBar?.let(frame::removeView)
+    recordBar = null
+    send("t" to "listen", "on" to false)
+    val made = recorded
+    Thread {
+      c.stop()
+      runOnUiThread {
+        if (c.frames > 0) Toast.makeText(applicationContext, "Saved in Movies/Quest Pad: ${made?.name}", Toast.LENGTH_LONG).show()
+      }
+    }.start()
   }
 
   private fun quit() {
@@ -555,6 +802,7 @@ class GameActivity : Activity(), OnScreenController.ControllerListener {
   }
 
   override fun onDestroy() {
+    stopRecording()
     CheatCore.reset()
     CheatCore.send = null
     session?.close()
@@ -566,6 +814,7 @@ class GameActivity : Activity(), OnScreenController.ControllerListener {
     const val SITE = "https://web.zquestclassic.com/play/"
     const val CHUNK = 393216
     const val PICK = 7
+    const val STATE_SLOTS = 5
     /** Time for the quest to be in memory before a cheat writes there. */
     const val AUTO_APPLY_MS = 20_000L
     private var shared: GeckoRuntime? = null
