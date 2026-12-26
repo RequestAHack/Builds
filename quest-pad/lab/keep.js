@@ -26,14 +26,9 @@ const online = process.env.ONLINE;
   if (!process.env.FIRST) await begin(); await play(g); if (online) { await g.shot("a"); for (let i = 0; i < 14; i++) await g.key(i % 3 ? "KeyZ" : "Enter", 150); await g.p.waitForTimeout(4000); await g.shot("b"); }
   console.log("LAB sound at first", await loud()); console.log("LAB first", JSON.stringify(await look()));
   await op("save", 1); await g.shot("saved");
-  await g.key("ArrowRight", 1200); await g.shot("moved"); await op("save", 2);
-  await op("load", 1); await g.shot("same-start");
-  for (let n = 0; n < 2; n++) {
-    await begin(n > 0 && n < 4); await g.p.waitForTimeout(n === 1 ? 6000 : 20000); if (n === 2) await play(g); await g.shot("new-start");
-    await watch(); await op("load", 1); await g.shot("loaded"); console.log("LAB", n, JSON.stringify(await look()));
-    await g.key("ArrowRight", 900); await g.shot("walks"); await g.p.waitForTimeout(4000); await op("load", 2); await g.shot("loaded-2");
-    await g.p.mouse.move(300 + n, 200); await g.key("ArrowDown", 700); await g.shot("walks-2"); await op("save", 3); await op("load", 3); for (let q = 0; q < 12; q++) { await g.key(["ArrowLeft", "ArrowUp", "ArrowRight"][q % 3], 250); await op("load", 1 + q % 3); if (q % 4 === 3) { const c = () => g.p.locator('#canvas').screenshot({ type: 'png' }).then(b => b.toString('base64')); const a = await c(); await g.p.waitForTimeout(1300); if (a === await c()) throw new Error('stands still'); } } await g.key("ArrowLeft", 500); await g.shot("after-eight"); console.log("LAB sound", await loud()); if (0) console.log("x", await g.p.evaluate(() => new Promise(r => { let n = 0, e = 0; const c = Module.SDL2.audioContext, a = c.createScriptProcessor(1024, 2, 2); c.resume(); setTimeout(() => r(c.state + " callbacks " + (window.__cb || 0)), 1500); })));
-    console.log("LAB  ", n, JSON.stringify(await look()));
-  }
+  for (let i = 0; i < 6; i++) { console.log("LAB sound untouched", i * 4, await loud()); await g.p.waitForTimeout(1500); } await g.shot("untouched");
+  await op("load", 1); for (let i = 0; i < 6; i++) { console.log("LAB sound same start", i * 4, await loud()); await g.p.waitForTimeout(1500); } await g.shot("same");
+  for (let n = 0; n < 2; n++) { await begin(false); await g.p.waitForTimeout(20000); await g.key("KeyA", 100); console.log("LAB sound new start before", await loud());
+    await op("load", 1); await g.key("KeyA", 100); for (let i = 0; i < 6; i++) { console.log("LAB sound new start", i * 4, await loud()); await g.p.waitForTimeout(1500); } await g.shot("new"); await g.key("KeyZ", 100); console.log("LAB sound after a button", await loud()); await g.shot("button"); }
   await g.b.close();
 })().catch(e => { console.log("LAB failed", e); process.exit(1); });
