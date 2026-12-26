@@ -9,7 +9,7 @@ const online = process.env.ONLINE;
     const r = await Promise.race([g.p.evaluate(m => new Promise(r => { document.addEventListener("questpad-app", function f(e) { const x = JSON.parse(e.detail); if (x.t === "state") { document.removeEventListener("questpad-app", f); r(x.error || "ok"); } }); document.dispatchEvent(new CustomEvent("questpad", { detail: JSON.stringify(m) })); }), { t: "state", op, slot }), new Promise(r => setTimeout(r, 40000, "HUNG"))]);
     console.log("LAB", op, slot, r, Date.now() - t + " ms"); await g.say({ t: "pause", on: false }); await g.p.waitForTimeout(900); return r; };
   const look = () => g.p.evaluate(() => { const c = document.getElementById("canvas"), o = document.createElement("canvas"); return { threads: Object.entries(PThread.pthreads).map(([p, w]) => p + ":" + (w.questpadRuns || [])[1]).join(" "), clock: _emscripten_get_now(), sounds: Module.SDL2?.audioContext?.state, streams: FS.streams.map((f, i) => f && i > 3 ? i + f.path : 0).filter(Boolean).join() }; });
-  await begin(); await play(g); if (online) await play(g);
+  await begin(); await play(g); if (online) { await g.shot("a"); for (let i = 0; i < 14; i++) await g.key(i % 3 ? "KeyZ" : "Enter", 150); await g.p.waitForTimeout(4000); await g.shot("b"); }
   console.log("LAB first", JSON.stringify(await look()));
   await op("save", 1); await g.shot("saved");
   await g.key("ArrowRight", 1200); await g.shot("moved"); await op("save", 2);
