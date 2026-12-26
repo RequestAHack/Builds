@@ -43,6 +43,10 @@ class Main : Activity() {
   }
 
   private fun one(name: String, fromMenu: Boolean, stopPaused: Boolean, o: RecordOptions) {
+    if (GameRecorder.size(o, o.encoder!!) == null) {
+      say("$name: this encoder has no such size")
+      return
+    }
     try {
       pauseGame(fromMenu)
       Thread.sleep(300)

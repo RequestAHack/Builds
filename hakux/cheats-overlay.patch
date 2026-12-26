@@ -3100,10 +3100,10 @@ index 2f1ba76..5ec1505 100644
  }
 diff --git a/android/app/src/main/java/com/rfandango/haku_x/record/GameRecorder.kt b/android/app/src/main/java/com/rfandango/haku_x/record/GameRecorder.kt
 new file mode 100644
-index 0000000..213dc88
+index 0000000..8609728
 --- /dev/null
 +++ b/android/app/src/main/java/com/rfandango/haku_x/record/GameRecorder.kt
-@@ -0,0 +1,444 @@
+@@ -0,0 +1,445 @@
 +package com.rfandango.haku_x.record
 +
 +import android.content.ContentValues
@@ -3484,12 +3484,13 @@ index 0000000..213dc88
 +
 +    /** The encoder set up; false: only without the profile asked for. */
 +    private fun openVideo(o: RecordOptions, e: VideoEncoder, s: VideoSize): Pair<MediaCodec, Boolean> {
++      val want = o.profile ?: e.profiles.lastOrNull() // left alone, some encoders make H.264's Baseline
 +      fun format(profile: Boolean, plain: Boolean) = MediaFormat.createVideoFormat(e.compression.mime, s.width, s.height).apply {
 +        setInteger(MediaFormat.KEY_COLOR_FORMAT, MediaCodecInfo.CodecCapabilities.COLOR_FormatSurface)
 +        setInteger(MediaFormat.KEY_BIT_RATE, bits(o, e, s))
 +        setInteger(MediaFormat.KEY_FRAME_RATE, o.fps)
 +        setInteger(MediaFormat.KEY_I_FRAME_INTERVAL, 2)
-+        if (profile) o.profile?.let { setInteger(MediaFormat.KEY_PROFILE, it.id) }
++        if (profile) want?.let { setInteger(MediaFormat.KEY_PROFILE, it.id) }
 +        if (!plain) {
 +          setInteger(MediaFormat.KEY_PRIORITY, 0)
 +          if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) setInteger(MediaFormat.KEY_MAX_B_FRAMES, 0)
@@ -3693,7 +3694,7 @@ index 0000000..17524e8
 +}
 diff --git a/android/app/src/main/java/com/rfandango/haku_x/record/RecordMenu.kt b/android/app/src/main/java/com/rfandango/haku_x/record/RecordMenu.kt
 new file mode 100644
-index 0000000..dd9f852
+index 0000000..aedee3d
 --- /dev/null
 +++ b/android/app/src/main/java/com/rfandango/haku_x/record/RecordMenu.kt
 @@ -0,0 +1,101 @@
@@ -3763,7 +3764,7 @@ index 0000000..dd9f852
 +    ) { options.encoder = it }
 +    val profile = options.profile
 +    choice(
-+      "Profile", profile?.sub ?: "The phone's encoder chooses.", listOf<VideoProfile?>(null) + e.profiles, profile,
++      "Profile", profile?.sub ?: "The best one this phone has" + (e.profiles.lastOrNull()?.let { ": ${it.title}." } ?: "."), listOf<VideoProfile?>(null) + e.profiles, profile,
 +      { it?.title ?: "Automatic" },
 +    ) { options.profile = it }
 +
@@ -3800,7 +3801,7 @@ index 0000000..dd9f852
 +}
 diff --git a/android/app/src/main/java/com/rfandango/haku_x/record/RecordOptions.kt b/android/app/src/main/java/com/rfandango/haku_x/record/RecordOptions.kt
 new file mode 100644
-index 0000000..568bfc6
+index 0000000..492a919
 --- /dev/null
 +++ b/android/app/src/main/java/com/rfandango/haku_x/record/RecordOptions.kt
 @@ -0,0 +1,159 @@
@@ -3913,7 +3914,7 @@ index 0000000..568bfc6
 +    }
 +    set(v) = prefs.edit().putString("compression", v?.compression?.name).apply()
 +
-+  /** For the compression chosen; null: the encoder's own choice. */
++  /** For the compression chosen; null: the best the encoder has (its last). */
 +  var profile: VideoProfile?
 +    get() = encoder?.let { e -> prefs.getString("profile_${e.compression.name}", null)?.let { n -> e.profiles.firstOrNull { it.title == n } } }
 +    set(v) {
