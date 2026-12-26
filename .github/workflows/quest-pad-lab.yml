@@ -15,4 +15,5 @@ jobs:
       - run: |
           mkdir lab && cd lab && npm init -y >/dev/null && npm i playwright@latest >/dev/null 2>&1 && npx playwright install --with-deps firefox >/dev/null 2>&1
           curl -fsSL -o test.qst https://raw.githubusercontent.com/RequestAHack/Builds/e03d6d4/android/ZIslands.qst
+          sudo apt-get install -y -qq pulseaudio >/dev/null 2>&1; pulseaudio --start --exit-idle-time=-1; pactl load-module module-null-sink
           cp ../quest-pad/lab/*.js . ; timeout -k 5 280 xvfb-run -a node $(cat ../quest-pad/lab/run)
