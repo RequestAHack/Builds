@@ -16,8 +16,12 @@ const { open } = require("./lab.js"), fs = require("fs");
   // many saves of one quest: the name page, back from it, and the pages of the list
   await send(A, "t.qst");
   await g.p.evaluate(async () => { const d = "/local/saves/", s = FS.readdir(d).find(n => /sav$/.test(n)), b = FS.readFile(d + s), l = [s]; for (let i = 2; i < 8; i++) { FS.writeFile(d + s.replace(".sav", i + ".sav"), b); l.push(s.replace(".sav", i + ".sav")); } FS.writeFile(d + "order.txt", l.join("\n") + "\n"); await new Promise(r => FS.syncfs(false, r)); });
-  await send(A, "t.qst"); await say("A with seven"); await g.shot("many");
-  for (const k of ["KeyX", "KeyX", "ArrowRight", "ArrowRight", "ArrowLeft"]) { await g.key(k); await g.p.waitForTimeout(900); await g.shot("m-" + k); }
+  await send(A, "t.qst"); await say("A with seven"); await g.again(); await g.p.waitForTimeout(18000); console.log("LAB at", g.p.url()); await g.shot("many");
+  await g.key("Enter"); await g.p.waitForTimeout(1500); await g.shot("list"); for (const k of ["ArrowRight", "ArrowRight"]) { await g.key(k); await g.p.waitForTimeout(900); await g.shot("m-" + k); }
+  await g.key("Enter"); await g.p.waitForTimeout(6000); await g.shot("chosen");
+  await send(A + "&new=1", "t.qst"); await g.shot("new"); await register(9); await say("A, a new one"); await g.shot("new-game");
+  await send(A, "t.qst"); await say("A with eight"); await g.p.waitForTimeout(3000); console.log("LAB at", g.p.url());
+  await send(B); await register(2); await send(B + "&new=1"); await register(4); await send(B); await g.p.waitForTimeout(18000); console.log("LAB at", g.p.url()); await say("B with two"); await g.key("Enter"); await g.p.waitForTimeout(1500); await g.shot("b-list"); await g.key("Enter"); await g.p.waitForTimeout(12000); await g.shot("b-chosen");
   await send(C, "second.qst"); await say("C again");
   await send(site); await say("the website, no quest"); await g.key("Enter"); await g.p.waitForTimeout(1500); await g.shot("all");
   await send(B); await say("B at last");

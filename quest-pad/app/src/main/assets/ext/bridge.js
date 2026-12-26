@@ -648,7 +648,7 @@ script.textContent = "(" + function () {
     tell({ t: "engine", id });
     engineId = id || localStorage.getItem("questpad-engine") || "";
     if (id) localStorage.setItem("questpad-engine", id);
-    questName = (await quest)?.name || new URLSearchParams(location.search).get("open") || "web";
+    questName = (await quest)?.name || questOf(way.get("open") || way.get("list") || "") || "web";
     navigator.storage?.persist?.().catch(() => {});
     sayStates().then(loadWaiting).catch(e => console.warn("questpad: states: " + e));
     setTimeout(() => keepForOffline().catch(e => console.warn("questpad: " + e)), 15000);
@@ -675,6 +675,9 @@ script.textContent = "(" + function () {
       else tell({ t: "cheat", id: m.id, error: "The game hasn't started yet." });
     } else if (m.t === "state") {
       stateOp(m);
+    } else if (m.t === "begin") { // from the menu: another save of this quest, or a new one
+      const of = way.get("open") || way.get("list") || "", site = /^[a-z]/.test(questOf(of)) ? "quests/" + questOf(of) : questOf(of);
+      if (site) location.replace(location.pathname + (m.how === "new" ? "?open=" + encodeURIComponent(site) + "&new=1" : "?list=" + encodeURIComponent(site)));
     } else if (m.t === "listen") {
       listening = m.on;
       lines.clear();
@@ -698,8 +701,13 @@ script.textContent = "(" + function () {
   });
   // ---- the game's own saves: the engine shows all quests' in one list. Here each quest has its
   // own: the others' files wait in a folder beside it, and come back when their quest is opened.
+  // The address says how: "open" is the engine's own word (it goes on from the quest's one save, or begins
+  // a new one); with "new" its saves are kept out of sight, so a new one is begun; "list" shows them all.
+  const way = new URLSearchParams(location.search);
   const SAVES = "/local/saves", WAITING = "/local/questpad-saves";
-  const questOf = path => (/quests\/[a-z0-9]+\/[0-9]+/.exec(path) || /\/questpad\/.+\.qst/i.exec(path) || /[^\0]+\.qst/i.exec(path) || [""])[0];
+  const questOf = path => (/\/questpad\/.+\.qst/i.exec(path) || [])[0] // a file of the player's
+    || (/(?:^|\/)([a-z][a-z0-9]*\/[0-9]+)(?:\/|$)/.exec(path) || [])[1] // one of the site's: "purezc/618"
+    || (/[^\0]+\.qst/i.exec(path) || [""])[0];
   /** The quest a save is of: its path stands near the start of the file, which is packed. */
   function questOfSave(file) {
     if (String.fromCharCode(...file.subarray(0, 4)) !== "slh!") return "";
@@ -735,7 +743,7 @@ script.textContent = "(" + function () {
     }
     for (const n of here) {
       const of = mine ? questOfSave(FS.readFile(SAVES + "/" + n)) : "";
-      if (!of || of === mine) stay.push(n); // one that can't be told stays in sight, with every quest
+      if (!of || of === mine && !way.has("new")) stay.push(n); // one that can't be told stays in sight, with every quest
       else away.set(of, [...(away.get(of) || []), n]);
     }
     const move = (from, to, l) => {
@@ -753,7 +761,7 @@ script.textContent = "(" + function () {
     let back = 0, all = stay;
     list(SAVES, all);
     for (const f of there(WAITING) ? FS.readdir(WAITING).filter(n => n[0] !== ".") : []) {
-      if (mine && decodeURIComponent(f) !== mine) continue;
+      if (mine && (decodeURIComponent(f) !== mine || way.has("new"))) continue;
       const l = names(WAITING + "/" + f);
       if (!l.length) continue;
       back += l.length;
@@ -761,6 +769,18 @@ script.textContent = "(" + function () {
       list(WAITING + "/" + f, []);
     }
     if (away.size || back) await new Promise((yes, no) => FS.syncfs(false, e => e ? no(e) : yes()));
+    if (mine) {
+      const own = () => (way.has("new") && there(WAITING + "/" + encodeURIComponent(mine)) ? names(WAITING + "/" + encodeURIComponent(mine)).length : 0)
+        + names(SAVES).filter(n => questOfSave(FS.readFile(SAVES + "/" + n)) === mine).length;
+      let said = -1;
+      const say = () => { const n = own(); if (n !== said) tell({ t: "saves", count: said = n }); };
+      say();
+      plainInterval(() => { try { say(); } catch { /* one is being written */ } }, 5000);
+      if (said > 1 && way.has("open") && !way.has("new")) { // the engine would begin a new one
+        location.replace(location.pathname + "?list=" + encodeURIComponent(way.get("open")));
+        await new Promise(() => {});
+      }
+    }
     console.log("questpad: saves of " + (mine || "all quests") + ": " + all.length + ", put aside " + (here.length - stay.length) + ", brought back " + back);
   }
   // The page mounts its saves before it opens a quest: add the file right then.
@@ -779,7 +799,7 @@ script.textContent = "(" + function () {
           console.log("questpad: wrote " + q.name + " " + q.bytes.length);
           sayWays(q.bytes);
         }
-        try { await ownSaves(q ? "/questpad/" + q.name : questOf(new URLSearchParams(location.search).get("open") || "")); } catch (e) { console.warn("questpad: saves: " + e); }
+        try { await ownSaves(q ? "/questpad/" + q.name : questOf(way.get("open") || way.get("list") || "")); } catch (e) { console.warn("questpad: saves: " + e); }
         watchSpeakers();
         startWorker().catch(e => console.error("questpad: " + e));
         return r;
