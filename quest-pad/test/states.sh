@@ -27,7 +27,8 @@ adb shell am start -W -n $PKG/.MainActivity; sleep 4
 adb push test.qst /sdcard/Android/data/$PKG/files/quests/Islands_of_Zelda.qst
 adb shell am force-stop $PKG; adb shell am start -W -n $PKG/.MainActivity; sleep 4
 find_tap "Islands of Zelda"; sleep 40
-walk 34 0 300; sleep 1; pad A 300; sleep 1; pad A 300; sleep 1; pad START; sleep 3; pad START; sleep 6; walk 0 34 400; sleep 6; shot begin
+start() { sleep 8; for i in 1 2 3; do walk 34 0 300; sleep 1; pad A 300; sleep 1; pad A 300; sleep 1; pad START; sleep 4; pad START; sleep 6; walk 0 34 400; sleep 6; done; }
+start; shot begin
 adb logcat -d -s QuestPad:I | grep 'ways ' | tail -2
 latest() { f=$(adb shell ls -t '"/sdcard/Movies/Quest Pad"' | head -1 | tr -d '\r'); adb pull "/sdcard/Movies/Quest Pad/$f" "$1" >/dev/null; echo "PULLED $f as $1"; }
 menu() { pad MENU 100; sleep 2; find_tap "$1"; sleep 2; }

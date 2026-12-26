@@ -84,19 +84,20 @@ script.textContent = "(" + function () {
   // The engine's timer threads sleep the way the game does, on their page's timers: there they
   // are stopped while the gate is shut, each telling where its sleep is kept. The other
   // threads only wait to be woken, which nobody does while the game stands still.
-  const SLOTS = 8, SLEEPING = 0, PARKED = 1, DATA = 2, STACK = 3, NEW_DATA = 4, NEW_STACK = 5; // one worker's
+  const SLOTS = 8, SLEEPING = 0, PARKED = 1, DATA = 2, STACK = 3, NEW_DATA = 4, NEW_STACK = 5, RUNS = 6; // one worker's
   const gate = window.crossOriginIsolated ? new Int32Array(new SharedArrayBuffer(4 * SLOTS * 65 + 8)) : null; // 0: shut
   // The engine's clock, for all its threads: a loaded state goes on at the time it was saved at.
   const shift = gate ? new Float64Array(gate.buffer, 4 * SLOTS * 65, 1) : new Float64Array(1);
   performance.now = () => realNow() + shift[0];
   const clock = () => performance.timeOrigin + performance.now();
-  const workers = [], SETTLE_MS = 40;
+  const workers = [], SETTLE_MS = window.__questpadSettle ?? 40;
   let started = 0, places = 0;
   const ends = []; // places at the gate that are free again
   if (gate) {
     const Plain = window.Worker, prefix = "(" + function () {
       let gate, at;
       self.addEventListener("message", e => {
+        if (gate && e.data && e.data.start_routine) Atomics.store(gate, at + 6, 1);
         if (!e.data || !e.data.questpadGate) return;
         gate = e.data.questpadGate; at = e.data.at;
         const shift = new Float64Array(gate.buffer, e.data.clock, 1), now = performance.now.bind(performance);
@@ -131,12 +132,15 @@ script.textContent = "(" + function () {
         this.postMessage({ questpadGate: gate, at: this.questpadAt, clock: 4 * SLOTS * 65 });
       }
       postMessage(m, ...rest) {
+        if (m && m.start_routine) Atomics.store(gate, this.questpadAt + RUNS, 0);
         super.postMessage(m, ...rest);
         if (!m || !m.start_routine) return;
         this.questpadRuns = [m.start_routine, m.arg];
         // The engine starts its threads one upon the other, and they race for memory: then no two starts
         // of it lay it out alike, and a state kept from one wouldn't fit the next. So each gets settled first.
-        if (started++ < 8) for (const t = realNow() + SETTLE_MS; realNow() < t;);
+        if (started++ >= 8 || !SETTLE_MS) return;
+        for (const t = realNow() + 1500; !Atomics.load(gate, this.questpadAt + RUNS) && realNow() < t;);
+        for (const t = realNow() + SETTLE_MS; realNow() < t;);
       }
     };
   }
@@ -183,12 +187,13 @@ script.textContent = "(" + function () {
     data.set(pics.data, pages.length * PAGE);
     return { head: {
       size: mem.length, sp: stackSave(), sleep: Asyncify.currData, threads, pages, pics: pics.head, now: clock(),
-      speakers: speakers.map(x => x.args), events: eventsNow(), files: filesNow(), canvas: [GLctx.canvas.width, GLctx.canvas.height],
+      speakers: speakers.map(x => x.args), events: eventsNow(), eventData: eventDataNow(), files: filesNow(), canvas: [GLctx.canvas.width, GLctx.canvas.height],
     }, data };
   }
   async function putState({ head, data }) {
     await still();
-    if (eventsNow() !== head.events) throw new Error("start");
+    const old = JSEvents.eventHandlers;
+    if (old.length !== head.events.length || old.some((h, i) => h.eventTypeString !== head.events[i][0] || h.callbackfunc !== head.events[i][1])) throw new Error("start");
     const have = await shutGate();
     try {
       // a thread that is the same in both goes on from where it is; the others are ended, or begin anew
@@ -203,6 +208,7 @@ script.textContent = "(" + function () {
         gate[at + NEW_STACK] = stack;
       }
       writePictures(head.pics, data.subarray(head.pages.length * PAGE), head.canvas);
+      sameEvents(head.events, head.eventData);
       sameSpeakers(head.speakers);
       sameFiles(head.files);
       shift[0] += head.now - clock();
@@ -219,8 +225,26 @@ script.textContent = "(" + function () {
     gate.fill(0, w.questpadAt, w.questpadAt + SLOTS);
     ends.push(w.questpadAt);
   }
-  /** What the page passes on to the engine, and where to in its memory: the same in every start, or a state of another doesn't fit. */
-  const eventsNow = () => JSEvents.eventHandlers.map(h => h.eventTypeString + h.userData).join();
+  // What the page passes on to the engine goes to addresses in its memory, which now and then are others
+  // in another start: then what is sent to the one of this start goes to the one of the state's.
+  const moved = new Map();
+  let plainCall = null;
+  const toWhom = (f, to) => moved.get(f + "," + to) ?? to;
+  const eventsNow = () => JSEvents.eventHandlers.map(h => [h.eventTypeString, h.callbackfunc, toWhom(h.callbackfunc, h.userData)]);
+  const eventDataNow = () => Object.fromEntries(Object.entries(JSEvents).filter(([k, v]) => /Event$/.test(k) && typeof v === "number"));
+  function sameEvents(want, data) {
+    Object.assign(JSEvents, data);
+    moved.clear();
+    JSEvents.eventHandlers.forEach((h, i) => { if (h.userData !== want[i][2]) moved.set(h.callbackfunc + "," + h.userData, want[i][2]); });
+    if (moved.size && !plainCall) {
+      plainCall = window.dynCall_iiii;
+      window.dynCall_iiii = (f, a, b, c) => plainCall(f, a, b, toWhom(f, c));
+    } else if (!moved.size && plainCall) {
+      window.dynCall_iiii = plainCall;
+      plainCall = null;
+    }
+    if (moved.size) console.log("questpad: state: " + moved.size + " events redirected");
+  }
   /** The files the engine reads as it goes (its streams of music); the first four are its own console and log. */
   const filesNow = () => FS.streams.flatMap((f, fd) => f && fd > 3 && f.path ? [[fd, f.path, f.flags, f.position]] : []);
   function sameFiles(want) {
