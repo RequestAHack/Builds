@@ -71,6 +71,7 @@ for n, f in sorted(files.items()):
         k = 240
         at = float(a['start_time'])
         beep = starts([at + i / 48000 for i in range(0, len(pcm), k)], [max(map(abs, pcm[i:i + k])) > 3000 for i in range(0, len(pcm), k)])
+        beep = [b for i, b in enumerate(beep) if not i or b - beep[i - 1] > 0.2]  # not one's own echo as it ends
         off = [min((b - x for b in beep), key=abs) for x in flash if x < length - 0.15] if beep else []  # not one whose beep the end cuts off
         if n.startswith('voice'):
             off = off[1:]      # said as the microphone opened, before its noise was known
