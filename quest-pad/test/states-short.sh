@@ -37,6 +37,6 @@ states() { adb logcat -d -s QuestPad:I | grep ' state' | tail -${1:-2} | sed 's/
 again() { adb shell am force-stop $PKG; sleep 2; [ -z "$1" ] || adb install -r "$1"; adb shell am start -W -n $PKG/.MainActivity; sleep 4; find_tap "Islands of Zelda"; sleep 2; find_tap "Continue|Choose from"; sleep ${2:-40}; }
 APK=$1
 walk -34 0 600; sleep 1; menu "Save State"; shot empty; find_tap "Slot 1"; sleep 5; states; shot saved; walk 34 0 1500; sleep 1; menu "Save State"; find_tap "Slot 2"; sleep 5; shot saved-2
-again; shot new-start; menu "Load State"; shot kept; find_tap "Slot 1"; sleep 5; states; shot loaded; walk 34 0 700; sleep 1; shot walks
+again; shot new-start; menu "Load State"; shot kept; find_tap "Slot 1"; sleep 5; states; shot loaded; walk 34 0 700; sleep 1; shot walks; for q in 1 2 3; do menu "Load State"; find_tap "Slot 2"; sleep 4; states 1; walk -34 0 900; sleep 1; shot again-$q; menu "Load State"; find_tap "Slot 1"; sleep 4; states 1; walk 34 0 900; sleep 1; shot once-more-$q; done; again; menu "Load State"; find_tap "Slot 2"; sleep 5; states; walk -34 0 900; shot third-start; echo "JSERRORS $(adb logcat -d | grep -c "JavaScript Error: .TypeError")"
 echo ERRORS; adb logcat -d | grep -E "GeckoConsole|JavaScript|questpad:|Isolated Web Content|QuestPad" | grep -vE "Out of buffers|key |expires" | tail -70 | cut -c1-420
 menu "Load State"; find_tap "Slot 2"; sleep 5; states; shot loaded-2; walk 0 -34 700; sleep 1; shot walks-2

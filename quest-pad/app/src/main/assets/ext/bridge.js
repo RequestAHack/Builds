@@ -291,8 +291,20 @@ script.textContent = "(" + function () {
         const r = f(...args);
         if (args[0] !== undefined && Module.SDL2.audio?.scriptProcessorNode) {
           const node = Module.SDL2.audio.scriptProcessorNode, me = { args, node }, off = node.disconnect;
-          if (!speakers.some(x => x.node === node)) speakers.push(me);
+          if (speakers.some(x => x.node === node)) return r;
+          speakers.push(me);
+          // Till the phone lets the page be heard, a timer asks the engine for its sound instead. The engine's
+          // own is lost once a second output opens, and then fails with the output locked: each gets one here.
+          const own = Module.SDL2.audio, ctx = Module.SDL2.audioContext, silent = ctx.createBuffer(args[0], args[1], ctx.sampleRate);
+          if (own.silenceTimer !== undefined) clearInterval(own.silenceTimer);
+          own.silenceTimer = undefined;
+          const quiet = plainInterval(() => {
+            if (paused || ctx.state !== "suspended") return;
+            Module.SDL2.audio.currentOutputBuffer = silent;
+            dynCall("vi", args[2], [args[3]]);
+          }, args[1] / ctx.sampleRate * 1000);
           node.disconnect = function (...a) {
+            clearInterval(quiet);
             const i = speakers.indexOf(me);
             if (i >= 0) speakers.splice(i, 1);
             return off.apply(this, a);
@@ -313,9 +325,6 @@ script.textContent = "(" + function () {
     }
     want.forEach((args, i) => {
       if (left[i] === null) return;
-      // till the phone lets it be heard, a timer of the page's asks for the sound: the one of the output that is gone, too
-      const was = Module.SDL2.audio;
-      if (was && was.silenceTimer !== undefined) clearInterval(was.silenceTimer);
       readySpeakers(0);
       openSpeaker(...args);
     });
