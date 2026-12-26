@@ -545,12 +545,6 @@ class GameActivity : Activity(), OnScreenController.ControllerListener {
 
   private fun stateDone(m: JSONObject) {
     val slot = m.optInt("slot")
-    if (m.optString("op") == "again") { // now and then it fits only a new start of the game, which the page makes
-      Log.i(TAG, "state again $slot")
-      stateMenu?.dismiss()
-      Toast.makeText(this, "Starting the game again to load your state. A moment…", Toast.LENGTH_LONG).show()
-      return
-    }
     val save = m.optString("op") == "save"
     val wrong = m.optString("error")
     Log.i(TAG, "state ${m.optString("op")} $slot $wrong")
