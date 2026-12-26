@@ -55,7 +55,7 @@ index ecef0f7..6248640 100644
         (data/Updates.kt), installed by the system installer, which asks. -->
    <uses-permission android:name="android.permission.INTERNET" />
 diff --git a/android/app/src/main/java/com/rfandango/haku_x/NativeCoreActivity.kt b/android/app/src/main/java/com/rfandango/haku_x/NativeCoreActivity.kt
-index 93fc02f..2e00123 100644
+index 93fc02f..57fce96 100644
 --- a/android/app/src/main/java/com/rfandango/haku_x/NativeCoreActivity.kt
 +++ b/android/app/src/main/java/com/rfandango/haku_x/NativeCoreActivity.kt
 @@ -1,6 +1,8 @@
@@ -127,7 +127,7 @@ index 93fc02f..2e00123 100644
      router = PadRouter(
        this,
        send = { p, o -> nativeSetPad(p, o.buttons, o.packedAnalog(), o.lx, o.ly, o.rx, o.ry) },
-@@ -363,6 +389,453 @@ class NativeCoreActivity : SDLActivity(), InputManager.InputDeviceListener {
+@@ -363,6 +389,477 @@ class NativeCoreActivity : SDLActivity(), InputManager.InputDeviceListener {
      return b.show()
    }
  
@@ -359,8 +359,29 @@ index 93fc02f..2e00123 100644
 +      joinLeft()
 +      return
 +    }
-+    runCatching { s.write(unjoined) } // were this core to stop now, all but this piece is still there
++    goOn(s)
 +    goingOn.delete()
++  }
++
++  /**
++   * A file is chosen for a menu, another app's screen over this one: Android
++   * may end this one meanwhile, so the piece so far is finished, and the
++   * recording goes on in a new one as this comes back, the menu still open.
++   */
++  private var besidePicker: RecordSession? = null
++
++  private fun splitForPicker() {
++    val r = recorder?.takeIf { it.live == null } ?: return
++    recorder = null
++    recordOver()
++    besidePicker = r.goBack(null, gameName())?.also { s -> runCatching { s.write(unjoined) } }
++  }
++
++  private fun goOn(s: RecordSession) {
++    runCatching {
++      unjoined.parentFile?.mkdirs()
++      s.write(unjoined) // were this core to stop now, all but this piece is still there
++    }
 +    RecordCore.hold(true)
 +    startRecorder({}, {
 +      try {
@@ -371,7 +392,7 @@ index 93fc02f..2e00123 100644
 +      } finally {
 +        RecordCore.hold(false)
 +      }
-+    }, failed = ::joinLeft) { "The recording went back to ${GameRecorder.clock(s.length / 1000)}." }
++    }, failed = ::joinLeft) { "Recording on from ${GameRecorder.clock(s.length / 1000)}." }
 +  }
 +
 +  /** Pieces nobody joined yet (the game was left while recording): now. */
@@ -393,7 +414,10 @@ index 93fc02f..2e00123 100644
 +
 +  /** r ended: the video, or its pieces noted, to be joined. */
 +  private fun endOf(r: GameRecorder): RecordSession? = r.pieces()?.also { s ->
-+    runCatching { s.write(unjoined) }
++    runCatching {
++      unjoined.parentFile?.mkdirs()
++      s.write(unjoined)
++    }
 +  }
 +
 +  private fun startRecorder(done: () -> Unit, start: () -> GameRecorder, failed: () -> Unit = {}, said: (GameRecorder) -> String) {
@@ -581,7 +605,7 @@ index 93fc02f..2e00123 100644
    /** Savestates (push-buffer mode): the menu's Save state and Load state. */
    private val saveStates by lazy {
      SaveStates(
-@@ -371,6 +844,7 @@ class NativeCoreActivity : SDLActivity(), InputManager.InputDeviceListener {
+@@ -371,6 +868,7 @@ class NativeCoreActivity : SDLActivity(), InputManager.InputDeviceListener {
        discUri?.toString() ?: intent.getStringExtra(EXTRA_DVD_URI),
        ::showMenuDialog,
        ::captureFrame,
@@ -589,7 +613,7 @@ index 93fc02f..2e00123 100644
      )
    }
  
-@@ -409,6 +883,8 @@ class NativeCoreActivity : SDLActivity(), InputManager.InputDeviceListener {
+@@ -409,6 +907,8 @@ class NativeCoreActivity : SDLActivity(), InputManager.InputDeviceListener {
    fun restartInto(path: String) {
      if (relaunchStarted) return
      relaunchStarted = true
@@ -598,30 +622,35 @@ index 93fc02f..2e00123 100644
      Log.i(TAG, "savestate: starting the core again into $path")
      val uri = discUri?.toString() ?: intent.getStringExtra(EXTRA_DVD_URI)
      startActivity(
-@@ -430,6 +906,7 @@ class NativeCoreActivity : SDLActivity(), InputManager.InputDeviceListener {
+@@ -430,6 +930,11 @@ class NativeCoreActivity : SDLActivity(), InputManager.InputDeviceListener {
    override fun onResume() {
      super.onResume()
      activityPaused = false
 +    outOfSight = false
++    besidePicker?.let {
++      besidePicker = null
++      goOn(it)
++    }
      syncPause() /* where it stopped (onPause), unless the menu is open */
      hideSystemBars()
      val prefs = getSharedPreferences("x1box_prefs", Context.MODE_PRIVATE)
-@@ -489,6 +966,14 @@ class NativeCoreActivity : SDLActivity(), InputManager.InputDeviceListener {
+@@ -489,6 +994,15 @@ class NativeCoreActivity : SDLActivity(), InputManager.InputDeviceListener {
      super.onPause()
    }
  
 +  /** Out of sight, the app may be ended at any time, and an unfinished video can't be played: it is saved now. */
 +  override fun onStop() {
 +    outOfSight = true
-+    finishRecording()?.let { Toast.makeText(applicationContext, it.text, Toast.LENGTH_LONG).show() }
-+    joinLeft()
++    if (picked != null) splitForPicker()
++    if (besidePicker == null) finishRecording()?.let { Toast.makeText(applicationContext, it.text, Toast.LENGTH_LONG).show() }
++    if (besidePicker == null) joinLeft()
 +    super.onStop()
 +  }
 +
    override fun onDestroy() {
      fpsHandler.removeCallbacks(fpsRunnable)
      fpsHandler.removeCallbacks(fatalRunnable)
-@@ -573,6 +1058,7 @@ class NativeCoreActivity : SDLActivity(), InputManager.InputDeviceListener {
+@@ -573,6 +1087,7 @@ class NativeCoreActivity : SDLActivity(), InputManager.InputDeviceListener {
      }
      mLayout?.addView(fps, params)
      fpsView = fps
@@ -629,7 +658,7 @@ index 93fc02f..2e00123 100644
  
      if (!BuildConfig.DEBUG) {
        return
-@@ -694,6 +1180,12 @@ class NativeCoreActivity : SDLActivity(), InputManager.InputDeviceListener {
+@@ -694,6 +1209,12 @@ class NativeCoreActivity : SDLActivity(), InputManager.InputDeviceListener {
      }
      overlay.setControllerListener(OverlayBridge())
      overlay.onMenuButtonTapped = { showMenu() }
@@ -642,7 +671,7 @@ index 93fc02f..2e00123 100644
      overlay.drawGate = overlayPacer::mayDraw
      mLayout?.addView(overlay)
      overlayPacer.attach(overlay)
-@@ -703,7 +1195,7 @@ class NativeCoreActivity : SDLActivity(), InputManager.InputDeviceListener {
+@@ -703,7 +1224,7 @@ class NativeCoreActivity : SDLActivity(), InputManager.InputDeviceListener {
  
    /**
     * All the controls while no physical gamepad is attached; with one, none,
@@ -651,7 +680,7 @@ index 93fc02f..2e00123 100644
     * or hides them whatever is attached, for the rest of the session; hidden
     * without a gamepad, the jewel stays.
     */
-@@ -712,6 +1204,17 @@ class NativeCoreActivity : SDLActivity(), InputManager.InputDeviceListener {
+@@ -712,6 +1233,17 @@ class NativeCoreActivity : SDLActivity(), InputManager.InputDeviceListener {
      val shown = controlsShown ?: !hasPad
      onScreenController?.minimal = !shown
      onScreenController?.jewelHidden = hasPad && !shown
@@ -669,7 +698,7 @@ index 93fc02f..2e00123 100644
    }
  
    private fun hasGamepad() = Controllers.connected().isNotEmpty()
-@@ -730,7 +1233,7 @@ class NativeCoreActivity : SDLActivity(), InputManager.InputDeviceListener {
+@@ -730,7 +1262,7 @@ class NativeCoreActivity : SDLActivity(), InputManager.InputDeviceListener {
    private var editorBar: View? = null
  
    /**
@@ -678,7 +707,7 @@ index 93fc02f..2e00123 100644
     * or leave the game. The game stops while it is open; Resume, a tap outside
     * it or back closes it and the game goes on (showMenuDialog).
     */
-@@ -751,8 +1254,13 @@ class NativeCoreActivity : SDLActivity(), InputManager.InputDeviceListener {
+@@ -751,8 +1283,13 @@ class NativeCoreActivity : SDLActivity(), InputManager.InputDeviceListener {
        items += getString(R.string.overlay_menu_save_state) to { saveStates.showSlots(save = true) }
        items += getString(R.string.overlay_menu_load_state) to { saveStates.showSlots(save = false) }
      }
@@ -694,7 +723,7 @@ index 93fc02f..2e00123 100644
      }
      val exit = if (launchedExternally) R.string.overlay_menu_exit_frontend else R.string.overlay_menu_exit
      items += getString(exit) to ::exitGame
-@@ -861,6 +1369,22 @@ class NativeCoreActivity : SDLActivity(), InputManager.InputDeviceListener {
+@@ -861,6 +1398,22 @@ class NativeCoreActivity : SDLActivity(), InputManager.InputDeviceListener {
     * goes with the game.
     */
    private fun exitGame() {
@@ -717,7 +746,7 @@ index 93fc02f..2e00123 100644
      if (!launchedExternally) {
        startActivity(
          Intent(this, LauncherActivity::class.java)
-@@ -914,6 +1438,7 @@ class NativeCoreActivity : SDLActivity(), InputManager.InputDeviceListener {
+@@ -914,6 +1467,7 @@ class NativeCoreActivity : SDLActivity(), InputManager.InputDeviceListener {
    private fun startRelaunch() {
      if (relaunchStarted) return
      relaunchStarted = true
@@ -725,7 +754,7 @@ index 93fc02f..2e00123 100644
      val uri = discUri?.toString() ?: intent.getStringExtra(EXTRA_DVD_URI)
      startActivity(
        Intent(this, RelaunchActivity::class.java)
-@@ -981,6 +1506,7 @@ class NativeCoreActivity : SDLActivity(), InputManager.InputDeviceListener {
+@@ -981,6 +1535,7 @@ class NativeCoreActivity : SDLActivity(), InputManager.InputDeviceListener {
  
    private fun closeEditor() {
      onScreenController?.editing = false
@@ -733,7 +762,7 @@ index 93fc02f..2e00123 100644
      editorBar?.let { mLayout?.removeView(it) }
      editorBar = null
      updateControllerVisibility()
-@@ -1129,7 +1655,15 @@ class NativeCoreActivity : SDLActivity(), InputManager.InputDeviceListener {
+@@ -1129,7 +1684,15 @@ class NativeCoreActivity : SDLActivity(), InputManager.InputDeviceListener {
      private const val PAD_LTHUMB = 0x40
      private const val PAD_RTHUMB = 0x80
  
@@ -3629,7 +3658,7 @@ index 2f1ba76..4aad0dd 100644
  }
 diff --git a/android/app/src/main/java/com/rfandango/haku_x/record/GameRecorder.kt b/android/app/src/main/java/com/rfandango/haku_x/record/GameRecorder.kt
 new file mode 100644
-index 0000000..78dc383
+index 0000000..3643d5f
 --- /dev/null
 +++ b/android/app/src/main/java/com/rfandango/haku_x/record/GameRecorder.kt
 @@ -0,0 +1,565 @@
@@ -4054,14 +4083,14 @@ index 0000000..78dc383
 +      val e = o.encoder ?: error("This phone has no video encoder an app can use.")
 +      if (RecordCore.shape() == null) error("The game hasn't drawn anything yet.")
 +      val size = size(o, e) ?: error("This phone can't record ${e.compression.title} at this resolution. Choose a lower one.")
-+      return open(context, o, Want(e, o.profile, o.fps, bits(o, e, size), false), size, o.sound, game, null)
++      return open(context, o, Want(e, o.profile, o.fps, bits(o, e, size), false), size, o.sound, game)
 +    }
 +
 +    /** The recording s goes on: from the game's next picture, once RecordCore.ready says so. */
 +    fun resume(context: Context, o: RecordOptions, s: RecordSession): GameRecorder {
 +      val e = o.encoder ?: error("This phone has no video encoder an app can use.")
 +      val size = VideoSize(s.width, s.height)
-+      return open(context, o, Want(e, o.profile, o.fps, bits(o, e, size), false), size, o.sound, s.game, null, s)
++      return open(context, o, Want(e, o.profile, o.fps, bits(o, e, size), false), size, o.sound, s.game, s)
 +    }
 +
 +    /** Streams are H.264's: every service takes it. */
@@ -4089,8 +4118,8 @@ index 0000000..78dc383
 +
 +    /** game: the file's name, null: no file. */
 +    private fun open(
-+      context: Context, o: RecordOptions, w: Want, size: VideoSize, gameSound: Boolean, game: String?, stream: ((GameRecorder) -> LiveStream)?,
-+      session: RecordSession? = null,
++      context: Context, o: RecordOptions, w: Want, size: VideoSize, gameSound: Boolean, game: String?,
++      session: RecordSession? = null, stream: ((GameRecorder) -> LiveStream)? = null,
 +    ): GameRecorder {
 +      val e = w.encoder
 +      val (video, kept) = openVideo(w, size)
@@ -6243,7 +6272,7 @@ index 0000000..0ad1f5d
 +  }
 +}
 diff --git a/hw/xbox/hle/vk/swapchain.c b/hw/xbox/hle/vk/swapchain.c
-index 398b7a0..bb42dcd 100644
+index 398b7a0..3b85512 100644
 --- a/hw/xbox/hle/vk/swapchain.c
 +++ b/hw/xbox/hle/vk/swapchain.c
 @@ -26,6 +26,12 @@
@@ -6360,7 +6389,7 @@ index 398b7a0..bb42dcd 100644
              return false;
          }
          f->ramp_stale = true;
-@@ -641,8 +684,18 @@ static void lose_window(void)
+@@ -641,8 +684,19 @@ static void lose_window(void)
      drop_window();
  }
  
@@ -6373,13 +6402,14 @@ index 398b7a0..bb42dcd 100644
 +
  bool hle_present_unchanged(struct ANativeWindow *win, uint64_t key)
  {
-+    if (rec_still(hle_now_ns())) {
++    if (rec_still(hle_now_ns()) ||
++        (g_rec.win && !g_rec.sc && !__atomic_load_n(&g_rec.failed, __ATOMIC_RELAXED))) {      /* the encoder's images to be made */
 +        return false;
 +    }
      if (!g_ps.shown || !win || win != g_ps.win || g_ps.stale || !g_ps.sc || key != g_ps.shown_key ||
          (uint32_t)ANativeWindow_getWidth(win) != g_ps.wsize.width ||
          (uint32_t)ANativeWindow_getHeight(win) != g_ps.wsize.height || hle_disp_gamma_seq() != g_ps.ramp_gen) {
-@@ -865,6 +918,371 @@ static void log_path(unsigned p, bool fxaa, uint32_t vw, uint32_t vh)
+@@ -865,6 +919,371 @@ static void log_path(unsigned p, bool fxaa, uint32_t vw, uint32_t vh)
              p == P_AREA ? "averaged down" : p == P_SGSR ? "scaled up by SGSR" : "bilinear");
  }
  
@@ -6751,7 +6781,7 @@ index 398b7a0..bb42dcd 100644
  void hle_present_end(float sx, float sy, bool fxaa, int upscale, bool average, uint64_t key)
  {
      g_ps.shown = false;
-@@ -926,23 +1344,9 @@ void hle_present_end(float sx, float sy, bool fxaa, int upscale, bool average, u
+@@ -926,23 +1345,9 @@ void hle_present_end(float sx, float sy, bool fxaa, int upscale, bool average, u
              VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT);
      rendering(cb, g_ps.view[g_ps.idx], iw, ih, true);
      if (g_ps.have) {
@@ -6776,7 +6806,7 @@ index 398b7a0..bb42dcd 100644
          quad(cb, f, 0, g_ps.pipe[p], src, pc, iw, ih);
          log_path(p, fxaa_done, (uint32_t)(vw + 0.5f), (uint32_t)(vh + 0.5f));
      }
-@@ -992,7 +1396,9 @@ void hle_present_end(float sx, float sy, bool fxaa, int upscale, bool average, u
+@@ -992,7 +1397,9 @@ void hle_present_end(float sx, float sy, bool fxaa, int upscale, bool average, u
      } else {
          hle_vk_check(r, "vkQueueSubmit2 (present)");
      }
@@ -6787,7 +6817,7 @@ index 398b7a0..bb42dcd 100644
          g_ps.using = false;
          hle_disp_use_end();
      }
-@@ -1009,6 +1415,15 @@ void hle_present_end(float sx, float sy, bool fxaa, int upscale, bool average, u
+@@ -1009,6 +1416,15 @@ void hle_present_end(float sx, float sy, bool fxaa, int upscale, bool average, u
          g_present_ns += hle_now_ns() - tp0;
          hle_vk_queue_unlock();
      }
