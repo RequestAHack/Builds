@@ -236,7 +236,11 @@ script.textContent = "(" + function () {
       sameSpeakers(head.speakers);
       sameFiles(head.files);
       shift[0] += head.now - clock();
-      if (!alike) for (const t of head.threads) beginThread(t);
+      if (!alike) {
+        const gone = nobodyWaits(head);
+        console.log("questpad: state: " + gone + " waiting lists emptied");
+        for (const t of head.threads) beginThread(t);
+      }
       console.log("questpad: state put back, " + (alike ? "the threads stayed" : "the threads begin anew, " + JSON.stringify([have, head.threads].map(l => l.map(t => [t[0], t[5], t[6]].join("/"))))));
     } finally { openGate(); }
     // Those begun anew get going while the game still stands: it must not wait for one that isn't there yet.
@@ -257,6 +261,24 @@ script.textContent = "(" + function () {
     if (!ready.length) return;
     await Promise.race([Promise.all(ready.map(w => PThread.loadWasmModuleToWorker(w))), sleep(15000).then(() => { throw new Error("The phone is busy. Try again in a moment."); })]);
     for (const w of ready) if (!PThread.unusedWorkers.includes(w)) PThread.unusedWorkers.push(w);
+  }
+  /**
+   * The state's threads were waiting as it was taken, each on the stack it had, and what they waited on
+   * (musl's pthread_cond_t) lists them. Begun anew they aren't there: whoever came next would wait behind them.
+   */
+  function nobodyWaits(head) {
+    const u32 = new Uint32Array(Module.wasmMemory.buffer), W = PAGE >> 2, stacks = head.threads.map(([ptr, high]) => [high - u32[ptr + 52 >> 2], high]);
+    const waiter = p => p % 4 === 0 && stacks.some(([a, b]) => p >= a && p < b) && u32[p + 12 >> 2] === 2 && u32[p + 8 >> 2] <= 2; // { before, after, state, barrier: 2, ... }
+    const low = Math.min(...stacks.map(x => x[0]));
+    let n = 0;
+    for (const p of head.pages) for (let i = p * W, e = Math.min(i + W, u32.length - 12); i < e; i++) {
+      const first = u32[i + 1], last = u32[i + 5];
+      if (first < low || last < low || !waiter(first) || !waiter(last) || u32[first >> 2] !== 0 || u32[last + 4 >> 2] !== 0) continue;
+      u32[i + 1] = u32[i + 5] = 0;
+      u32[i + 8] = 0; // the list's own lock
+      n++;
+    }
+    return n;
   }
   /** A thread of the state's, from its beginning on. */
   function beginThread([ptr, , , , run, arg]) {
