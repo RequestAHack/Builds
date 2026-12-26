@@ -13,6 +13,7 @@ import com.rfandango.haku_x.record.VideoJoiner
 import com.rfandango.haku_x.record.VideoCompression
 import com.rfandango.haku_x.record.VideoEncoder
 import com.rfandango.haku_x.record.VoiceTune
+import java.io.File
 
 /** Each compression and profile the emulator has: four seconds, a pause of two and a half, three more. */
 class Main : Activity() {
@@ -86,11 +87,13 @@ class Main : Activity() {
       Thread.sleep(300)
       var r = GameRecorder.start(this, o, name)
 
+      var n = 0
+
       fun play(ms: Long) = Thread.sleep(ms)
 
       fun save(): Pair<Long, RecordSession> {
         pauseGame(true)
-        return saveGame() to r.saved(name)!!
+        return saveGame() to r.saved(name, File(filesDir, "${name}_${n++}.pcm"))!!
       }
 
       fun load(s: Pair<Long, RecordSession>) {

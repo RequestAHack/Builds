@@ -55,7 +55,7 @@ index ecef0f7..6248640 100644
         (data/Updates.kt), installed by the system installer, which asks. -->
    <uses-permission android:name="android.permission.INTERNET" />
 diff --git a/android/app/src/main/java/com/rfandango/haku_x/NativeCoreActivity.kt b/android/app/src/main/java/com/rfandango/haku_x/NativeCoreActivity.kt
-index 93fc02f..57fce96 100644
+index 93fc02f..7790bbf 100644
 --- a/android/app/src/main/java/com/rfandango/haku_x/NativeCoreActivity.kt
 +++ b/android/app/src/main/java/com/rfandango/haku_x/NativeCoreActivity.kt
 @@ -1,6 +1,8 @@
@@ -331,7 +331,7 @@ index 93fc02f..57fce96 100644
 +    val at = RecordSession.sidecar(state)
 +    runCatching {
 +      val r = recorder?.takeIf { it.live == null }
-+      r?.saved(gameName())?.write(at) ?: at.delete()
++      r?.saved(gameName(), File(at.path + ".pcm"))?.write(at) ?: at.delete()
 +    }.onFailure { Log.e(TAG, "record: the savestate has no place in it: ${it.message}") }
 +  }
 +
@@ -3053,13 +3053,14 @@ index 0000000..5f05ebd
 +  }
 +}
 diff --git a/android/app/src/main/java/com/rfandango/haku_x/data/SaveStateStore.kt b/android/app/src/main/java/com/rfandango/haku_x/data/SaveStateStore.kt
-index d98f8b4..a8200fc 100644
+index d98f8b4..bc1e727 100644
 --- a/android/app/src/main/java/com/rfandango/haku_x/data/SaveStateStore.kt
 +++ b/android/app/src/main/java/com/rfandango/haku_x/data/SaveStateStore.kt
-@@ -42,6 +42,7 @@ class SaveStateStore(context: Context, gameKey: String, discUri: String? = null)
+@@ -42,6 +42,8 @@ class SaveStateStore(context: Context, gameKey: String, discUri: String? = null)
    fun delete(slot: Int) {
      state(slot).delete()
      thumb(slot).delete()
++    File(dir, "slot$slot.hxs.rec.pcm").delete()
 +    File(dir, "slot$slot.hxs.rec").delete() // where a recording was (RecordSession.sidecar)
      if (saved().isEmpty()) File(dir, "blobs").deleteRecursively()
    }
@@ -3658,10 +3659,10 @@ index 2f1ba76..4aad0dd 100644
  }
 diff --git a/android/app/src/main/java/com/rfandango/haku_x/record/GameRecorder.kt b/android/app/src/main/java/com/rfandango/haku_x/record/GameRecorder.kt
 new file mode 100644
-index 0000000..5771ef1
+index 0000000..2720f55
 --- /dev/null
 +++ b/android/app/src/main/java/com/rfandango/haku_x/record/GameRecorder.kt
-@@ -0,0 +1,566 @@
+@@ -0,0 +1,592 @@
 +package com.rfandango.haku_x.record
 +
 +import android.content.ContentValues
@@ -3682,6 +3683,7 @@ index 0000000..5771ef1
 +import java.io.File
 +import java.nio.ByteBuffer
 +import java.nio.ByteOrder
++import java.nio.ShortBuffer
 +import java.text.SimpleDateFormat
 +import java.util.Date
 +import java.util.Locale
@@ -3727,18 +3729,34 @@ index 0000000..5771ef1
 +  /** A name for this recording that its savestates have too. */
 +  private val id = session?.id ?: java.util.UUID.randomUUID().toString()
 +
-+  /** The recording up to now, for the savestate just made (the game still stopped there). */
-+  fun saved(game: String): RecordSession? = out?.let {
-+    RecordSession(id, game, size.width, size.height, session?.pieces.orEmpty() + RecordSession.Piece(it.uri, here))
++  /** The sound so far, and how much of it is from before this piece. */
++  private val tail = Tail()
++  private val lead = session?.let { Splice.lead(it.length) } ?: 0
++
++  /** The recording up to now, for the savestate just made (the game still stopped there); its sound goes into the file tail. */
++  fun saved(game: String, tail: File): RecordSession? = out?.let {
++    val at = here
++    keepSound(at, tail)
++    RecordSession(id, game, size.width, size.height, session?.pieces.orEmpty() + RecordSession.Piece(it.uri, at), tail = tail.path)
 +  }
 +
-+  /** A savestate is loaded: this piece is finished, hidden, and the recording goes on from what is left of it. */
++  private fun keepSound(at: Long, f: File) {
++    f.delete()
++    if (sound != null) tail.mark(lead + Splice.samples(at)) { s -> runCatching { Tail.write(f, s) }.onFailure { Log.w(TAG, "no lead: ${it.message}") } }
++  }
++
++  /**
++   * A savestate is loaded (state: its place in the recording), or the recording is only to go on in another piece: this
++   * one is finished, hidden. What is left to go on from.
++   */
 +  fun goBack(state: RecordSession?, game: String): RecordSession? {
 +    if (out == null || live != null) return null
 +    val end = here
++    val f = File(context.filesDir, "recording/tail.pcm")
++    keepSound(end, f)
 +    val before = session ?: RecordSession(id, game, size.width, size.height, emptyList())
-+    if (!stop(false).saved) return before.back(state, RecordSession.Piece(out.uri, 0)).let { s -> s.copy(pieces = s.pieces.filter { it.end > 0 }) }
-+    return before.back(state, RecordSession.Piece(out.uri, end))
++    val used = if (stop(false).saved) end else 0
++    return before.back(state, RecordSession.Piece(out.uri, used), f.path).let { s -> s.copy(pieces = s.pieces.filter { it.end > 0 }) }
 +  }
 +
 +  /** The end of a recording with pieces before this one: all of them, to be joined (VideoJoiner). */
@@ -3890,14 +3908,22 @@ index 0000000..5771ef1
 +    var frames = 0L
 +    var ended = false
 +    var from = 0
-+    // frames in pcm still to go, from the from-th on: first, silence to fall in with the pieces before (Splice)
-+    var have = session?.let { Splice.ahead(it.length) } ?: 0
++    var have = 0 // frames in pcm still to go, from the from-th on
++    val before = ShortBuffer.wrap(Tail.read(session?.tail?.takeIf { it.isNotEmpty() }?.let(::File), lead)) // of the piece before (Splice)
 +    var endBy = 0L
 +    while (!abandoned) {
 +      val last = stopping // before the pull: all there was goes in
 +      if (have == 0 && !ended) {
-+        have = RecordCore.sound(pcm, PCM_FRAMES, gameSound, last, if (last) stoppedAt else System.nanoTime())
 +        from = 0
++        pcm.clear()
++        if (before.hasRemaining()) {
++          have = minOf(PCM_FRAMES, before.remaining() / 2)
++          val into = pcm.asShortBuffer()
++          repeat(have * 2) { into.put(before.get()) }
++        } else {
++          have = RecordCore.sound(pcm, PCM_FRAMES, gameSound, last, if (last) stoppedAt else System.nanoTime())
++        }
++        if (have > 0) tail.put(pcm.asShortBuffer(), have)
 +      }
 +      if (have > 0 || (last && !ended)) {
 +        val i = codec.dequeueInputBuffer(10_000)
@@ -3967,6 +3993,7 @@ index 0000000..5771ef1
 +    synchronized(lock) { lock.notifyAll() }
 +    videoThread.join(500)
 +    soundThread?.join(500)
++    tail.end()
 +    live?.stop()
 +    val whole = muxer != null && synchronized(lock) {
 +      runCatching {
@@ -5317,13 +5344,16 @@ index 0000000..9addf2d
 +}
 diff --git a/android/app/src/main/java/com/rfandango/haku_x/record/RecordSession.kt b/android/app/src/main/java/com/rfandango/haku_x/record/RecordSession.kt
 new file mode 100644
-index 0000000..9a51922
+index 0000000..0e30033
 --- /dev/null
 +++ b/android/app/src/main/java/com/rfandango/haku_x/record/RecordSession.kt
-@@ -0,0 +1,105 @@
+@@ -0,0 +1,177 @@
 +package com.rfandango.haku_x.record
 +
 +import java.io.File
++import java.nio.ByteBuffer
++import java.nio.ByteOrder
++import java.nio.ShortBuffer
 +
 +/**
 + * A recording the game's savestates go back in: the pieces it is made of, in
@@ -5339,6 +5369,8 @@ index 0000000..9a51922
 +  val id: String, val game: String, val width: Int, val height: Int, val pieces: List<Piece>,
 +  /** Every piece ever made for it, those cut out too: deleted at the end. */
 +  val files: List<String> = pieces.map { it.uri },
++  /** The file with the sound just before where it goes on from (Tail). */
++  val tail: String = "",
 +) {
 +  /** uri: its video; end: how much of it is used, in µs. */
 +  data class Piece(val uri: String, val end: Long)
@@ -5346,10 +5378,10 @@ index 0000000..9a51922
 +  val length: Long get() = pieces.sumOf { it.end }
 +
 +  /** Loading a state now, the piece just made being current: what is kept. saved: the state's sidecar. */
-+  fun back(saved: RecordSession?, current: Piece): RecordSession {
++  fun back(saved: RecordSession?, current: Piece, tail: String = ""): RecordSession {
 +    val all = (files + current.uri).distinct()
-+    return if (saved != null && saved.id == id) copy(pieces = saved.pieces.filter { it.end > 0 }, files = all)
-+    else copy(pieces = pieces + current, files = all) // a state from before it, or of something else: a cut, nothing lost
++    return if (saved != null && saved.id == id) copy(pieces = saved.pieces.filter { it.end > 0 }, files = all, tail = saved.tail)
++    else copy(pieces = pieces + current, files = all, tail = tail) // a state from before it, or of something else: a cut, nothing lost
 +  }
 +
 +  fun write(f: File) {
@@ -5358,6 +5390,7 @@ index 0000000..9a51922
 +      append("hakuX recording 1\n$id\n${game.replace('\n', ' ')}\n$width $height\n")
 +      for (p in pieces) append("piece ${p.end} ${p.uri}\n")
 +      for (u in files) append("file $u\n")
++      append("tail $tail\n")
 +    })
 +    if (!tmp.renameTo(f)) error("the recording's list can't be written")
 +  }
@@ -5371,25 +5404,38 @@ index 0000000..9a51922
 +        val t = p.split(' ', limit = 3)
 +        t.getOrNull(1)?.toLongOrNull()?.let { Piece(t.getOrElse(2) { "" }, it) }
 +      }
-+      return RecordSession(l[1], l[2], w, h, pieces, l.drop(4).filter { it.startsWith("file ") }.map { it.drop(5) })
++      return RecordSession(l[1], l[2], w, h, pieces, l.drop(4).filter { it.startsWith("file ") }.map { it.drop(5) },
++        l.drop(4).firstOrNull { it.startsWith("tail ") }?.drop(5).orEmpty())
 +    }
 +
 +    fun sidecar(state: File) = File(state.path + ".rec")
 +  }
 +}
 +
-+/** What of the pieces' samples goes into the whole, and when (µs): the same for each track's samples in turn. */
++/**
++ * What of the pieces' samples goes into the whole, and when (µs).
++ *
++ * The sound: an encoder needs some of it to begin with, and gives it back
++ * late, so each piece after the first is encoded from a while before it
++ * begins (lead: the sound the recording had there, Tail), with its frames
++ * where those of the whole before it are. Where one takes over from the
++ * other, a frame before the piece begins, both hold the same sound.
++ */
 +class Splice {
 +  private var base = 0L
-+  private var grid = 0L           // where the piece's sound begins: on the whole's frames of sound
 +  private var end = Long.MAX_VALUE
-+  private var soundTo = 0L        // the whole's sound reaches to here
++  private var first = true
++  private var from = 0L           // the piece's sound's time 0 in the whole
 +  private var pictureAt = -1L
++  private var soundAt = -1L
 +
 +  /** The next piece, used up to end; the last one: all of it. */
 +  fun piece(end: Long, last: Boolean) {
-+    if (this.end != Long.MAX_VALUE) base += this.end
-+    grid = base - ahead(base) * 1_000_000 / 48_000
++    if (this.end != Long.MAX_VALUE) {
++      base += this.end
++      first = false
++    }
++    from = if (first) 0 else micros(samples(base) - lead(base))
 +    this.end = if (last) Long.MAX_VALUE else end
 +  }
 +
@@ -5399,31 +5445,84 @@ index 0000000..9a51922
 +    return maxOf(base + t, pictureAt + 1).also { pictureAt = it }
 +  }
 +
-+  /**
-+   * The same for a frame of sound. An encoder's sound comes late by what it
-+   * needs to begin (DELAY): the last of a piece's is in the frames after its
-+   * end, and the next piece's first ones hold nothing yet. So a piece's sound
-+   * goes on that far, and the next one's begins after it.
-+   */
++  /** The same for a frame of sound. */
 +  fun sound(t: Long): Long? {
-+    if (end != Long.MAX_VALUE && t >= end + DELAY) return null
-+    val at = grid + t
-+    if (at < soundTo - FRAME / 2) return null
-+    return maxOf(at, soundTo).also { soundTo = it + FRAME }
++    val at = from + t
++    if (!first && at < takeOver(base) - HALF) return null
++    if (end != Long.MAX_VALUE && at >= takeOver(base + end) - HALF) return null
++    return maxOf(at, soundAt + 1).also { soundAt = it }
 +  }
 +
 +  /** Nothing more of the piece at t is wanted. */
-+  fun over(t: Long) = end != Long.MAX_VALUE && t >= end + DELAY
++  fun over(t: Long) = end != Long.MAX_VALUE && t >= end + micros(lead(base).toLong())
 +
 +  companion object {
-+    /**
-+     * A piece that begins at base (µs) in the whole: so many samples of silence go before its sound, so that its
-+     * frames fall in with those before it, to the sample.
-+     */
-+    fun ahead(base: Long): Int = (Math.round(base * 0.048) % 1024).toInt()
++    private const val FRAME = 1024
++    private const val HALF = FRAME / 2 * 1_000_000L / 48_000
++    /** The most a lead can be. */
++    const val LEAD = 6 * FRAME
 +
-+    private const val FRAME = 1024 * 1_000_000L / 48_000
-+    private const val DELAY = 2 * FRAME
++    fun samples(us: Long): Long = Math.round(us * 0.048)
++    private fun micros(samples: Long) = samples * 1_000_000 / 48_000
++    /** So many samples from before it go into the encoder ahead of a piece that begins at base (µs) in the whole. */
++    fun lead(base: Long): Int = (samples(base) % FRAME).toInt() + 5 * FRAME
++    private fun takeOver(base: Long) = micros(samples(base) / FRAME * FRAME - FRAME)
++  }
++}
++
++/** The recording's latest sound (stereo), and what it was up to certain moments: written for the piece that begins there. */
++class Tail {
++  private class Mark(val at: Long, val done: (ShortArray) -> Unit)
++
++  private val ring = ShortArray(KEEP * 2)
++  private var count = 0L
++  private val marks = mutableListOf<Mark>()
++
++  /** The sound up to its at-th frame, LEAD of them, once it has come to there. */
++  @Synchronized
++  fun mark(at: Long, done: (ShortArray) -> Unit) {
++    marks += Mark(at, done)
++    look(false)
++  }
++
++  @Synchronized
++  fun put(pcm: ShortBuffer, frames: Int) {
++    for (i in 0 until frames * 2) ring[((count * 2 + i) % ring.size).toInt()] = pcm.get()
++    count += frames
++    look(false)
++  }
++
++  /** No more comes: the marks still open get what there is. */
++  @Synchronized
++  fun end() = look(true)
++
++  private fun look(all: Boolean) {
++    for (m in marks.filter { all || it.at <= count }) {
++      marks -= m
++      val to = minOf(m.at, count)
++      m.done(ShortArray(Splice.LEAD * 2) { i ->
++        val n = to * 2 - Splice.LEAD * 2 + i
++        if (n < 0 || n < count * 2 - ring.size) 0 else ring[(n % ring.size).toInt()]
++      })
++    }
++  }
++
++  companion object {
++    private const val KEEP = 48_000
++
++    fun write(f: File, sound: ShortArray) {
++      val b = ByteBuffer.allocate(sound.size * 2).order(ByteOrder.LITTLE_ENDIAN)
++      b.asShortBuffer().put(sound)
++      f.parentFile?.mkdirs()
++      f.writeBytes(b.array())
++    }
++
++    /** The last frames of it; silence, where there is no such file. */
++    fun read(f: File?, frames: Int): ShortArray {
++      val b = f?.let { runCatching { it.readBytes() }.getOrNull() } ?: ByteArray(0)
++      val s = ShortArray(b.size / 2).also { ByteBuffer.wrap(b).order(ByteOrder.LITTLE_ENDIAN).asShortBuffer().get(it) }
++      return ShortArray(frames * 2) { i -> s.getOrElse(s.size - frames * 2 + i) { 0 } }
++    }
 +  }
 +}
 diff --git a/android/app/src/main/java/com/rfandango/haku_x/record/Rtmp.kt b/android/app/src/main/java/com/rfandango/haku_x/record/Rtmp.kt
@@ -6223,10 +6322,10 @@ index 0000000..0021892
 +}
 diff --git a/android/app/src/test/java/com/rfandango/haku_x/record/SessionTest.kt b/android/app/src/test/java/com/rfandango/haku_x/record/SessionTest.kt
 new file mode 100644
-index 0000000..cbb9bd0
+index 0000000..5f67183
 --- /dev/null
 +++ b/android/app/src/test/java/com/rfandango/haku_x/record/SessionTest.kt
-@@ -0,0 +1,53 @@
+@@ -0,0 +1,85 @@
 +package com.rfandango.haku_x.record
 +
 +import com.rfandango.haku_x.record.RecordSession.Piece
@@ -6262,22 +6361,54 @@ index 0000000..cbb9bd0
 +    f.delete()
 +  }
 +
-+  /** Two pieces of a steady 60 pictures a second and their sound: the whole is steady too. */
++  /** Pieces of a steady 60 pictures a second and their sound: the whole is steady too, and its sound where it was. */
 +  @Test fun splice() {
-+    val frame = 1024 * 1_000_000L / 48_000
++    fun us(samples: Long) = samples * 1_000_000 / 48_000
 +    val x = Splice()
 +    val pictures = mutableListOf<Long>()
 +    val sound = mutableListOf<Long>()
-+    x.piece(5_000_000, false)
-+    for (i in 0 until 500) x.picture(i * 16_667L)?.let { pictures += it }
-+    for (i in 0 until 400) x.sound(i * 1024 * 1_000_000L / 48_000)?.let { sound += it }
-+    x.piece(3_000_000, true)
-+    for (i in 0 until 180) x.picture(5_000 + i * 16_667L)?.let { pictures += it }
-+    for (i in 0 until 140) x.sound(i * 1024 * 1_000_000L / 48_000)?.let { sound += it }
-+    assertEquals(300 + 180, pictures.size)
-+    assertTrue(pictures.zipWithNext().all { (a, b) -> b - a in 4_000..22_000 })
-+    assertTrue(sound.zipWithNext().all { (a, b) -> b - a in frame..frame + 1 })
-+    assertTrue(sound.last() < 8_000_000)
++    var base = 0L
++    for ((end, last) in listOf(5_000_000L to false, 1_234_567L to false, 700_001L to false, 3_000_000L to true)) {
++      x.piece(end, last)
++      val lead = if (base == 0L) 0 else Splice.lead(base)
++      assertTrue(lead <= Splice.LEAD)
++      for (i in 0..(end + 50_000) / 16_667) x.picture(5_000 + i * 16_667L)?.let { pictures += it }
++      for (i in 0..(Splice.samples(end) + lead + 3000) / 1024) {
++        val at = x.sound(us(i * 1024)) ?: continue
++        // a frame's sound is the recording's at that time
++        assertTrue(Math.abs(at - (base + us(i * 1024 - lead))) <= 25)
++        sound += at
++      }
++      base += end
++    }
++    assertTrue(pictures.zipWithNext().all { (a, b) -> b - a in 1..33_334 })
++    assertEquals((base * 60 / 1_000_000).toInt(), pictures.size, 6)
++    sound.forEachIndexed { i, at -> assertTrue("$i: $at", Math.abs(at - us(i * 1024L)) <= 1) }
++  }
++
++  private fun assertEquals(a: Int, b: Int, by: Int) = assertTrue("$a, $b", Math.abs(a - b) <= by)
++
++  @Test fun tail() {
++    val t = Tail()
++    val got = mutableListOf<ShortArray>()
++    fun put(from: Int, n: Int) = t.put(java.nio.ShortBuffer.wrap(ShortArray(n * 2) { ((from + it / 2) % 30_000).toShort() }), n)
++    t.mark(1000) { got += it }
++    put(0, 4096)
++    assertEquals(999, got[0].last().toInt())
++    assertEquals(0, got[0][0].toInt()) // from before it began
++    for (i in 1 until 20) put(i * 4096, 4096)
++    t.mark(70_000) { got += it }      // a little while ago
++    t.mark(90_000) { got += it }      // not there yet, nor ever
++    assertEquals(2, got.size)
++    assertEquals(69_999 % 30_000, got[1].last().toInt())
++    assertEquals((70_000 - Splice.LEAD) % 30_000, got[1][0].toInt())
++    t.end()
++    assertEquals(81_919 % 30_000, got[2].last().toInt())
++    val f = File.createTempFile("tail", "")
++    Tail.write(f, got[1])
++    assertEquals(got[1].takeLast(200), Tail.read(f, 100).toList())
++    assertEquals(0, Tail.read(null, 100).sum())
++    f.delete()
 +  }
 +}
 diff --git a/hw/xbox/hle/vk/swapchain.c b/hw/xbox/hle/vk/swapchain.c

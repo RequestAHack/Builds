@@ -77,7 +77,10 @@ for n, f in sorted(files.items()):
             if apart[0] > 0.05 or apart[1] > 0.011:
                 bad.append(f'{n}: the pause shows')
         if n not in ('mute',) and not n.startswith('voice'):
-            line += f"; hum not steady at {hum(pcm)}"
+            h = hum(pcm)
+            line += f"; hum not steady at {h}"
+            if n.startswith('rewind') and any(gone > 0.45 for _, gone, _ in h):
+                bad.append(f'{n}: its sound has a hole')
         if n == 'mute':
             if beep:
                 bad.append('mute: not silent')
