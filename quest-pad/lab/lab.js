@@ -1,6 +1,6 @@
 const { firefox } = require("playwright"), fs = require("fs");
 const src = fs.readFileSync("../quest-pad/app/src/main/assets/ext/bridge.js", "utf8");
-const page_fn = src.slice(src.indexOf('script.textContent = "(" + ') + 27, src.indexOf(' + ")();";'));
+const page_fn = src.slice(src.indexOf('script.textContent = "(" + ') + 27, src.lastIndexOf(' + ")();";'));
 exports.open = async (url, quest) => {
   const b = await firefox.launch({ headless: false, firefoxUserPrefs: { "webgl.force-enabled": true, "media.autoplay.default": 0, "media.autoplay.blocking_policy": 0 } });
   const c = await b.newContext({ viewport: { width: 640, height: 520 }, serviceWorkers: "block" });
