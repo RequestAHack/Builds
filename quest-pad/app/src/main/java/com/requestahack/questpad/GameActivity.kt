@@ -191,7 +191,12 @@ class GameActivity : Activity(), OnScreenController.ControllerListener {
     view.setSession(s)
     val name = quest
     val url = SITE + if (name != null) "?open=/questpad/" + Uri.encode(name) else if (online != null) "?open=$online" else ""
-    val anew = if (i.getBooleanExtra("new", false) && url.contains("?open=")) "&new=1" else ""
+    val anew = when {
+      !url.contains("?open=") -> ""
+      i.getBooleanExtra("new", false) -> "&new=1"
+      getSharedPreferences("saves", MODE_PRIVATE).getInt(touchKey(), 0) > 1 -> "&list=1"
+      else -> ""
+    }
     saveCount = 0
     val title = name ?: online ?: "web"
     cheatMenu = CheatMenu(cheats, title.removeSuffix(".qst"), ::pickFile)

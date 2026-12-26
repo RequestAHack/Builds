@@ -762,14 +762,14 @@ script.textContent = "(" + function () {
   // ---- the game's own saves: the engine shows all quests' in one list. Here each quest has its
   // own: the others' files wait in a folder beside it, and come back when their quest is opened.
   // The address says how: "open" is the engine's own word (it goes on from the quest's one save, or begins
-  // a new one); with "new" its saves are kept out of sight, so a new one is begun; with "list" they are all shown.
+  // a new one); with "new" its saves are kept out of sight, so a new one is begun; with "list" the engine
+  // isn't told of the quest, and shows them all.
   const way = new URLSearchParams(location.search);
-  let showList = false;
   window.zcTestBeforeMain = () => { // the site waits for this right before it starts the engine
     const a = Module.arguments, drop = (w, n) => { const i = a.indexOf(w); if (i >= 0) a.splice(i, n); };
     drop("-new", 2); // the site passes on what it doesn't know
     drop("-list", 2);
-    if (showList) drop("-web-open", 2);
+    if (way.has("list")) drop("-web-open", 2);
   };
   const SAVES = "/local/saves", WAITING = "/local/questpad-saves";
   const questOf = path => (/\/questpad\/.+\.qst/i.exec(path) || [])[0] // a file of the player's
@@ -843,8 +843,12 @@ script.textContent = "(" + function () {
       const say = () => { const n = own(); if (n !== said) tell({ t: "saves", count: said = n }); };
       say();
       plainInterval(() => { try { say(); } catch { /* one is being written */ } }, 5000);
-      // With several the engine would begin a new one; not told of the quest, it shows the list instead.
-      showList = !way.has("new") && (said > 1 || way.has("list"));
+      // With several the engine would begin a new one. The app asks for the list when it knows of them;
+      // it doesn't the first time after an update, and by now the engine has been told: start over.
+      if (said > 1 && way.has("open") && !way.has("new") && !way.has("list")) {
+        location.replace(location.href + "&list=1");
+        await new Promise(() => {});
+      }
     }
     console.log("questpad: saves of " + (mine || "all quests") + ": " + all.length + ", put aside " + (here.length - stay.length) + ", brought back " + back);
   }
