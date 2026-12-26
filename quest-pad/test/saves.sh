@@ -41,8 +41,8 @@ sv() { adb logcat -d -s QuestPad:I | grep 'saves of this' | tail -1 | sed 's/^/C
 adb shell am force-stop $PKG; adb shell am start -W -n $PKG/.MainActivity; sleep 4; find_tap "Islands of Zelda"; sleep 2; find_tap "Continue"; sleep 30; sv; adb shell am force-stop $PKG; adb shell am start -W -n $PKG/.MainActivity; sleep 4; find_tap "Islands of Zelda"; sleep 2; shot ask; find_tap "New game"; sleep 40; shot name-page; start; sv; shot second-game
 adb shell am force-stop $PKG; adb shell am start -W -n $PKG/.MainActivity; sleep 4; find_tap "Islands of Zelda"; sleep 2; shot ask-2; find_tap "Choose from"; sleep 45; shot press; adb logcat -d | grep -E "questpad:|QuestPad|Gecko.*(rror|OOM|kill)|lowmemory|am_kill|ANR" | grep -v "key " | tail -30 | cut -c1-220; pad START; sleep 3; shot choose; sv
 pad START; sleep 8; shot chosen
-menu "Saved Games"; shot saves-menu; find_tap "New game"; sleep 2; find_tap "(NEW GAME|New Game)(?=\")"; sleep 40; shot third; start; sv; shot third-game
-menu "Saved Games"; find_tap "Choose a saved"; sleep 2; find_tap "(CHOOSE|Choose)(?=\")"; sleep 40; pad START; sleep 3; shot list-of-three; sv
+menu "Saved Games"; shot saves-menu; find_tap "New game"; sleep 2; find_tap "(?:NEW GAME|New Game)(?=\")"; sleep 40; shot third; start; sv; shot third-game
+menu "Saved Games"; find_tap "Choose a saved"; sleep 2; find_tap "(?:CHOOSE|Choose)(?=\")"; sleep 40; pad START; sleep 3; shot list-of-three; sv
 for q in 1 2 3 4; do adb shell am force-stop $PKG; adb shell am start -W -n $PKG/.MainActivity; sleep 4; find_tap "Islands of Zelda"; sleep 2; find_tap "Choose from"; sleep 25; pad START; sleep 3; shot list-$q; done
 menu "Load State"; find_tap "Slot 2"; sleep 5; states; shot state; walk -34 0 900; sleep 1; shot state-walks
 adb logcat -d | grep -E "state put back|Assertion|Aborted" | cut -c1-200 | tail
