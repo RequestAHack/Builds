@@ -24,7 +24,7 @@ files = {re.sub(r' \d{4}-.*', '', os.path.basename(f)): f for f in glob.glob(fol
 print('recorded:', names)
 if 'FAILED' in log or 'DONE' not in log or 'none: saved false' not in log:
     bad.append('the run itself')
-if len(names) < 7 or set(names) - set(files):
+if len(names) < 9 or set(names) - set(files):
     bad.append(f'videos missing: {set(names) - set(files)}')
 for n, f in sorted(files.items()):
     info = json.loads(out('ffprobe', '-v', 'error', '-count_frames', '-show_streams', '-show_format', '-of', 'json', f))

@@ -22,7 +22,7 @@ index c3867ea..b48132b 100644
  
  Xbox Live through Insignia, and game fixes.
 diff --git a/android/app/build.gradle.kts b/android/app/build.gradle.kts
-index 6d3022c..33ef0db 100644
+index 6d3022c..e8a7148 100644
 --- a/android/app/build.gradle.kts
 +++ b/android/app/build.gradle.kts
 @@ -74,7 +74,10 @@ android {
@@ -32,7 +32,7 @@ index 6d3022c..33ef0db 100644
 -      resValue("string", "app_name", "hakuX")
 +      // an unofficial build: beside hakuX's own app, not in its place
 +      applicationIdSuffix = ".cheats"
-+      versionNameSuffix = "-cheats6"
++      versionNameSuffix = "-cheats7"
 +      resValue("string", "app_name", "hakuX Cheats")
        isMinifyEnabled = true
        proguardFiles(
@@ -3100,7 +3100,7 @@ index 2f1ba76..5ec1505 100644
  }
 diff --git a/android/app/src/main/java/com/rfandango/haku_x/record/GameRecorder.kt b/android/app/src/main/java/com/rfandango/haku_x/record/GameRecorder.kt
 new file mode 100644
-index 0000000..8609728
+index 0000000..8672011
 --- /dev/null
 +++ b/android/app/src/main/java/com/rfandango/haku_x/record/GameRecorder.kt
 @@ -0,0 +1,445 @@
@@ -3261,7 +3261,7 @@ index 0000000..8609728
 +      } else if (now - checkSpace > 3000) {
 +        checkSpace = now
 +        if (out.free() < SPACE_KEPT) trouble = trouble ?: "The phone is almost out of space."
-+        if (RecordCore.stats()[2] != 0) trouble = trouble ?: "This phone's encoder didn't take the game's picture."
++        if (RecordCore.stats()[2] != 0) trouble = trouble ?: "This phone's encoder didn't take the game's picture (${RecordCore.why()})."
 +      }
 +    }
 +  }
@@ -3648,10 +3648,10 @@ index 0000000..8a634f8
 +}
 diff --git a/android/app/src/main/java/com/rfandango/haku_x/record/RecordCore.kt b/android/app/src/main/java/com/rfandango/haku_x/record/RecordCore.kt
 new file mode 100644
-index 0000000..17524e8
+index 0000000..c76301c
 --- /dev/null
 +++ b/android/app/src/main/java/com/rfandango/haku_x/record/RecordCore.kt
-@@ -0,0 +1,40 @@
+@@ -0,0 +1,43 @@
 +package com.rfandango.haku_x.record
 +
 +import android.view.Surface
@@ -3688,6 +3688,9 @@ index 0000000..17524e8
 +
 +  /** {frames drawn, frames left out, 1: the picture failed}. */
 +  @JvmStatic external fun stats(): IntArray
++
++  /** Why the picture failed, null: it hasn't. */
++  @JvmStatic external fun why(): String?
 +
 +  /** {the game's picture's width, its height, the shape it is shown in}, null before the first. */
 +  @JvmStatic external fun shape(): FloatArray?
@@ -4132,7 +4135,7 @@ index 0000000..0021892
 +  }
 +}
 diff --git a/hw/xbox/hle/vk/swapchain.c b/hw/xbox/hle/vk/swapchain.c
-index 398b7a0..c8e2c25 100644
+index 398b7a0..8f3a479 100644
 --- a/hw/xbox/hle/vk/swapchain.c
 +++ b/hw/xbox/hle/vk/swapchain.c
 @@ -26,6 +26,12 @@
@@ -4148,7 +4151,7 @@ index 398b7a0..c8e2c25 100644
   */
  #include "hw/xbox/hle/base.h"
  #include "hw/xbox/hle/hle.h"
-@@ -37,6 +43,8 @@
+@@ -37,10 +43,13 @@
  #include "hw/xbox/hle/vk/swapchain.h"
  
  #include <android/native_window.h>
@@ -4157,7 +4160,12 @@ index 398b7a0..c8e2c25 100644
  
  #define T (g_ps.t)
  #define PS_FRAMES 3             /* the presenter's submits in flight */
-@@ -49,7 +57,9 @@ typedef struct PsFrame {
+ #define PS_IMAGES 8             /* swapchain images at most */
++#define REC_IMAGES 64           /* the encoder's: as many as it asks for (Snapdragon 8 Elite's over 8) */
+ #define PS_RAMP 1024            /* a frame's share of the ramp buffer (768 used) */
+ 
+ enum { P_BILINEAR, P_AREA, P_SGSR, P_FXAA, P_COUNT };
+@@ -49,7 +58,9 @@ typedef struct PsFrame {
      VkCommandPool pool;
      VkCommandBuffer cb;
      VkSemaphore acquired;       /* its swapchain image is ready */
@@ -4168,7 +4176,7 @@ index 398b7a0..c8e2c25 100644
      uint64_t value;             /* its last submit's on the timeline */
      bool ramp_stale;            /* its share of the ramp buffer is behind */
  } PsFrame;
-@@ -104,6 +114,32 @@ static struct {
+@@ -104,6 +115,33 @@ static struct {
      uint64_t shown_key;
  } g_ps;
  
@@ -4190,9 +4198,10 @@ index 398b7a0..c8e2c25 100644
 +    VkFormat pipe_fmt;
 +    VkPipeline pipe[P_FXAA];
 +    uint32_t nimg;
-+    VkImage img[PS_IMAGES];
-+    VkImageView view[PS_IMAGES];
-+    VkSemaphore drawn[PS_IMAGES];
++    VkImage img[REC_IMAGES];
++    VkImageView view[REC_IMAGES];
++    VkSemaphore drawn[REC_IMAGES];
++    char why[160];              /* under mu: what failed, for the player to pass on */
 +    float sx, sy;               /* the frame's half size in it */
 +    uint64_t serial;            /* the last frame drawn or left out */
 +    int64_t due_ns, last_ns;    /* the next frame's time, the last one's */
@@ -4201,7 +4210,7 @@ index 398b7a0..c8e2c25 100644
  /* ---- shaders ---- */
  
  /* rect: x0, y0, x1, y1 in the window's clip space; rot: that space turned
-@@ -395,10 +431,10 @@ static bool init(void)
+@@ -395,10 +433,10 @@ static bool init(void)
      VkPipelineLayoutCreateInfo lci = {
          .sType = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO, .setLayoutCount = 1,
          .pSetLayouts = &g_ps.dsl, .pushConstantRangeCount = 1, .pPushConstantRanges = &pcr };
@@ -4215,7 +4224,7 @@ index 398b7a0..c8e2c25 100644
          .poolSizeCount = 2, .pPoolSizes = ps };
      VkBufferCreateInfo bci = { .sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO, .size = PS_FRAMES * PS_RAMP,
                                 .usage = VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT };
-@@ -427,19 +463,21 @@ static bool init(void)
+@@ -427,19 +465,21 @@ static bool init(void)
                                          .flags = VK_COMMAND_POOL_CREATE_TRANSIENT_BIT,
                                          .queueFamilyIndex = g_hvk.qfam };
          VkSemaphoreCreateInfo si = { .sType = VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO };
@@ -4240,7 +4249,7 @@ index 398b7a0..c8e2c25 100644
              return false;
          }
          f->ramp_stale = true;
-@@ -865,6 +903,344 @@ static void log_path(unsigned p, bool fxaa, uint32_t vw, uint32_t vh)
+@@ -865,6 +905,355 @@ static void log_path(unsigned p, bool fxaa, uint32_t vw, uint32_t vh)
              p == P_AREA ? "averaged down" : p == P_SGSR ? "scaled up by SGSR" : "bilinear");
  }
  
@@ -4283,6 +4292,7 @@ index 398b7a0..c8e2c25 100644
 +        __atomic_store_n(&g_rec.left_out, 0, __ATOMIC_RELAXED);
 +        __atomic_store_n(&g_rec.failed, false, __ATOMIC_RELAXED);
 +        __atomic_store_n(&g_rec.out_ns, 0, __ATOMIC_RELAXED);
++        g_rec.why[0] = 0;
 +    }
 +    const unsigned asked = ++g_rec.asked;
 +    struct timespec until;
@@ -4303,6 +4313,13 @@ index 398b7a0..c8e2c25 100644
 +    *drawn = __atomic_load_n(&g_rec.drawn_n, __ATOMIC_RELAXED);
 +    *left_out = __atomic_load_n(&g_rec.left_out, __ATOMIC_RELAXED);
 +    *failed = __atomic_load_n(&g_rec.failed, __ATOMIC_RELAXED);
++}
++
++void hle_record_why(char *out, unsigned size)
++{
++    pthread_mutex_lock(&g_rec.mu);
++    snprintf(out, size, "%s", g_rec.why);
++    pthread_mutex_unlock(&g_rec.mu);
 +}
 +
 +void hle_record_encoded(int64_t ns)
@@ -4337,6 +4354,9 @@ index 398b7a0..c8e2c25 100644
 +static void rec_fail(const char *what, int r)
 +{
 +    hle_log("hakuX-hle-back", "record: %s: %d; the recording's picture ends", what, r);
++    pthread_mutex_lock(&g_rec.mu);
++    snprintf(g_rec.why, sizeof(g_rec.why), "%s: %d", what, r);
++    pthread_mutex_unlock(&g_rec.mu);
 +    __atomic_store_n(&g_rec.failed, true, __ATOMIC_RELAXED);
 +    rec_drop();
 +}
@@ -4388,7 +4408,7 @@ index 398b7a0..c8e2c25 100644
 +                                                 : caps.currentTransform;
 +    VkSwapchainCreateInfoKHR ci = {
 +        .sType = VK_STRUCTURE_TYPE_SWAPCHAIN_CREATE_INFO_KHR, .surface = g_rec.surf,
-+        .minImageCount = MIN(n, (uint32_t)PS_IMAGES), .imageFormat = fmt.format, .imageColorSpace = fmt.colorSpace,
++        .minImageCount = n, .imageFormat = fmt.format, .imageColorSpace = fmt.colorSpace,
 +        .imageExtent = { w, h }, .imageArrayLayers = 1, .imageUsage = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT,
 +        .imageSharingMode = VK_SHARING_MODE_EXCLUSIVE, .preTransform = tf, .compositeAlpha = ca,
 +        .presentMode = VK_PRESENT_MODE_FIFO_KHR, .clipped = VK_TRUE };
@@ -4400,7 +4420,7 @@ index 398b7a0..c8e2c25 100644
 +    }
 +    uint32_t ni = 0;
 +    T.vkGetSwapchainImagesKHR(g_hvk.dev, g_rec.sc, &ni, NULL);
-+    if (!ni || ni > PS_IMAGES) {
++    if (!ni || ni > REC_IMAGES) {
 +        rec_fail("too many images for the encoder", (int)ni);
 +        return false;
 +    }
@@ -4585,7 +4605,7 @@ index 398b7a0..c8e2c25 100644
  void hle_present_end(float sx, float sy, bool fxaa, int upscale, bool average, uint64_t key)
  {
      g_ps.shown = false;
-@@ -926,23 +1302,9 @@ void hle_present_end(float sx, float sy, bool fxaa, int upscale, bool average, u
+@@ -926,23 +1315,9 @@ void hle_present_end(float sx, float sy, bool fxaa, int upscale, bool average, u
              VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT);
      rendering(cb, g_ps.view[g_ps.idx], iw, ih, true);
      if (g_ps.have) {
@@ -4610,7 +4630,7 @@ index 398b7a0..c8e2c25 100644
          quad(cb, f, 0, g_ps.pipe[p], src, pc, iw, ih);
          log_path(p, fxaa_done, (uint32_t)(vw + 0.5f), (uint32_t)(vh + 0.5f));
      }
-@@ -992,7 +1354,9 @@ void hle_present_end(float sx, float sy, bool fxaa, int upscale, bool average, u
+@@ -992,7 +1367,9 @@ void hle_present_end(float sx, float sy, bool fxaa, int upscale, bool average, u
      } else {
          hle_vk_check(r, "vkQueueSubmit2 (present)");
      }
@@ -4621,7 +4641,7 @@ index 398b7a0..c8e2c25 100644
          g_ps.using = false;
          hle_disp_use_end();
      }
-@@ -1009,6 +1373,15 @@ void hle_present_end(float sx, float sy, bool fxaa, int upscale, bool average, u
+@@ -1009,6 +1386,15 @@ void hle_present_end(float sx, float sy, bool fxaa, int upscale, bool average, u
          g_present_ns += hle_now_ns() - tp0;
          hle_vk_queue_unlock();
      }
@@ -4638,10 +4658,10 @@ index 398b7a0..c8e2c25 100644
          g_ps.shown = true;
          g_ps.shown_key = key;
 diff --git a/hw/xbox/hle/vk/swapchain.h b/hw/xbox/hle/vk/swapchain.h
-index c1c1c94..0adec53 100644
+index c1c1c94..9e29c42 100644
 --- a/hw/xbox/hle/vk/swapchain.h
 +++ b/hw/xbox/hle/vk/swapchain.h
-@@ -37,4 +37,22 @@ bool hle_present_frame(uint32_t *w, uint32_t *h);
+@@ -37,4 +37,24 @@ bool hle_present_frame(uint32_t *w, uint32_t *h);
   * key: what hle_present_unchanged compares next. */
  void hle_present_end(float sx, float sy, bool fxaa, int upscale, bool average, uint64_t key);
  
@@ -4653,6 +4673,8 @@ index c1c1c94..0adec53 100644
 +/* Frames drawn, and left out because the encoder was behind; failed: the
 + * surface can't be drawn to (any more). Any thread. */
 +void hle_record_stats(unsigned *drawn, unsigned *left_out, bool *failed);
++/* What failed, in words (empty: nothing has). Any thread. */
++void hle_record_why(char *out, unsigned size);
 +/* The encoder is done with the frame presented at ns (CLOCK_MONOTONIC). */
 +void hle_record_encoded(int64_t ns);
 +/* The window's thread, at each refresh, before the calls above: what
@@ -5152,10 +5174,10 @@ index dfd48bd..0773175 100644
      hle_present_end(sx, sy, fxaa, upscale, g_dbg.average, key);
 diff --git a/native/app/record_jni.c b/native/app/record_jni.c
 new file mode 100644
-index 0000000..7bb066b
+index 0000000..4c53a83
 --- /dev/null
 +++ b/native/app/record_jni.c
-@@ -0,0 +1,109 @@
+@@ -0,0 +1,117 @@
 +/*
 + * hakuX native core, app front end — recording the game to a video
 + * (com.rfandango.haku_x.record.RecordCore): the encoder's surface to the
@@ -5248,6 +5270,14 @@ index 0000000..7bb066b
 +        (*env)->SetIntArrayRegion(env, a, 0, 3, v);
 +    }
 +    return a;
++}
++
++/* What failed, or null. */
++FN(jstring, why)(JNIEnv *env, jclass cls)
++{
++    char s[160];
++    hle_record_why(s, sizeof(s));
++    return s[0] ? (*env)->NewStringUTF(env, s) : NULL;
 +}
 +
 +/* {the game's picture's width, height, its shape shown (width / height)}, or null: none yet */

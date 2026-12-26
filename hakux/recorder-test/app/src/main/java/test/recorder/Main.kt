@@ -11,6 +11,7 @@ import com.rfandango.haku_x.record.VideoEncoder
 /** Each compression and profile the emulator has: four seconds, a pause of two and a half, three more. */
 class Main : Activity() {
   private external fun pauseGame(on: Boolean)
+  private external fun useVulkan(on: Boolean)
 
   override fun onCreate(b: Bundle?) {
     super.onCreate(b)
@@ -33,6 +34,12 @@ class Main : Activity() {
     val h264 = VideoEncoder.all.first { it.compression == VideoCompression.H264 }
     one("menu_720_60", fromMenu = true, stopPaused = true, o.apply { encoder = h264; profile = null; height = 720; fps = 60; megabits = 5 })
     one("mute", fromMenu = false, stopPaused = false, o.apply { height = 480; fps = 30; sound = false })
+    o.sound = true
+    useVulkan(true) // as hakuX draws
+    one("vulkan", fromMenu = false, stopPaused = false, o)
+    one("vulkan_720_60", fromMenu = true, stopPaused = true, o.apply { height = 720; fps = 60 })
+    useVulkan(false)
+    o.apply { height = 480; fps = 30; sound = false }
     // the microphone alone, whose beeps are 3 kHz
     one("voice", fromMenu = false, stopPaused = false, o.apply { voice = true; voiceVolume = 100 })
     o.voice = false
