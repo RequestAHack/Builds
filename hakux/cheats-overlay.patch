@@ -1,8 +1,8 @@
 diff --git a/CHANGELOG.md b/CHANGELOG.md
-index c3867ea..b48132b 100644
+index c3867ea..222c20f 100644
 --- a/CHANGELOG.md
 +++ b/CHANGELOG.md
-@@ -1,5 +1,18 @@
+@@ -1,5 +1,19 @@
  # Changelog
  
 +## v1.3.0-cheats (unofficial build)
@@ -14,7 +14,8 @@ index c3867ea..b48132b 100644
 +- **duke-custom** — a third overlay preset, the Duke with a player's own arrangement
 +- **Controls** — every preset's layout saved to a file, and loaded from one
 +- **Memory editor** — the console's memory in hexadecimal, changed in place
-+- **Record video** — the game's own picture and sound as an MP4, without the on-screen controls and the menus: H.264, H.265 or AV1, its profile, the resolution, frame rate and bitrate; from the in-game menu, or the overlay's record button; and the player's voice over it, from the microphone, turned on and off by the overlay's button
++- **Record video** — the game's own picture and sound as an MP4, without the on-screen controls and the menus: H.264, H.265 or AV1, its profile, the resolution, frame rate and bitrate; from the in-game menu, or the overlay's record button; and the player's voice over it, from the microphone, turned on and off by the overlay's button, let in only while they speak or always
++- **Go live** — the game to Twitch, Kick or any RTMP(S) server, without the controls and menus: the resolution, frame rate and bitrate, the player's voice, a coarser picture while the network is slow, a lost connection made again, a test mode for Twitch, and a video of it on the phone if wanted
 +- **On-screen overlay** — the retropad-fast-forward preset, after RetroArch's, beside the Duke's; menu → On-Screen Overlay
 +- **Fast-forward** — the overlay's button (tap or hold), 1.5x to 4x
 +
@@ -22,7 +23,7 @@ index c3867ea..b48132b 100644
  
  Xbox Live through Insignia, and game fixes.
 diff --git a/android/app/build.gradle.kts b/android/app/build.gradle.kts
-index 6d3022c..e8a7148 100644
+index 6d3022c..f95dd17 100644
 --- a/android/app/build.gradle.kts
 +++ b/android/app/build.gradle.kts
 @@ -74,7 +74,10 @@ android {
@@ -32,7 +33,7 @@ index 6d3022c..e8a7148 100644
 -      resValue("string", "app_name", "hakuX")
 +      // an unofficial build: beside hakuX's own app, not in its place
 +      applicationIdSuffix = ".cheats"
-+      versionNameSuffix = "-cheats7"
++      versionNameSuffix = "-cheats8"
 +      resValue("string", "app_name", "hakuX Cheats")
        isMinifyEnabled = true
        proguardFiles(
@@ -52,7 +53,7 @@ index ecef0f7..6248640 100644
         (data/Updates.kt), installed by the system installer, which asks. -->
    <uses-permission android:name="android.permission.INTERNET" />
 diff --git a/android/app/src/main/java/com/rfandango/haku_x/NativeCoreActivity.kt b/android/app/src/main/java/com/rfandango/haku_x/NativeCoreActivity.kt
-index 93fc02f..8184288 100644
+index 93fc02f..42c7003 100644
 --- a/android/app/src/main/java/com/rfandango/haku_x/NativeCoreActivity.kt
 +++ b/android/app/src/main/java/com/rfandango/haku_x/NativeCoreActivity.kt
 @@ -1,6 +1,8 @@
@@ -77,20 +78,24 @@ index 93fc02f..8184288 100644
  import com.rfandango.haku_x.data.AppPrefs
  import com.rfandango.haku_x.data.CheatInfo
  import com.rfandango.haku_x.data.Controllers
-@@ -47,6 +55,12 @@ import com.rfandango.haku_x.data.XboxDisc
+@@ -47,6 +55,16 @@ import com.rfandango.haku_x.data.XboxDisc
  import com.rfandango.haku_x.data.hdd.Dashboard
  import com.rfandango.haku_x.input.PadRouter
  import com.rfandango.haku_x.overlay.OverlayEditorBar
 +import com.rfandango.haku_x.overlay.OverlayPreset
 +import com.rfandango.haku_x.overlay.OverlayStore
 +import com.rfandango.haku_x.record.GameRecorder
++import com.rfandango.haku_x.record.LiveMenu
++import com.rfandango.haku_x.record.LiveOptions
++import com.rfandango.haku_x.record.LiveStream
 +import com.rfandango.haku_x.record.Microphone
 +import com.rfandango.haku_x.record.RecordMenu
 +import com.rfandango.haku_x.record.RecordOptions
++import com.rfandango.haku_x.record.VoiceRows
  import com.rfandango.haku_x.ui.theme.AppTheme
  import java.io.File
  import java.util.TimeZone
-@@ -200,6 +214,7 @@ class NativeCoreActivity : SDLActivity(), InputManager.InputDeviceListener {
+@@ -200,6 +218,7 @@ class NativeCoreActivity : SDLActivity(), InputManager.InputDeviceListener {
    private fun restartGame() {
      if (relaunchStarted) return
      relaunchStarted = true
@@ -98,7 +103,7 @@ index 93fc02f..8184288 100644
      RelaunchActivity.heldFrame(this).delete()
      startActivity(
        Intent(this, RelaunchActivity::class.java)
-@@ -285,6 +300,8 @@ class NativeCoreActivity : SDLActivity(), InputManager.InputDeviceListener {
+@@ -285,6 +304,8 @@ class NativeCoreActivity : SDLActivity(), InputManager.InputDeviceListener {
      /* The game's mods (their files and XBE patches) and cheats (mods/):
       * the manifest the core reads as the disc opens. */
      modsArg()?.let { args += it }
@@ -107,7 +112,7 @@ index 93fc02f..8184288 100644
      /* The players with a controller plugged in at boot: player 1 and those a
       * connected controller plays as (later ones: syncPads). */
      plugged = Controllers.load(this).padMask(Controllers.connected())
-@@ -363,6 +380,271 @@ class NativeCoreActivity : SDLActivity(), InputManager.InputDeviceListener {
+@@ -363,6 +384,333 @@ class NativeCoreActivity : SDLActivity(), InputManager.InputDeviceListener {
      return b.show()
    }
  
@@ -221,7 +226,7 @@ index 93fc02f..8184288 100644
 +    }
 +  }
 +
-+  /** The recording that runs (record/GameRecorder.kt); it is set and cleared on the UI thread. */
++  /** The recording or the live stream that runs (record/GameRecorder.kt); it is set and cleared on the UI thread. */
 +  private var recorder: GameRecorder? = null
 +  private var outOfSight = false
 +  /** The one being finished. */
@@ -231,7 +236,58 @@ index 93fc02f..8184288 100644
 +  private val recordOptions by lazy { RecordOptions(this) }
 +  private val recordMenu by lazy {
 +    RecordMenu(recordOptions, { recorder }, start = { m -> startRecording { m.dismiss() } }, stop = { m -> stopRecording { m.dismiss() } },
-+      voice = ::voiceOn, setVoice = ::setVoice)
++      voiceRows)
++  }
++  private val voiceRows by lazy { VoiceRows(recordOptions, ::voiceOn, ::setVoice) }
++  private val liveOptions by lazy { LiveOptions(this) }
++  private val liveMenu by lazy {
++    LiveMenu(liveOptions, { recorder }, start = { m -> goLive { m.dismiss() } }, stop = { m -> stopRecording { m.dismiss() } }, voiceRows)
++  }
++  /** The stream's state the player was last told. */
++  private var liveTold = LiveStream.State.CONNECTING
++
++  private fun showLiveMenu() = showRetroMenu(liveMenu::root)
++
++  /** The overlay's button: asks before it goes on the air, and before it leaves it. */
++  private fun toggleLive() {
++    if (menuDialogs > 0 || recorderBusy) return
++    val r = recorder
++    if (r != null && r.live == null || r == null && (liveOptions.key.isEmpty() || liveOptions.server.isEmpty())) {
++      showLiveMenu()
++      return
++    }
++    val b = AlertDialog.Builder(this).setNegativeButton(android.R.string.cancel, null)
++    val where = liveOptions.service.title
++    if (r != null) {
++      b.setMessage("End the stream?").setPositiveButton("End Stream") { _, _ -> stopRecording() }
++    } else {
++      val mic = if (voiceOn()) "Your microphone is on." else "Your microphone is off."
++      b.setMessage(if (liveOptions.test) "Start a test stream on $where? Nobody sees it. $mic" else "Go live on $where? $mic")
++        .setPositiveButton(if (liveOptions.test) "Start Test" else "Go Live") { _, _ -> goLive() }
++    }
++    showMenuDialog(b)
++  }
++
++  private fun goLive(done: () -> Unit = {}) {
++    val agent = "hakuX/" + packageManager.getPackageInfo(packageName, 0).versionName
++    liveTold = LiveStream.State.CONNECTING
++    startRecorder(done, { GameRecorder.goLive(this, liveOptions, recordOptions, gameName(), agent) }) { "Connecting to ${liveOptions.service.title}…" }
++  }
++
++  /** What became of the stream since: said once. */
++  private fun tellLive(live: LiveStream) {
++    val now = live.state
++    if (now == liveTold) return
++    when (now) {
++      LiveStream.State.LIVE -> when {
++        liveTold == LiveStream.State.AGAIN -> "Back on the air."
++        liveOptions.test -> "The test stream runs."
++        else -> "You're live on ${liveOptions.service.title}."
++      }
++      LiveStream.State.AGAIN -> "The connection was lost. Trying again…"
++      else -> null
++    }?.let { Toast.makeText(this, it, Toast.LENGTH_SHORT).show() }
++    liveTold = now
 +  }
 +
 +  private fun showRecordMenu() = showRetroMenu(recordMenu::root)
@@ -239,27 +295,36 @@ index 93fc02f..8184288 100644
 +  /** The overlay's button: starts one as last set, or ends the one that runs; the game goes on. */
 +  private fun toggleRecording() {
 +    if (menuDialogs > 0) return
-+    if (recorder == null) startRecording() else stopRecording()
++    when {
++      recorder == null -> startRecording()
++      recorder?.live != null -> Toast.makeText(this, "A live stream runs. Go Live can save it as a video too.", Toast.LENGTH_SHORT).show()
++      else -> stopRecording()
++    }
 +  }
 +
 +  private fun startRecording(done: () -> Unit = {}) {
++    val game = gameName()
++    startRecorder(done, { GameRecorder.start(this, recordOptions, game) }) { "Recording at ${it.size}." }
++  }
++
++  private fun startRecorder(done: () -> Unit, start: () -> GameRecorder, said: (GameRecorder) -> String) {
 +    if (recorderBusy || recorder != null) return
 +    recorderBusy = true
-+    val game = gameName()
 +    Thread {
-+      val r = runCatching { GameRecorder.start(this, recordOptions, game) }
++      val r = runCatching(start)
 +      runOnUiThread {
 +        recorderBusy = false
 +        r.onSuccess {
 +          recorder = it
-+          onScreenController?.recording = true
++          onScreenController?.recording = it.live == null
++          onScreenController?.streaming = it.live != null
 +          fpsHandler.postDelayed(recordRunnable, RECORD_POLL_MS)
-+          Toast.makeText(this, "Recording at ${it.size}.", Toast.LENGTH_SHORT).show()
++          Toast.makeText(this, said(it), Toast.LENGTH_SHORT).show()
 +          done()
 +          if (outOfSight) finishRecording()
 +        }.onFailure {
 +          Log.e(TAG, "record: ${it.message}", it)
-+          Toast.makeText(this, it.message ?: "The recording didn't start.", Toast.LENGTH_LONG).show()
++          Toast.makeText(this, it.message ?: "It didn't start.", Toast.LENGTH_LONG).show()
 +        }
 +      }
 +    }.start()
@@ -315,6 +380,7 @@ index 93fc02f..8184288 100644
 +
 +  private fun recordOver() {
 +    onScreenController?.recording = false
++    onScreenController?.streaming = false
 +    fpsHandler.removeCallbacks(recordRunnable)
 +  }
 +
@@ -336,6 +402,7 @@ index 93fc02f..8184288 100644
 +        setVoice(false)
 +        Toast.makeText(this@NativeCoreActivity, it, Toast.LENGTH_LONG).show()
 +      }
++      r.live?.let(::tellLive)
 +      if (r.trouble != null) stopRecording() else fpsHandler.postDelayed(this, RECORD_POLL_MS)
 +    }
 +  }
@@ -379,7 +446,7 @@ index 93fc02f..8184288 100644
    /** Savestates (push-buffer mode): the menu's Save state and Load state. */
    private val saveStates by lazy {
      SaveStates(
-@@ -409,6 +691,7 @@ class NativeCoreActivity : SDLActivity(), InputManager.InputDeviceListener {
+@@ -409,6 +757,7 @@ class NativeCoreActivity : SDLActivity(), InputManager.InputDeviceListener {
    fun restartInto(path: String) {
      if (relaunchStarted) return
      relaunchStarted = true
@@ -387,7 +454,7 @@ index 93fc02f..8184288 100644
      Log.i(TAG, "savestate: starting the core again into $path")
      val uri = discUri?.toString() ?: intent.getStringExtra(EXTRA_DVD_URI)
      startActivity(
-@@ -430,6 +713,7 @@ class NativeCoreActivity : SDLActivity(), InputManager.InputDeviceListener {
+@@ -430,6 +779,7 @@ class NativeCoreActivity : SDLActivity(), InputManager.InputDeviceListener {
    override fun onResume() {
      super.onResume()
      activityPaused = false
@@ -395,7 +462,7 @@ index 93fc02f..8184288 100644
      syncPause() /* where it stopped (onPause), unless the menu is open */
      hideSystemBars()
      val prefs = getSharedPreferences("x1box_prefs", Context.MODE_PRIVATE)
-@@ -489,6 +773,13 @@ class NativeCoreActivity : SDLActivity(), InputManager.InputDeviceListener {
+@@ -489,6 +839,13 @@ class NativeCoreActivity : SDLActivity(), InputManager.InputDeviceListener {
      super.onPause()
    }
  
@@ -409,7 +476,7 @@ index 93fc02f..8184288 100644
    override fun onDestroy() {
      fpsHandler.removeCallbacks(fpsRunnable)
      fpsHandler.removeCallbacks(fatalRunnable)
-@@ -573,6 +864,7 @@ class NativeCoreActivity : SDLActivity(), InputManager.InputDeviceListener {
+@@ -573,6 +930,7 @@ class NativeCoreActivity : SDLActivity(), InputManager.InputDeviceListener {
      }
      mLayout?.addView(fps, params)
      fpsView = fps
@@ -417,19 +484,20 @@ index 93fc02f..8184288 100644
  
      if (!BuildConfig.DEBUG) {
        return
-@@ -694,6 +986,11 @@ class NativeCoreActivity : SDLActivity(), InputManager.InputDeviceListener {
+@@ -694,6 +1052,12 @@ class NativeCoreActivity : SDLActivity(), InputManager.InputDeviceListener {
      }
      overlay.setControllerListener(OverlayBridge())
      overlay.onMenuButtonTapped = { showMenu() }
 +    overlay.onFastForward = ::setFastForward
 +    overlay.onCheatsButton = ::resumeCheatMenu
 +    overlay.onRecordButton = ::toggleRecording
++    overlay.onLiveButton = ::toggleLive
 +    overlay.onMicButton = { setVoice(!voiceOn()) { Toast.makeText(this, if (voiceOn()) "Microphone on." else "Microphone off.", Toast.LENGTH_SHORT).show() } }
 +    overlay.micOn = voiceOn()
      overlay.drawGate = overlayPacer::mayDraw
      mLayout?.addView(overlay)
      overlayPacer.attach(overlay)
-@@ -712,6 +1009,17 @@ class NativeCoreActivity : SDLActivity(), InputManager.InputDeviceListener {
+@@ -712,6 +1076,17 @@ class NativeCoreActivity : SDLActivity(), InputManager.InputDeviceListener {
      val shown = controlsShown ?: !hasPad
      onScreenController?.minimal = !shown
      onScreenController?.jewelHidden = hasPad && !shown
@@ -441,26 +509,29 @@ index 93fc02f..8184288 100644
 +    val overlay = onScreenController ?: return
 +    val beside = !overlay.minimal && overlay.preset == OverlayPreset.RETROPAD
 +    val height = minOf(resources.displayMetrics.heightPixels, resources.displayMetrics.widthPixels)
-+    val x = if (beside) height * 0.48f else 0f
++    val x = if (beside) height * 0.6f else 0f
 +    fpsView?.translationX = x
 +    hitchView?.translationX = x
    }
  
    private fun hasGamepad() = Controllers.connected().isNotEmpty()
-@@ -751,9 +1059,9 @@ class NativeCoreActivity : SDLActivity(), InputManager.InputDeviceListener {
+@@ -751,8 +1126,13 @@ class NativeCoreActivity : SDLActivity(), InputManager.InputDeviceListener {
        items += getString(R.string.overlay_menu_save_state) to { saveStates.showSlots(save = true) }
        items += getString(R.string.overlay_menu_load_state) to { saveStates.showSlots(save = false) }
      }
 -    if (runCheats.isNotEmpty()) {
 -      items += getString(R.string.overlay_menu_cheats) to ::showCheats
--    }
 +    items += getString(R.string.overlay_menu_cheats) to ::showCheatMenu
 +    items += getString(R.string.overlay_menu_overlay) to ::showOverlayMenu
-+    items += getString(if (recorder == null) R.string.overlay_menu_record else R.string.overlay_menu_recording) to ::showRecordMenu
++    if (recorder?.live == null) {
++      items += getString(if (recorder == null) R.string.overlay_menu_record else R.string.overlay_menu_recording) to ::showRecordMenu
++    }
++    if (recorder == null || recorder?.live != null) {
++      items += getString(if (recorder == null) R.string.overlay_menu_live else R.string.overlay_menu_living) to ::showLiveMenu
+     }
      val exit = if (launchedExternally) R.string.overlay_menu_exit_frontend else R.string.overlay_menu_exit
      items += getString(exit) to ::exitGame
-     showMenuDialog(
-@@ -861,6 +1169,7 @@ class NativeCoreActivity : SDLActivity(), InputManager.InputDeviceListener {
+@@ -861,6 +1241,7 @@ class NativeCoreActivity : SDLActivity(), InputManager.InputDeviceListener {
     * goes with the game.
     */
    private fun exitGame() {
@@ -468,7 +539,7 @@ index 93fc02f..8184288 100644
      if (!launchedExternally) {
        startActivity(
          Intent(this, LauncherActivity::class.java)
-@@ -914,6 +1223,7 @@ class NativeCoreActivity : SDLActivity(), InputManager.InputDeviceListener {
+@@ -914,6 +1295,7 @@ class NativeCoreActivity : SDLActivity(), InputManager.InputDeviceListener {
    private fun startRelaunch() {
      if (relaunchStarted) return
      relaunchStarted = true
@@ -476,7 +547,7 @@ index 93fc02f..8184288 100644
      val uri = discUri?.toString() ?: intent.getStringExtra(EXTRA_DVD_URI)
      startActivity(
        Intent(this, RelaunchActivity::class.java)
-@@ -981,6 +1291,7 @@ class NativeCoreActivity : SDLActivity(), InputManager.InputDeviceListener {
+@@ -981,6 +1363,7 @@ class NativeCoreActivity : SDLActivity(), InputManager.InputDeviceListener {
  
    private fun closeEditor() {
      onScreenController?.editing = false
@@ -484,7 +555,7 @@ index 93fc02f..8184288 100644
      editorBar?.let { mLayout?.removeView(it) }
      editorBar = null
      updateControllerVisibility()
-@@ -1129,7 +1440,12 @@ class NativeCoreActivity : SDLActivity(), InputManager.InputDeviceListener {
+@@ -1129,7 +1512,12 @@ class NativeCoreActivity : SDLActivity(), InputManager.InputDeviceListener {
      private const val PAD_LTHUMB = 0x40
      private const val PAD_RTHUMB = 0x80
  
@@ -498,7 +569,7 @@ index 93fc02f..8184288 100644
      private const val LINES_RETRY_MS = 50L
      private const val STATE_POLL_MS = 500L
 diff --git a/android/app/src/main/java/com/rfandango/haku_x/OnScreenController.kt b/android/app/src/main/java/com/rfandango/haku_x/OnScreenController.kt
-index c017abd..5be5b68 100644
+index c017abd..eef0a02 100644
 --- a/android/app/src/main/java/com/rfandango/haku_x/OnScreenController.kt
 +++ b/android/app/src/main/java/com/rfandango/haku_x/OnScreenController.kt
 @@ -20,6 +20,7 @@ import com.rfandango.haku_x.overlay.ControlKind
@@ -509,7 +580,7 @@ index c017abd..5be5b68 100644
  import com.rfandango.haku_x.overlay.OverlayStore
  import kotlin.math.abs
  import kotlin.math.atan2
-@@ -64,6 +65,38 @@ class OnScreenController @JvmOverloads constructor(
+@@ -64,6 +65,48 @@ class OnScreenController @JvmOverloads constructor(
  
    /** The jewel was tapped, or the swipe up from the lower screen. */
    var onMenuButtonTapped: (() -> Unit)? = null
@@ -537,6 +608,16 @@ index c017abd..5be5b68 100644
 +        invalidate()
 +      }
 +    }
++  /** The live button was tapped. */
++  var onLiveButton: (() -> Unit)? = null
++  /** On the air: its button shows it. */
++  var streaming = false
++    set(value) {
++      if (field != value) {
++        field = value
++        invalidate()
++      }
++    }
 +  /** Fast-forward is on: its button is lit. */
 +  var fastForward = false
 +    set(value) {
@@ -548,7 +629,7 @@ index c017abd..5be5b68 100644
    /** Editing: the selected control changed (null: none). */
    var onSelectionChanged: ((ControlId?) -> Unit)? = null
    /** Editing: a size, visibility or the opacity changed. */
-@@ -109,7 +142,50 @@ class OnScreenController @JvmOverloads constructor(
+@@ -109,7 +152,50 @@ class OnScreenController @JvmOverloads constructor(
      }
  
    /** Not drawn and not touchable while playing. */
@@ -600,7 +681,7 @@ index c017abd..5be5b68 100644
  
    private val touchSlop = ViewConfiguration.get(context).scaledTouchSlop.toFloat()
    private val swipeUp = SwipeUpGestureRecognizer(
-@@ -129,6 +205,7 @@ class OnScreenController @JvmOverloads constructor(
+@@ -129,6 +215,7 @@ class OnScreenController @JvmOverloads constructor(
      set(value) {
        if (field == value) return
        field = value
@@ -608,7 +689,7 @@ index c017abd..5be5b68 100644
        resetAllInputs()
        select(null)
        invalidate()
-@@ -170,7 +247,7 @@ class OnScreenController @JvmOverloads constructor(
+@@ -170,7 +257,7 @@ class OnScreenController @JvmOverloads constructor(
          s.radius *= sy
        }
      }
@@ -617,7 +698,7 @@ index c017abd..5be5b68 100644
    }
  
    // =========================================================== drawing
-@@ -239,6 +316,10 @@ class OnScreenController @JvmOverloads constructor(
+@@ -239,6 +326,11 @@ class OnScreenController @JvmOverloads constructor(
      }
      ControlKind.DPAD -> Look(s.cx, s.cy, s.radius, dpadBits != 0, 0f, 0f, dpadBits)
      ControlKind.MENU -> Look(s.cx, s.cy, s.radius, menuPressed, 0f, 0f, 0)
@@ -625,10 +706,11 @@ index c017abd..5be5b68 100644
 +    ControlKind.HIDE -> Look(s.cx, s.cy, s.radius, tucked, 0f, 0f, 0)
 +    ControlKind.RECORD -> Look(s.cx, s.cy, s.radius, recording, 0f, 0f, 0)
 +    ControlKind.MIC -> Look(s.cx, s.cy, s.radius, micOn, 0f, 0f, 0)
++    ControlKind.LIVE -> Look(s.cx, s.cy, s.radius, streaming, 0f, 0f, 0)
      else -> Look(s.cx, s.cy, s.radius, s.id in held, 0f, 0f, 0)
    }
  
-@@ -275,14 +356,19 @@ class OnScreenController @JvmOverloads constructor(
+@@ -275,14 +367,20 @@ class OnScreenController @JvmOverloads constructor(
    }
  
    private fun drawControl(canvas: Canvas, s: ControlSpec) {
@@ -648,11 +730,12 @@ index c017abd..5be5b68 100644
 +      ControlKind.HIDE -> painter.draw(canvas, s, tucked, preset = p)
 +      ControlKind.RECORD -> painter.draw(canvas, s, recording, preset = p)
 +      ControlKind.MIC -> painter.draw(canvas, s, micOn, preset = p)
++      ControlKind.LIVE -> painter.draw(canvas, s, streaming, preset = p)
 +      else -> painter.draw(canvas, s, s.id in held, preset = p)
      }
    }
  
-@@ -446,10 +532,57 @@ class OnScreenController @JvmOverloads constructor(
+@@ -446,10 +544,58 @@ class OnScreenController @JvmOverloads constructor(
          dpadPointer = pointer
          moveDpad(x, y)
        }
@@ -666,6 +749,7 @@ index c017abd..5be5b68 100644
 +      ControlKind.CHEATS -> post { onCheatsButton?.invoke() }
 +      ControlKind.RECORD -> post { onRecordButton?.invoke() }
 +      ControlKind.MIC -> post { onMicButton?.invoke() }
++      ControlKind.LIVE -> post { onLiveButton?.invoke() }
 +      ControlKind.FACE -> pressFaces(pointer, facesAt(x, y).ifEmpty { listOf(id) })
        else -> if (id !in held) press(id, pointer)
      }
@@ -710,7 +794,7 @@ index c017abd..5be5b68 100644
    private fun move(x: Float, y: Float, pointer: Int) {
      val l = layout ?: return
      if (pointer == menuPointer) {
-@@ -468,6 +601,16 @@ class OnScreenController @JvmOverloads constructor(
+@@ -468,6 +614,16 @@ class OnScreenController @JvmOverloads constructor(
        return
      }
      val id = held.entries.firstOrNull { it.value == pointer }?.key ?: return
@@ -727,17 +811,16 @@ index c017abd..5be5b68 100644
      val s = l[id]
      if (hypot(x - s.cx, y - s.cy) <= s.radius * ControlPainter.reach(id.kind)) {
        return
-@@ -476,7 +619,8 @@ class OnScreenController @JvmOverloads constructor(
+@@ -476,6 +632,8 @@ class OnScreenController @JvmOverloads constructor(
      release(id)
      val next = hit(x, y) ?: return
      if (next.kind != ControlKind.STICK && next.kind != ControlKind.DPAD && next.kind != ControlKind.MENU &&
--      next !in held
 +      next.kind != ControlKind.FAST && next.kind != ControlKind.HIDE && next.kind != ControlKind.CHEATS &&
-+      next.kind != ControlKind.RECORD && next.kind != ControlKind.MIC && next !in held
++      next.kind != ControlKind.RECORD && next.kind != ControlKind.MIC && next.kind != ControlKind.LIVE &&
+       next !in held
      ) {
        press(next, pointer)
-     }
-@@ -499,6 +643,7 @@ class OnScreenController @JvmOverloads constructor(
+@@ -499,6 +657,7 @@ class OnScreenController @JvmOverloads constructor(
        dpadPointer = -1
        setDpad(0)
      }
@@ -745,7 +828,7 @@ index c017abd..5be5b68 100644
      held.entries.filter { it.value == pointer }.map { it.key }.forEach(::release)
    }
  
-@@ -511,6 +656,7 @@ class OnScreenController @JvmOverloads constructor(
+@@ -511,6 +670,7 @@ class OnScreenController @JvmOverloads constructor(
      }
      dpadPointer = -1
      setDpad(0)
@@ -753,7 +836,7 @@ index c017abd..5be5b68 100644
      held.keys.toList().forEach(::release)
    }
  
-@@ -799,7 +945,7 @@ class OnScreenController @JvmOverloads constructor(
+@@ -799,7 +959,7 @@ class OnScreenController @JvmOverloads constructor(
    /** The default layout (kept once saved). */
    fun resetLayout() {
      if (width == 0 || height == 0) return
@@ -762,7 +845,7 @@ index c017abd..5be5b68 100644
      select(null)
      onLayoutChanged?.invoke()
      invalidate()
-@@ -816,6 +962,12 @@ class OnScreenController @JvmOverloads constructor(
+@@ -816,6 +976,12 @@ class OnScreenController @JvmOverloads constructor(
  
    private companion object {
      const val STICK_DEAD_ZONE = 0.15f
@@ -2532,7 +2615,7 @@ index 0000000..5f05ebd
 +  }
 +}
 diff --git a/android/app/src/main/java/com/rfandango/haku_x/overlay/ControlPainter.kt b/android/app/src/main/java/com/rfandango/haku_x/overlay/ControlPainter.kt
-index 3e1a224..cf0c193 100644
+index 3e1a224..85f5a1e 100644
 --- a/android/app/src/main/java/com/rfandango/haku_x/overlay/ControlPainter.kt
 +++ b/android/app/src/main/java/com/rfandango/haku_x/overlay/ControlPainter.kt
 @@ -24,6 +24,7 @@ class ControlPainter {
@@ -2563,7 +2646,7 @@ index 3e1a224..cf0c193 100644
        ControlKind.TRIGGER -> trigger(c, s, pressed)
        ControlKind.CLICK -> click(c, s, pressed)
        ControlKind.MENU -> menu(c, s, pressed)
-+      ControlKind.FAST, ControlKind.HIDE, ControlKind.CHEATS, ControlKind.RECORD, ControlKind.MIC -> {}
++      ControlKind.FAST, ControlKind.HIDE, ControlKind.CHEATS, ControlKind.RECORD, ControlKind.MIC, ControlKind.LIVE -> {}
      }
    }
  
@@ -2572,7 +2655,7 @@ index 3e1a224..cf0c193 100644
  
    companion object {
 +    /** Not on the console's controller: drawn flat in every preset. */
-+    private val FLAT_KINDS = setOf(ControlKind.FAST, ControlKind.HIDE, ControlKind.CHEATS, ControlKind.RECORD, ControlKind.MIC)
++    private val FLAT_KINDS = setOf(ControlKind.FAST, ControlKind.HIDE, ControlKind.CHEATS, ControlKind.RECORD, ControlKind.MIC, ControlKind.LIVE)
      /** The tint inside the sticks' and the D-pad's outer circle (alpha). */
      private const val WELL_FILL = 45
  
@@ -2580,16 +2663,16 @@ index 3e1a224..cf0c193 100644
        ControlKind.TRIGGER -> 1.3f
        ControlKind.CLICK -> 1.3f
        ControlKind.MENU -> 1.2f
-+      ControlKind.FAST, ControlKind.HIDE, ControlKind.CHEATS, ControlKind.RECORD, ControlKind.MIC -> 1.3f
++      ControlKind.FAST, ControlKind.HIDE, ControlKind.CHEATS, ControlKind.RECORD, ControlKind.MIC, ControlKind.LIVE -> 1.3f
      }
    }
  }
 diff --git a/android/app/src/main/java/com/rfandango/haku_x/overlay/FlatPainter.kt b/android/app/src/main/java/com/rfandango/haku_x/overlay/FlatPainter.kt
 new file mode 100644
-index 0000000..1982687
+index 0000000..1e2a53d
 --- /dev/null
 +++ b/android/app/src/main/java/com/rfandango/haku_x/overlay/FlatPainter.kt
-@@ -0,0 +1,228 @@
+@@ -0,0 +1,238 @@
 +package com.rfandango.haku_x.overlay
 +
 +import android.graphics.Canvas
@@ -2675,6 +2758,16 @@ index 0000000..1982687
 +        c.drawLine(s.cx, s.cy + r * 0.3f, s.cx, s.cy + r * 0.54f, p)
 +        c.drawLine(s.cx - r * 0.2f, s.cy + r * 0.54f, s.cx + r * 0.2f, s.cy + r * 0.54f, p)
 +        if (!pressed) c.drawLine(s.cx - r * 0.48f, s.cy - r * 0.48f, s.cx + r * 0.48f, s.cy + r * 0.48f, p)
++      }
++      ControlKind.LIVE -> {
++        // the word; on the air, on red
++        disc(c, s.cx, s.cy, r, false)
++        if (pressed) {
++          p.style = Paint.Style.FILL
++          p.color = RED
++          c.drawCircle(s.cx, s.cy, r * 0.9f, p)
++        }
++        word(c, "LIVE", s.cx, s.cy, r * 0.6f, Color.WHITE)
 +      }
 +      ControlKind.HIDE -> {
 +        disc(c, s.cx, s.cy, r, false)
@@ -2850,7 +2943,7 @@ index 4564a48..e3834ad 100644
      // Size and opacity: the selected control's, or with none selected all of them.
      val scale = controller.scalePercent()
 diff --git a/android/app/src/main/java/com/rfandango/haku_x/overlay/OverlayLayout.kt b/android/app/src/main/java/com/rfandango/haku_x/overlay/OverlayLayout.kt
-index 2f1ba76..5ec1505 100644
+index 2f1ba76..4aad0dd 100644
 --- a/android/app/src/main/java/com/rfandango/haku_x/overlay/OverlayLayout.kt
 +++ b/android/app/src/main/java/com/rfandango/haku_x/overlay/OverlayLayout.kt
 @@ -5,7 +5,19 @@ import org.json.JSONObject
@@ -2858,7 +2951,7 @@ index 2f1ba76..5ec1505 100644
  
  /** How a control is drawn and how it takes touches. */
 -enum class ControlKind { FACE, GEM, PILL, STICK, DPAD, TRIGGER, CLICK, MENU }
-+enum class ControlKind { FACE, GEM, PILL, STICK, DPAD, TRIGGER, CLICK, MENU, FAST, HIDE, CHEATS, RECORD, MIC }
++enum class ControlKind { FACE, GEM, PILL, STICK, DPAD, TRIGGER, CLICK, MENU, FAST, HIDE, CHEATS, RECORD, MIC, LIVE }
 +
 +/**
 + * The overlay's looks and arrangements, each with a layout of its own:
@@ -2874,7 +2967,7 @@ index 2f1ba76..5ec1505 100644
  
  /** The on-screen controller's controls, laid out like the original Xbox controller (the "Duke"). */
  enum class ControlId(val kind: ControlKind, val label: String, val title: String) {
-@@ -25,6 +37,15 @@ enum class ControlId(val kind: ControlKind, val label: String, val title: String
+@@ -25,6 +37,17 @@ enum class ControlId(val kind: ControlKind, val label: String, val title: String
    RIGHT_STICK_CLICK(ControlKind.CLICK, "RS", "Right stick click"),
    DPAD(ControlKind.DPAD, "", "D-pad"),
    MENU(ControlKind.MENU, "", "Menu"),
@@ -2887,10 +2980,12 @@ index 2f1ba76..5ec1505 100644
 +  RECORD(ControlKind.RECORD, "", "Record video"),
 +  /** The player's voice in the recording, or not. */
 +  MIC(ControlKind.MIC, "", "Microphone"),
++  /** Goes live, and ends the stream (record/LiveStream.kt): asked first. */
++  LIVE(ControlKind.LIVE, "", "Go live"),
  }
  
  /**
-@@ -42,10 +63,10 @@ class ControlSpec(
+@@ -42,10 +65,10 @@ class ControlSpec(
    fun copy() = ControlSpec(id, cx, cy, radius, visible, opacity)
  }
  
@@ -2904,7 +2999,7 @@ index 2f1ba76..5ec1505 100644
  }
  
  /**
-@@ -55,13 +76,23 @@ class OverlayLayout(val controls: MutableMap<ControlId, ControlSpec>) {
+@@ -55,13 +78,23 @@ class OverlayLayout(val controls: MutableMap<ControlId, ControlSpec>) {
   * fractions of its height. Missing: the defaults for the screen at hand.
   */
  object OverlayStore {
@@ -2932,7 +3027,7 @@ index 2f1ba76..5ec1505 100644
      if (!file.isFile) {
        return layout
      }
-@@ -70,15 +101,15 @@ object OverlayStore {
+@@ -70,15 +103,15 @@ object OverlayStore {
        val controls = root.optJSONObject("controls") ?: return layout
        for (id in ControlId.entries) {
          val c = controls.optJSONObject(id.name) ?: continue
@@ -2951,7 +3046,7 @@ index 2f1ba76..5ec1505 100644
      }
      return layout
    }
-@@ -98,21 +129,115 @@ object OverlayStore {
+@@ -98,21 +131,116 @@ object OverlayStore {
        put("version", 2)
        put("controls", controls)
      }
@@ -3064,6 +3159,7 @@ index 2f1ba76..5ec1505 100644
 +    put(ControlId.CHEATS, 0.095f, 0.055f, small)
 +    put(ControlId.RECORD, 0.16f, 0.055f, small)
 +    put(ControlId.MIC, 0.225f, 0.055f, small)
++    put(ControlId.LIVE, 0.29f, 0.055f, small)
 +    put(ControlId.MENU, 0.9f, 0.055f, small)
 +    put(ControlId.HIDE, 0.97f, 0.055f, small)
 +    return OverlayLayout(c, OverlayPreset.RETROPAD)
@@ -3072,7 +3168,7 @@ index 2f1ba76..5ec1505 100644
    /**
     * The Duke's arrangement on a landscape screen: left stick up and left with
     * the D-pad below and inside it; the face buttons in two offset columns
-@@ -120,7 +245,7 @@ object OverlayStore {
+@@ -120,7 +248,7 @@ object OverlayStore {
     * black above them; the right stick below and inside them; back, the jewel
     * (the menu) and start at the bottom centre; the triggers in the top corners.
     */
@@ -3081,7 +3177,7 @@ index 2f1ba76..5ec1505 100644
      val c = LinkedHashMap<ControlId, ControlSpec>()
      fun put(id: ControlId, x: Float, y: Float, r: Float) {
        c[id] = ControlSpec(id, x, y, r)
-@@ -151,6 +276,15 @@ object OverlayStore {
+@@ -151,6 +279,17 @@ object OverlayStore {
  
      put(ControlId.LEFT_TRIGGER, h * 0.12f, h * 0.12f, h * 0.075f)
      put(ControlId.RIGHT_TRIGGER, w - h * 0.12f, h * 0.12f, h * 0.075f)
@@ -3095,15 +3191,17 @@ index 2f1ba76..5ec1505 100644
 +    c.getValue(ControlId.RECORD).visible = false
 +    put(ControlId.MIC, w * 0.44f, h * 0.06f, h * 0.045f)
 +    c.getValue(ControlId.MIC).visible = false
++    put(ControlId.LIVE, w * 0.38f, h * 0.06f, h * 0.045f)
++    c.getValue(ControlId.LIVE).visible = false
 +    return OverlayLayout(c, OverlayPreset.DUKE)
    }
  }
 diff --git a/android/app/src/main/java/com/rfandango/haku_x/record/GameRecorder.kt b/android/app/src/main/java/com/rfandango/haku_x/record/GameRecorder.kt
 new file mode 100644
-index 0000000..8672011
+index 0000000..b4a7ae9
 --- /dev/null
 +++ b/android/app/src/main/java/com/rfandango/haku_x/record/GameRecorder.kt
-@@ -0,0 +1,445 @@
+@@ -0,0 +1,525 @@
 +package com.rfandango.haku_x.record
 +
 +import android.content.ContentValues
@@ -3114,6 +3212,7 @@ index 0000000..8672011
 +import android.media.MediaMuxer
 +import android.net.Uri
 +import android.os.Build
++import android.os.Bundle
 +import android.os.Environment
 +import android.os.ParcelFileDescriptor
 +import android.os.SystemClock
@@ -3133,16 +3232,18 @@ index 0000000..8672011
 + * surface and the sound it plays, into an MP4 in the phone's Movies/hakuX.
 + * Only the game is in it: the on-screen controls and the menus are views of
 + * the app's, which the core never sees, and a pause leaves nothing behind.
++ * Or a live stream of it (LiveStream.kt), with or without the file: that one
++ * goes on through a pause, its picture standing still.
 + */
 +class GameRecorder private constructor(
 +  private val context: Context, private val video: MediaCodec, private val surface: Surface,
-+  private val sound: MediaCodec?, private val out: Output, val size: VideoSize, private val description: String,
-+  private val options: RecordOptions,
++  private val sound: MediaCodec?, private val out: Output?, val size: VideoSize, private val description: String,
++  private val options: RecordOptions, private val gameSound: Boolean, stream: ((GameRecorder) -> LiveStream)?,
 +) {
 +  /** What became of it: a line for the player. */
 +  class Result(val saved: Boolean, val text: String)
 +
-+  private val muxer = MediaMuxer(out.fd.fileDescriptor, MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4)
++  private val muxer = out?.let { MediaMuxer(it.fd.fileDescriptor, MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4) }
 +  private val lock = Object()
 +  private var videoTrack = -1
 +  private var soundTrack = -1
@@ -3159,6 +3260,9 @@ index 0000000..8672011
 +  /** The video's length so far, in ms. */
 +  val length: Long get() = RecordCore.time(System.nanoTime()) / 1_000_000
 +
++  /** The stream, null: only a recording. */
++  val live: LiveStream? = stream?.invoke(this)
++
 +  private var microphone: Microphone? = null
 +  /** Why the voice isn't in it any more, for the player to be told once. */
 +  @Volatile var voiceTrouble: String? = null
@@ -3169,17 +3273,16 @@ index 0000000..8672011
 +    if (on == (microphone != null) || stopping) return
 +    microphone?.close()
 +    microphone = null
-+    if (on) microphone = Microphone(context, { options.voiceVolume }) { voiceTrouble = it }
++    if (on) microphone = Microphone(context, { options.voiceVolume }, { options.voiceSpoken }) { voiceTrouble = it }
 +  }
 +
-+  private val gameSound = options.sound
 +  @Volatile private var stoppedAt = 0L
 +  private lateinit var videoThread: Thread
 +  private var soundThread: Thread? = null
 +  private var result: Result? = null
 +
 +  private fun start(fps: Int) {
-+    if (!RecordCore.begin(surface, fps)) error("the core didn't take the encoder's surface")
++    if (!RecordCore.begin(surface, fps, live != null)) error("the core didn't take the encoder's surface")
 +    videoThread = thread(name = "record.video") { guard("video") { drainVideo() } }
 +    sound?.let { s -> soundThread = thread(name = "record.sound") { guard("sound") { encodeSound(s) } } }
 +  }
@@ -3189,7 +3292,9 @@ index 0000000..8672011
 +      work()
 +    } catch (e: Exception) {
 +      Log.e(TAG, "$what: ${e.message}", e)
-+      if (what == "sound") {
++      if (what == "sound" && live != null) {
++        trouble = trouble ?: "The sound encoder stopped."
++      } else if (what == "sound") {
 +        synchronized(lock) { // the picture goes on
 +          soundGone = true
 +          startMuxer()
@@ -3202,8 +3307,8 @@ index 0000000..8672011
 +
 +  /** lock held: the file begins once every track is known. */
 +  private fun startMuxer() {
-+    if (!muxing && videoTrack >= 0 && (soundTrack >= 0 || soundGone)) {
-+      muxer.start()
++    if (muxer != null && !muxing && videoTrack >= 0 && (soundTrack >= 0 || soundGone)) {
++      muxer?.start()
 +      muxing = true
 +      lock.notifyAll()
 +    }
@@ -3211,6 +3316,7 @@ index 0000000..8672011
 +
 +  /** A sample into the file, once it has begun; the sound is waited for only so long. */
 +  private fun write(isVideo: Boolean, buffer: ByteBuffer, info: MediaCodec.BufferInfo) = synchronized(lock) {
++    if (muxer == null) return
 +    val until = SystemClock.uptimeMillis() + SOUND_WAIT_MS
 +    while (!muxing && !abandoned) {
 +      val left = until - SystemClock.uptimeMillis()
@@ -3227,6 +3333,22 @@ index 0000000..8672011
 +    if (isVideo) videoSamples++
 +  }
 +
++  /** A stream's picture smaller, or as it was. */
++  private fun setBits(bits: Int) = ask(MediaCodec.PARAMETER_KEY_VIDEO_BITRATE, bits)
++
++  private fun ask(what: String, value: Int) {
++    if (!stopping) runCatching { video.setParameters(Bundle().apply { putInt(what, value) }) }.onFailure { Log.w(TAG, "$what: ${it.message}") }
++  }
++
++  /** A copy for the stream, which sends it when the network takes it. */
++  private fun copy(b: ByteBuffer, info: MediaCodec.BufferInfo): ByteArray {
++    val d = b.duplicate()
++    d.position(info.offset).limit(info.offset + info.size)
++    return ByteArray(info.size).also { d.get(it) }
++  }
++
++  private fun header(f: MediaFormat, name: String) = f.getByteBuffer(name)?.duplicate()?.let { b -> ByteArray(b.remaining()).also { b.get(it) } }
++
 +  private fun drainVideo() {
 +    val info = MediaCodec.BufferInfo()
 +    var last = -1L
@@ -3238,7 +3360,8 @@ index 0000000..8672011
 +        val f = video.outputFormat
 +        profile = f.getByteBuffer("csd-0")?.let { avcProfile(f.getString(MediaFormat.KEY_MIME), it) }
 +        Log.i(TAG, "video: $f")
-+        synchronized(lock) {
++        live?.videoHeader(*listOfNotNull(header(f, "csd-0"), header(f, "csd-1")).toTypedArray())
++        if (muxer != null) synchronized(lock) {
 +          videoTrack = muxer.addTrack(f)
 +          startMuxer()
 +        }
@@ -3249,7 +3372,10 @@ index 0000000..8672011
 +          // never the same time twice: a frame that was on its way as the game stopped
 +          info.presentationTimeUs = maxOf(RecordCore.time(mono) / 1000, last + 1)
 +          last = info.presentationTimeUs
-+          video.getOutputBuffer(i)?.let { write(true, it, info) }
++          video.getOutputBuffer(i)?.let {
++            live?.video(last / 1000, info.flags and MediaCodec.BUFFER_FLAG_KEY_FRAME != 0, copy(it, info))
++            write(true, it, info)
++          }
 +        }
 +        val end = info.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM != 0
 +        video.releaseOutputBuffer(i, false)
@@ -3258,9 +3384,13 @@ index 0000000..8672011
 +      val now = SystemClock.uptimeMillis()
 +      if (stopping) { // an encoder that never says it is done
 +        if (endBy == 0L) endBy = now + END_WAIT_MS else if (now > endBy) return
-+      } else if (now - checkSpace > 3000) {
++      } else if (now - checkSpace > 2000) {
 +        checkSpace = now
-+        if (out.free() < SPACE_KEPT) trouble = trouble ?: "The phone is almost out of space."
++        live?.let { l ->
++          l.watch()
++          l.trouble?.let { trouble = trouble ?: it }
++        }
++        if (out != null && out.free() < SPACE_KEPT) trouble = trouble ?: "The phone is almost out of space."
 +        if (RecordCore.stats()[2] != 0) trouble = trouble ?: "This phone's encoder didn't take the game's picture (${RecordCore.why()})."
 +      }
 +    }
@@ -3305,14 +3435,18 @@ index 0000000..8672011
 +        val o = codec.dequeueOutputBuffer(info, if (have > 0) 0 else 5_000)
 +        if (o == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED) {
 +          synchronized(lock) {
-+            if (!muxing && !soundGone) {
++            live?.let { l -> header(codec.outputFormat, "csd-0")?.let(l::soundHeader) }
++            if (muxer != null && !muxing && !soundGone) {
 +              soundTrack = muxer.addTrack(codec.outputFormat)
 +              startMuxer()
 +            }
 +          }
 +        } else if (o >= 0) {
 +          if (info.size > 0 && info.flags and MediaCodec.BUFFER_FLAG_CODEC_CONFIG == 0) {
-+            codec.getOutputBuffer(o)?.let { write(false, it, info) }
++            codec.getOutputBuffer(o)?.let {
++              live?.sound(info.presentationTimeUs / 1000, copy(it, info))
++              write(false, it, info)
++            }
 +          }
 +          val end = info.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM != 0
 +          codec.releaseOutputBuffer(o, false)
@@ -3344,25 +3478,32 @@ index 0000000..8672011
 +    synchronized(lock) { lock.notifyAll() }
 +    videoThread.join(500)
 +    soundThread?.join(500)
-+    val whole = synchronized(lock) {
++    live?.stop()
++    val whole = muxer != null && synchronized(lock) {
 +      runCatching {
 +        if (!muxing || videoSamples == 0) error("nothing in it")
 +        muxer.stop()
 +      }.onFailure { Log.w(TAG, "not finished: ${it.message}") }.isSuccess
 +    }
-+    runCatching { muxer.release() }
++    runCatching { muxer?.release() }
 +    for (c in listOfNotNull(video, sound)) {
 +      runCatching { c.stop() }
 +      runCatching { c.release() }
 +    }
 +    runCatching { surface.release() }
-+    out.close(whole)
++    out?.close(whole)
 +    Log.i(TAG, "stopped: ${ms / 1000.0} s, $videoSamples frames, ${stats[1]} left out, saved: $whole")
++    if (live != null) {
++      return Result(whole, buildString {
++        append(trouble?.let { "The stream ended after ${clock(ms)}. $it" } ?: "The stream has ended: ${clock(ms)}.")
++        if (whole) append(" The video is in ${out?.where}.")
++      }).also { result = it }
++    }
 +    return Result(
 +      whole,
 +      if (!whole) trouble ?: "Nothing was recorded: the video ended before the game drew a frame."
 +      else buildString {
-+        append("Saved in ${out.where}: ${clock(ms)}, $description")
++        append("Saved in ${out?.where}: ${clock(ms)}, $description")
 +        profile?.let { append(", $it profile") }
 +        if (stats[1] > (stats[0] + stats[1]) / 20) append(". The encoder fell behind: try a lower resolution or 30 frames.")
 +        trouble?.let { append(". It ended early: $it") }
@@ -3451,19 +3592,54 @@ index 0000000..8672011
 +      val e = o.encoder ?: error("This phone has no video encoder an app can use.")
 +      if (RecordCore.shape() == null) error("The game hasn't drawn anything yet.")
 +      val size = size(o, e) ?: error("This phone can't record ${e.compression.title} at this resolution. Choose a lower one.")
-+      val (video, kept) = openVideo(o, e, size)
++      return open(context, o, Want(e, o.profile, o.fps, bits(o, e, size), false), size, o.sound, game, null)
++    }
++
++    /** Streams are H.264's: every service takes it. */
++    fun liveEncoder() = VideoEncoder.all.firstOrNull { it.compression == VideoCompression.H264 }
++
++    /** A live stream from now on, or an exception that says why not: as start. o: the microphone's settings. */
++    fun goLive(context: Context, l: LiveOptions, o: RecordOptions, game: String, agent: String): GameRecorder {
++      val e = liveEncoder() ?: error("This phone has no H.264 encoder an app can use.")
++      if (l.server.isEmpty() || l.key.isEmpty()) error("Set your stream key first.")
++      val shape = RecordCore.shape() ?: error("The game hasn't drawn anything yet.")
++      val size = e.size(shape[2], l.height) ?: error("This phone can't stream at this resolution. Choose a lower one.")
++      val bits = l.picture * 1000
++      val url = l.server
++      val key = l.sentKey
++      return open(context, o, Want(e, null, l.fps, bits, true), size, l.sound, if (l.save) game else null) { r ->
++        LiveStream(
++          url, key, agent, size.width, size.height, l.fps, bits, LiveOptions.SOUND * 1000,
++          r::setBits, { r.ask(MediaCodec.PARAMETER_KEY_REQUEST_SYNC_FRAME, 0) }, { Log.i(TAG, "live: $it") },
++        )
++      }
++    }
++
++    /** What the video encoder is asked for. */
++    private class Want(val encoder: VideoEncoder, val profile: VideoProfile?, val fps: Int, val bits: Int, val live: Boolean)
++
++    /** game: the file's name, null: no file. */
++    private fun open(
++      context: Context, o: RecordOptions, w: Want, size: VideoSize, gameSound: Boolean, game: String?, stream: ((GameRecorder) -> LiveStream)?,
++    ): GameRecorder {
++      val e = w.encoder
++      val (video, kept) = openVideo(w, size)
 +      var sound: MediaCodec? = null
 +      var out: Output? = null
 +      var surface: Surface? = null
 +      try {
 +        surface = video.createInputSurface()
 +        video.start()
-+        sound = runCatching { openSound() }.onFailure { Log.w(TAG, "no sound: ${it.message}") }.getOrNull()
++        sound = runCatching { openSound(if (w.live) LiveOptions.SOUND * 1000 else 192_000) }.onFailure { Log.w(TAG, "no sound: ${it.message}") }.getOrNull()
++        if (sound == null && w.live) error("This phone's sound encoder can't be used now.") // the services want both
 +        val stamp = SimpleDateFormat("yyyy-MM-dd HH.mm.ss", Locale.US).format(Date())
-+        out = Output.open(context.applicationContext, fileName(game, stamp))
++        out = game?.let { Output.open(context.applicationContext, fileName(it, stamp)) }
 +        val line = "${size.width}×${size.height}, ${e.compression.title}" + if (kept) "" else " (the profile wasn't taken)"
-+        return GameRecorder(context.applicationContext, video, surface, sound, out, size, line, o).also {
-+          it.start(o.fps)
++        return GameRecorder(context.applicationContext, video, surface, sound, out, size, line, o, gameSound, stream).also {
++          runCatching { it.start(w.fps) }.onFailure { x ->
++            it.live?.stop()
++            throw x
++          }
 +          it.setVoice(o.voice && Microphone.allowed(context))
 +        }
 +      } catch (x: Exception) {
@@ -3483,12 +3659,14 @@ index 0000000..8672011
 +    }
 +
 +    /** The encoder set up; false: only without the profile asked for. */
-+    private fun openVideo(o: RecordOptions, e: VideoEncoder, s: VideoSize): Pair<MediaCodec, Boolean> {
-+      val want = o.profile ?: e.profiles.lastOrNull() // left alone, some encoders make H.264's Baseline
++    private fun openVideo(w: Want, s: VideoSize): Pair<MediaCodec, Boolean> {
++      val e = w.encoder
++      val mode = if (w.live) MediaCodecInfo.EncoderCapabilities.BITRATE_MODE_CBR else MediaCodecInfo.EncoderCapabilities.BITRATE_MODE_VBR
++      val want = w.profile ?: e.profiles.lastOrNull() // left alone, some encoders make H.264's Baseline
 +      fun format(profile: Boolean, plain: Boolean) = MediaFormat.createVideoFormat(e.compression.mime, s.width, s.height).apply {
 +        setInteger(MediaFormat.KEY_COLOR_FORMAT, MediaCodecInfo.CodecCapabilities.COLOR_FormatSurface)
-+        setInteger(MediaFormat.KEY_BIT_RATE, bits(o, e, s))
-+        setInteger(MediaFormat.KEY_FRAME_RATE, o.fps)
++        setInteger(MediaFormat.KEY_BIT_RATE, w.bits)
++        setInteger(MediaFormat.KEY_FRAME_RATE, w.fps)
 +        setInteger(MediaFormat.KEY_I_FRAME_INTERVAL, 2)
 +        if (profile) want?.let { setInteger(MediaFormat.KEY_PROFILE, it.id) }
 +        if (!plain) {
@@ -3497,8 +3675,8 @@ index 0000000..8672011
 +          setInteger(MediaFormat.KEY_COLOR_STANDARD, MediaFormat.COLOR_STANDARD_BT709)
 +          setInteger(MediaFormat.KEY_COLOR_RANGE, MediaFormat.COLOR_RANGE_LIMITED)
 +          setInteger(MediaFormat.KEY_COLOR_TRANSFER, MediaFormat.COLOR_TRANSFER_SDR_VIDEO)
-+          if (e.hasBitrateMode(MediaCodecInfo.EncoderCapabilities.BITRATE_MODE_VBR)) {
-+            setInteger(MediaFormat.KEY_BITRATE_MODE, MediaCodecInfo.EncoderCapabilities.BITRATE_MODE_VBR)
++          if (e.hasBitrateMode(mode)) {
++            setInteger(MediaFormat.KEY_BITRATE_MODE, mode)
 +          }
 +        }
 +      }
@@ -3507,7 +3685,7 @@ index 0000000..8672011
 +        val c = MediaCodec.createByCodecName(e.info.name)
 +        try {
 +          c.configure(format(profile, plain), null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
-+          return c to (profile || o.profile == null)
++          return c to (profile || w.profile == null)
 +        } catch (x: Exception) {
 +          Log.w(TAG, "${e.info.name}: profile $profile, plain $plain: ${x.message}")
 +          c.release()
@@ -3517,10 +3695,10 @@ index 0000000..8672011
 +      throw IllegalStateException("This phone's encoder didn't take these settings. Try a lower resolution.", why)
 +    }
 +
-+    private fun openSound(): MediaCodec {
++    private fun openSound(bits: Int): MediaCodec {
 +      val f = MediaFormat.createAudioFormat(MediaFormat.MIMETYPE_AUDIO_AAC, RATE, 2).apply {
 +        setInteger(MediaFormat.KEY_AAC_PROFILE, MediaCodecInfo.CodecProfileLevel.AACObjectLC)
-+        setInteger(MediaFormat.KEY_BIT_RATE, 192_000)
++        setInteger(MediaFormat.KEY_BIT_RATE, bits)
 +        setInteger(MediaFormat.KEY_MAX_INPUT_SIZE, PCM_FRAMES * 4)
 +      }
 +      val c = MediaCodec.createEncoderByType(MediaFormat.MIMETYPE_AUDIO_AAC)
@@ -3549,12 +3727,488 @@ index 0000000..8672011
 +    }
 +  }
 +}
+diff --git a/android/app/src/main/java/com/rfandango/haku_x/record/LiveMenu.kt b/android/app/src/main/java/com/rfandango/haku_x/record/LiveMenu.kt
+new file mode 100644
+index 0000000..253f4de
+--- /dev/null
++++ b/android/app/src/main/java/com/rfandango/haku_x/record/LiveMenu.kt
+@@ -0,0 +1,137 @@
++package com.rfandango.haku_x.record
++
++import com.rfandango.haku_x.cheats.MenuPage
++import com.rfandango.haku_x.cheats.MenuRow
++import com.rfandango.haku_x.cheats.RetroMenu
++
++/** The in-game menu's Go Live: where the stream goes, how large it is, start and end. */
++class LiveMenu(
++  private val options: LiveOptions, private val running: () -> GameRecorder?,
++  private val start: (RetroMenu) -> Unit, private val stop: (RetroMenu) -> Unit,
++  private val voice: VoiceRows,
++) {
++  fun root(menu: RetroMenu) = MenuPage("Go Live") { rows(menu) }
++
++  private fun rows(menu: RetroMenu): List<MenuRow> {
++    val on = running()
++    val live = on?.live
++    if (on != null && live == null) {
++      return listOf(MenuRow("A recording runs", "Stop it first. Go Live can save the stream as a video too."))
++    }
++    if (on != null && live != null) {
++      val state = when (live.state) {
++        LiveStream.State.LIVE -> "Live, %.1f Mbps".format(live.speed / 1e6)
++        LiveStream.State.ENDED -> "Ended"
++        else -> "Connecting"
++      }
++      return listOf(
++        MenuRow("End Stream", "Goes off the air.", GameRecorder.clock(on.length)) { stop(menu) },
++        MenuRow("Continue Streaming", "Back to the game. Your viewers see its last picture, not this menu.") { menu.dismiss() },
++        MenuRow("Status", "${on.size} on ${options.service.title}" + if (live.leftOut > 0) ". The network was too slow for ${live.leftOut} frames." else "", state) { menu.refresh() },
++      ) + voice.rows(menu)
++    }
++    if (GameRecorder.liveEncoder() == null) return listOf(MenuRow("This phone has no H.264 encoder an app can use."))
++    val rows = mutableListOf<MenuRow>()
++
++    fun <T> choice(label: String, sub: String?, all: List<T>, now: T, name: (T) -> String, set: (T) -> Unit) {
++      val at = all.indexOf(now).coerceAtLeast(0)
++      fun to(i: Int) {
++        set(all[i])
++        menu.refresh()
++      }
++      rows += MenuRow(label, sub, name(now), step = { to(Math.floorMod(at + it, all.size)) }) {
++        menu.choose(label, all.map(name), at, ::to)
++      }
++    }
++
++    val service = options.service
++    val ready = options.key.isNotEmpty() && options.server.isNotEmpty()
++    rows += MenuRow(
++      if (options.test) "Start Test Stream" else "Go Live",
++      when {
++        options.server.isEmpty() -> "Set the server first."
++        !ready -> "Set your stream key first."
++        else -> "Closes this menu. Only the game is shown, never the controls or menus."
++      },
++    ) { if (ready) start(menu) else menu.say(if (options.server.isEmpty()) "Set the server first." else "Set your stream key first.") }
++    choice("Service", null, LiveService.entries, service, { it.title }) { options.service = it }
++    rows += MenuRow(
++      "Stream Key", service.keyAt + " It stays on this phone. Don't show it to anyone.", if (options.key.isEmpty()) "Not set" else "Set",
++    ) {
++      // what is kept isn't shown again
++      menu.ask("${service.title} stream key" + if (options.key.isEmpty()) "" else " (empty removes it)", "", true) {
++        options.key = it
++        menu.refresh()
++        true
++      }
++    }
++    if (service != LiveService.TWITCH) {
++      rows += MenuRow("Server", options.server.ifEmpty { "As the service gives it: rtmp:// or rtmps://" }, if (options.server.isEmpty()) "Not set" else null) {
++        menu.ask("Server (rtmp:// or rtmps://)", options.server, true) { t ->
++          val fine = t.isBlank() || runCatching { RtmpPublisher.parse(t.trim()) }.isSuccess
++          if (fine) {
++            options.server = t
++            menu.refresh()
++          } else {
++            menu.say("That isn't an address that starts with rtmp:// or rtmps://.")
++          }
++          fine
++        }
++      }
++    }
++    choice("Resolution", null, LiveOptions.HEIGHTS, options.height, { "${it}p" }) { options.height = it }
++    choice("Frame Rate", "The most frames a second.", listOf(60, 30), options.fps, { "$it" }) { options.fps = it }
++    val all = options.picture + LiveOptions.SOUND
++    choice(
++      "Bitrate",
++      "Your upload has to keep up: about %.1f GB an hour. A slow network makes the picture coarser for a while.".format(all / 8.0 * 3600 / 1e6),
++      LiveOptions.KILOBITS.filter { it <= service.most }, options.kilobits,
++      { if (it == 0) "Automatic (${minOf(LiveOptions.automatic(options.height, options.fps), service.most)} kbps)" else "$it kbps" },
++    ) { options.kilobits = it }
++    choice(
++      "Game Sound", "A game's licensed music can get a stream's recording muted.",
++      listOf(true, false), options.sound, { if (it) "ON" else "OFF" },
++    ) { options.sound = it }
++    rows += voice.rows(menu)
++    choice("Also Save a Video", "The stream as a video in Movies/hakuX too.", listOf(false, true), options.save, { if (it) "ON" else "OFF" }) { options.save = it }
++    if (service == LiveService.TWITCH) {
++      choice(
++        "Test Only", "Twitch takes the stream but shows it to nobody. How it arrives is on inspector.twitch.tv.",
++        listOf(false, true), options.test, { if (it) "ON" else "OFF" },
++      ) { options.test = it }
++    }
++    return rows
++  }
++}
++
++/** The microphone's lines, the same for recordings and streams. */
++class VoiceRows(private val options: RecordOptions, private val voice: () -> Boolean, private val setVoice: (Boolean, () -> Unit) -> Unit) {
++  fun rows(menu: RetroMenu): List<MenuRow> {
++    val on = voice()
++    val volumes = RecordOptions.VOICE_VOLUMES
++    val at = volumes.indexOf(options.voiceVolume).coerceAtLeast(0)
++    val modes = listOf("When I Speak", "Always On")
++    val mode = if (options.voiceSpoken) 0 else 1
++    fun flip() = setVoice(!on) { menu.refresh() }
++    fun volume(i: Int) {
++      options.voiceVolume = volumes[i.coerceIn(volumes.indices)]
++      menu.refresh()
++    }
++    fun mode(i: Int) {
++      options.voiceSpoken = i == 0
++      menu.refresh()
++    }
++    return listOf(
++      MenuRow("Microphone", "Your voice over the game's own sound, which is taken straight from the game.", if (on) "ON" else "OFF", step = { flip() }) { flip() },
++      MenuRow(
++        "Microphone Mode",
++        if (mode == 0) "Let in only while you speak: the room and the phone's speaker stay out."
++        else "Everything it hears. Without headphones, that is the game from the speaker too.",
++        modes[mode], step = { mode(1 - mode) },
++      ) { menu.choose("Microphone Mode", modes, mode, ::mode) },
++      MenuRow("Microphone Volume", "How loud your voice is over the game.", "${volumes[at]}%", step = { volume(at + it) }) {
++        menu.choose("Microphone Volume", volumes.map { "$it%" }, at, ::volume)
++      },
++    )
++  }
++}
+diff --git a/android/app/src/main/java/com/rfandango/haku_x/record/LiveOptions.kt b/android/app/src/main/java/com/rfandango/haku_x/record/LiveOptions.kt
+new file mode 100644
+index 0000000..51be906
+--- /dev/null
++++ b/android/app/src/main/java/com/rfandango/haku_x/record/LiveOptions.kt
+@@ -0,0 +1,83 @@
++package com.rfandango.haku_x.record
++
++import android.content.Context
++
++/**
++ * Where a stream goes. server: its address, null: the player's own; most: the kbit/s it takes;
++ * keyAt: where its page shows the channel's key.
++ */
++enum class LiveService(val title: String, val server: String?, val most: Int, val keyAt: String) {
++  TWITCH("Twitch", "rtmps://live.twitch.tv:443/app", 6000, "On twitch.tv: Creator Dashboard, Settings, Stream."),
++  KICK(
++    "Kick", "rtmps://fa723fc1b171.global-contribute.live-video.net:443/app", 8000,
++    "On kick.com: Creator Dashboard, Channel, Stream URL and Key.",
++  ),
++  CUSTOM("Custom", null, 20000, "The server's, for any that takes RTMP or RTMPS."),
++}
++
++/** What the player chose for live streams. The keys stay in the app's own storage on the phone. */
++class LiveOptions(context: Context) {
++  private val prefs = context.getSharedPreferences("live", Context.MODE_PRIVATE)
++
++  var service: LiveService
++    get() = LiveService.entries.firstOrNull { it.name == prefs.getString("service", null) } ?: LiveService.TWITCH
++    set(v) = prefs.edit().putString("service", v.name).apply()
++
++  /** The service's address, or the one typed in its place; empty: none. */
++  var server: String
++    get() = prefs.getString("server_${service.name}", null) ?: service.server ?: ""
++    set(v) {
++      val t = v.trim()
++      prefs.edit().putString("server_${service.name}", t.takeIf { it.isNotEmpty() && it != service.server }).apply()
++    }
++
++  var key: String
++    get() = prefs.getString("key_${service.name}", null) ?: ""
++    set(v) = prefs.edit().putString("key_${service.name}", v.filterNot { it.isWhitespace() }.ifEmpty { null }).apply()
++
++  /** Twitch takes the stream, and shows it to nobody. */
++  var test: Boolean
++    get() = service == LiveService.TWITCH && prefs.getBoolean("test", false)
++    set(v) = prefs.edit().putBoolean("test", v).apply()
++
++  var height: Int
++    get() = prefs.getInt("height", 720)
++    set(v) = prefs.edit().putInt("height", v).apply()
++
++  var fps: Int
++    get() = if (prefs.getInt("fps", 60) == 30) 30 else 60
++    set(v) = prefs.edit().putInt("fps", v).apply()
++
++  /** In kbit/s; 0: by the size and the frame rate. */
++  var kilobits: Int
++    get() = prefs.getInt("kilobits", 0)
++    set(v) = prefs.edit().putInt("kilobits", v).apply()
++
++  var sound: Boolean
++    get() = prefs.getBoolean("sound", true)
++    set(v) = prefs.edit().putBoolean("sound", v).apply()
++
++  /** The stream as a video on the phone too. */
++  var save: Boolean
++    get() = prefs.getBoolean("save", false)
++    set(v) = prefs.edit().putBoolean("save", v).apply()
++
++  /** What is sent, the picture's: never more than the service takes. */
++  val picture: Int get() = minOf(if (kilobits > 0) kilobits else automatic(height, fps), service.most)
++
++  /** The key as it is sent. */
++  val sentKey: String get() = key + if (test) "?bandwidthtest=true" else ""
++
++  companion object {
++    val HEIGHTS = listOf(480, 720, 1080)
++    val KILOBITS = listOf(0, 1500, 2500, 3500, 4500, 6000, 8000)
++    /** The sound's, in kbit/s. */
++    const val SOUND = 160
++
++    fun automatic(height: Int, fps: Int): Int = when {
++      height <= 480 -> if (fps > 30) 2500 else 1500
++      height <= 720 -> if (fps > 30) 4500 else 3000
++      else -> if (fps > 30) 8000 else 4500
++    }
++  }
++}
+diff --git a/android/app/src/main/java/com/rfandango/haku_x/record/LiveStream.kt b/android/app/src/main/java/com/rfandango/haku_x/record/LiveStream.kt
+new file mode 100644
+index 0000000..dff2f12
+--- /dev/null
++++ b/android/app/src/main/java/com/rfandango/haku_x/record/LiveStream.kt
+@@ -0,0 +1,238 @@
++package com.rfandango.haku_x.record
++
++import java.io.IOException
++import kotlin.concurrent.thread
++
++/**
++ * The encoders' samples to a live server, from a thread of its own: they
++ * wait here while the network is slow (the picture is made smaller), are
++ * left out up to the next whole picture when it is too slow, and a lost
++ * connection is made again.
++ */
++class LiveStream(
++  private val url: String, private val key: String, private val agent: String,
++  private val width: Int, private val height: Int, private val fps: Int, private val mostBits: Int, private val soundBits: Int,
++  private val setBits: (Int) -> Unit, private val wholePicture: () -> Unit, private val log: (String) -> Unit,
++) {
++  enum class State { CONNECTING, LIVE, AGAIN, ENDED }
++
++  @Volatile var state = State.CONNECTING
++    private set
++  /** Why it ended by itself, for the player. */
++  @Volatile var trouble: String? = null
++    private set
++  /** Bits a second sent lately, and pictures left out so far. */
++  @Volatile var speed = 0
++    private set
++  @Volatile var leftOut = 0
++    private set
++
++  private class Packet(val ms: Long, val video: Boolean, val key: Boolean, val data: ByteArray)
++
++  private val lock = Object()
++  private val queue = ArrayDeque<Packet>()
++  private var sps: ByteArray? = null
++  private var pps: ByteArray? = null
++  private var aac: ByteArray? = null
++  private var wantsKey = true
++  private var done = false
++  private var bits = mostBits
++  @Volatile private var connection: RtmpPublisher? = null
++  private val worker = thread(name = "live.send") { run() }
++
++  /** The encoders' own headers: H.264's parameter sets (with start codes, in one or two), AAC's config. */
++  fun videoHeader(vararg sets: ByteArray) = synchronized(lock) {
++    for (b in sets) for (r in RtmpPublisher.nalUnits(b)) {
++      val unit = b.copyOfRange(r.first, r.last + 1)
++      when (unit[0].toInt() and 31) {
++        7 -> sps = unit
++        8 -> pps = unit
++      }
++    }
++    lock.notifyAll()
++  }
++
++  fun soundHeader(config: ByteArray) = synchronized(lock) {
++    aac = config
++    lock.notifyAll()
++  }
++
++  fun video(ms: Long, key: Boolean, data: ByteArray) = add(Packet(ms, true, key, data))
++
++  fun sound(ms: Long, data: ByteArray) = add(Packet(ms, false, false, data))
++
++  private fun waiting() = if (queue.isEmpty()) 0 else queue.last().ms - queue.first().ms
++
++  private fun add(p: Packet) {
++    var ask = false
++    synchronized(lock) {
++      if (done || state != State.LIVE) return
++      if (wantsKey) {
++        if (!p.key) return // a stream starts with a whole picture
++        wantsKey = false
++      }
++      if (waiting() > MOST_MS) { // too far behind to catch up: on from the next whole picture
++        leftOut += queue.count { it.video }
++        queue.clear()
++        wantsKey = true
++        ask = true
++        log("behind: on from the next whole picture")
++      } else {
++        queue += p
++        lock.notifyAll()
++      }
++    }
++    if (ask) wholePicture()
++  }
++
++  private fun run() {
++    var tries = 0
++    var wasLive = false
++    var short = 0 // connections in a row that didn't last
++    var lostAt = 0L
++    while (true) {
++      synchronized(lock) {
++        while (!done && (sps == null || pps == null || aac == null)) lock.wait()
++        if (done) return end(null)
++      }
++      val c = RtmpPublisher(url, key, agent)
++      connection = c
++      var began = 0L
++      try {
++        c.connect()
++        began = System.nanoTime()
++        log("connected")
++        send(c) {
++          tries = 0
++          short = 0
++          lostAt = 0
++          wasLive = true
++        }
++        c.close()
++        return end(null)
++      } catch (e: Exception) {
++        c.abort()
++        log("lost: ${e.javaClass.simpleName}: ${e.message}")
++        val now = System.nanoTime()
++        if (lostAt == 0L) lostAt = now
++        synchronized(lock) {
++          if (done) return end(null)
++          queue.clear()
++          state = if (wasLive) State.AGAIN else State.CONNECTING
++        }
++        speed = 0
++        if (began != 0L) short++
++        tries++
++        when {
++          e is RtmpRefused -> return end("The server didn't accept the stream: ${e.message}. Check the stream key.")
++          e is IllegalArgumentException -> return end(e.message)
++          short >= 3 -> return end("The server keeps closing the stream. Check the stream key, and that the channel can go live.")
++          !wasLive && tries >= 3 -> return end("The server can't be reached: ${e.message}.")
++          now - lostAt > GIVE_UP_NS -> return end("The connection was lost and didn't come back.")
++        }
++        synchronized(lock) {
++          val until = System.nanoTime() + minOf(tries, 5) * 1_000_000_000L
++          while (!done && System.nanoTime() < until) lock.wait(200)
++          if (done) return end(null)
++        }
++      }
++    }
++  }
++
++  private fun end(why: String?) = synchronized(lock) {
++    done = true
++    trouble = why
++    state = State.ENDED
++    queue.clear()
++    speed = 0
++    lock.notifyAll()
++  }
++
++  /** Until the end (it returns) or the connection's (an exception). lasted: it is a real one. */
++  private fun send(c: RtmpPublisher, lasted: () -> Unit) {
++    val (s, p, a) = synchronized(lock) { Triple(sps!!, pps!!, aac!!) }
++    c.metadata(width, height, fps, mostBits, soundBits)
++    c.videoHeader(s, p)
++    c.soundHeader(a)
++    synchronized(lock) {
++      queue.clear()
++      wantsKey = true
++      state = State.LIVE
++    }
++    wholePicture()
++    var first = -1L
++    var bad = true // until it has lasted
++    val start = System.nanoTime()
++    var checked = start
++    var sentThen = 0L
++    var easySince = start
++    var cutAt = 0L
++    while (true) {
++      val packet = synchronized(lock) {
++        if (queue.isEmpty() && !done) lock.wait(500)
++        if (queue.isEmpty() && done) return
++        queue.removeFirstOrNull()
++      }
++      if (packet != null) {
++        if (first < 0) first = packet.ms
++        val t = maxOf(0, packet.ms - first)
++        if (packet.video) c.video(t, packet.key, packet.data) else c.sound(t, packet.data)
++      }
++      val now = System.nanoTime()
++      if (bad && now - start > LASTED_NS) {
++        bad = false
++        lasted()
++      }
++      if (now - checked >= 1_000_000_000L) {
++        speed = ((c.sent - sentThen) * 8_000_000_000L / (now - checked)).toInt()
++        sentThen = c.sent
++        checked = now
++        val behind = synchronized(lock) { waiting() }
++        if (behind > 100) easySince = now
++        if (behind > SLOW_MS && bits > LEAST_BITS && now - cutAt > CUT_NS) {
++          cutAt = now // what was made before it still has to go
++          change(bits * 3 / 4)
++        } else if (now - easySince > EASY_NS && bits < mostBits) {
++          easySince = now
++          change(bits * 5 / 4)
++        }
++      }
++    }
++  }
++
++  private fun change(to: Int) {
++    bits = to.coerceIn(LEAST_BITS, mostBits)
++    log("${bits / 1000} kbit/s")
++    setBits(bits)
++  }
++
++  /** A write the network has taken nothing of for long: called now and then from another thread. */
++  fun watch() {
++    connection?.let { if (it.stuck > STUCK_MS) it.abort() }
++  }
++
++  /** The end, what waits sent if that is quick. */
++  fun stop() {
++    synchronized(lock) {
++      done = true
++      lock.notifyAll()
++    }
++    worker.join(1200)
++    if (worker.isAlive) {
++      connection?.abort()
++      worker.join(300)
++    }
++    state = State.ENDED
++  }
++
++  private companion object {
++    const val MOST_MS = 4000L
++    const val SLOW_MS = 800L
++    const val STUCK_MS = 10_000L
++    const val CUT_NS = 3_000_000_000L
++    const val EASY_NS = 10_000_000_000L
++    const val LASTED_NS = 15_000_000_000L
++    const val GIVE_UP_NS = 180_000_000_000L
++    const val LEAST_BITS = 500_000
++  }
++}
 diff --git a/android/app/src/main/java/com/rfandango/haku_x/record/Microphone.kt b/android/app/src/main/java/com/rfandango/haku_x/record/Microphone.kt
 new file mode 100644
-index 0000000..8a634f8
+index 0000000..8b3eb15
 --- /dev/null
 +++ b/android/app/src/main/java/com/rfandango/haku_x/record/Microphone.kt
-@@ -0,0 +1,91 @@
+@@ -0,0 +1,101 @@
 +package com.rfandango.haku_x.record
 +
 +import android.Manifest
@@ -3572,9 +4226,10 @@ index 0000000..8a634f8
 +import kotlin.concurrent.thread
 +
 +/** The phone's microphone into a recording, from now until close: only then does it listen. */
-+internal class Microphone(context: Context, private val percent: () -> Int, private val lost: (String) -> Unit) {
++internal class Microphone(
++  private val context: Context, private val percent: () -> Int, private val spoken: () -> Boolean, private val lost: (String) -> Unit,
++) {
 +  @Volatile private var open = true
-+  private val aloud = !headphones(context)
 +  private val worker = thread(name = "record.voice") { listen() }
 +
 +  fun close() {
@@ -3594,6 +4249,7 @@ index 0000000..8a634f8
 +      )
 +      mic = m
 +      if (m.state != AudioRecord.STATE_INITIALIZED) error("it didn't open")
++      var aloud = !headphones(context)
 +      if (aloud && AcousticEchoCanceler.isAvailable()) { // the game from the loudspeaker, as far as the phone can
 +        echo = runCatching { AcousticEchoCanceler.create(m.audioSessionId)?.apply { enabled = true } }.getOrNull()
 +      }
@@ -3602,6 +4258,8 @@ index 0000000..8a634f8
 +      val pcm = ShortArray(BLOCK)
 +      val stamp = AudioTimestamp()
 +      var frames = 0L
++      var blocks = 0
++      var only: Boolean? = null // as the core was told
 +      while (open) {
 +        val n = m.read(pcm, 0, pcm.size)
 +        if (n < 0) error("reading it: $n")
@@ -3614,6 +4272,12 @@ index 0000000..8a634f8
 +          if (said in now - 500_000_000L..at) at = said
 +        }
 +        frames += n
++        val out = if (blocks++ % 200 == 199) !headphones(context) else aloud // plugged in since, or out
++        if (only != spoken() || out != aloud) {
++          only = spoken()
++          aloud = out
++          RecordCore.voiceWhen(only, aloud)
++        }
 +        RecordCore.voice(pcm, n, percent(), at)
 +      }
 +    } catch (e: Exception) {
@@ -3648,10 +4312,10 @@ index 0000000..8a634f8
 +}
 diff --git a/android/app/src/main/java/com/rfandango/haku_x/record/RecordCore.kt b/android/app/src/main/java/com/rfandango/haku_x/record/RecordCore.kt
 new file mode 100644
-index 0000000..c76301c
+index 0000000..55ad7b6
 --- /dev/null
 +++ b/android/app/src/main/java/com/rfandango/haku_x/record/RecordCore.kt
-@@ -0,0 +1,43 @@
+@@ -0,0 +1,49 @@
 +package com.rfandango.haku_x.record
 +
 +import android.view.Surface
@@ -3663,8 +4327,11 @@ index 0000000..c76301c
 + * stands still while the game does, and the game's sound.
 + */
 +internal object RecordCore {
-+  /** Each new frame into surface from now on, at most fps a second. */
-+  @JvmStatic external fun begin(surface: Surface, fps: Int): Boolean
++  /**
++   * Each new frame into surface from now on, at most fps a second. live: a stream: the clock goes on while the
++   * game is paused, and its last frame is drawn again and again.
++   */
++  @JvmStatic external fun begin(surface: Surface, fps: Int, live: Boolean): Boolean
 +
 +  /** No more frames; false: the surface is let go of later (the app is in the background). */
 +  @JvmStatic external fun endPicture(): Boolean
@@ -3676,6 +4343,9 @@ index 0000000..c76301c
 +
 +  /** The encoder is done with the frame drawn at that time (System.nanoTime's). */
 +  @JvmStatic external fun encoded(mono: Long)
++
++  /** What of the microphone's goes in: everything, or only speech; aloud: it hears the game from the loudspeaker. */
++  @JvmStatic external fun voiceWhen(spoken: Boolean, aloud: Boolean)
 +
 +  /** The microphone's: n frames, 48 kHz mono, the first heard at that time (System.nanoTime's), so loud. */
 +  @JvmStatic external fun voice(pcm: ShortArray, n: Int, percent: Int, at: Long)
@@ -3697,10 +4367,10 @@ index 0000000..c76301c
 +}
 diff --git a/android/app/src/main/java/com/rfandango/haku_x/record/RecordMenu.kt b/android/app/src/main/java/com/rfandango/haku_x/record/RecordMenu.kt
 new file mode 100644
-index 0000000..aedee3d
+index 0000000..1fcd17b
 --- /dev/null
 +++ b/android/app/src/main/java/com/rfandango/haku_x/record/RecordMenu.kt
-@@ -0,0 +1,101 @@
+@@ -0,0 +1,82 @@
 +package com.rfandango.haku_x.record
 +
 +import com.rfandango.haku_x.cheats.MenuPage
@@ -3711,37 +4381,18 @@ index 0000000..aedee3d
 +class RecordMenu(
 +  private val options: RecordOptions, private val running: () -> GameRecorder?,
 +  private val start: (RetroMenu) -> Unit, private val stop: (RetroMenu) -> Unit,
-+  private val voice: () -> Boolean, private val setVoice: (Boolean, () -> Unit) -> Unit,
++  private val voice: VoiceRows,
 +) {
 +  fun root(menu: RetroMenu) = MenuPage("Record Video") { rows(menu) }
 +
-+  private fun voiceRows(menu: RetroMenu): List<MenuRow> {
-+    val on = voice()
-+    val volumes = RecordOptions.VOICE_VOLUMES
-+    val at = volumes.indexOf(options.voiceVolume).coerceAtLeast(0)
-+    fun flip() = setVoice(!on) { menu.refresh() }
-+    fun volume(i: Int) {
-+      options.voiceVolume = volumes[i.coerceIn(volumes.indices)]
-+      menu.refresh()
-+    }
-+    return listOf(
-+      MenuRow(
-+        "Microphone", "Your voice over the game. Best with headphones: it also hears the game from the speaker.",
-+        if (on) "ON" else "OFF", step = { flip() },
-+      ) { flip() },
-+      MenuRow("Microphone Volume", "How loud your voice is over the game.", "${volumes[at]}%", step = { volume(at + it) }) {
-+        menu.choose("Microphone Volume", volumes.map { "$it%" }, at, ::volume)
-+      },
-+    )
-+  }
-+
 +  private fun rows(menu: RetroMenu): List<MenuRow> {
 +    val on = running()
++    if (on?.live != null) return listOf(MenuRow("A live stream runs", "End it first. Go Live can save the stream as a video too."))
 +    if (on != null) {
 +      return listOf(
 +        MenuRow("Stop Recording", "Finishes the video and saves it.", GameRecorder.clock(on.length)) { stop(menu) },
 +        MenuRow("Continue Recording", "Back to the game. This menu isn't in the video.") { menu.dismiss() },
-+      ) + voiceRows(menu) + MenuRow("Recording at ${on.size}", "The other settings can be changed once it has stopped.")
++      ) + voice.rows(menu) + MenuRow("Recording at ${on.size}", "The other settings can be changed once it has stopped.")
 +    }
 +    val encoders = VideoEncoder.all
 +    val e = options.encoder ?: return listOf(MenuRow("This phone has no video encoder an app can use."))
@@ -3799,15 +4450,15 @@ index 0000000..aedee3d
 +      },
 +    ) { options.megabits = it }
 +    choice("Game Sound", "The game's own sound in the video.", listOf(true, false), options.sound, { if (it) "ON" else "OFF" }) { options.sound = it }
-+    return rows + voiceRows(menu)
++    return rows + voice.rows(menu)
 +  }
 +}
 diff --git a/android/app/src/main/java/com/rfandango/haku_x/record/RecordOptions.kt b/android/app/src/main/java/com/rfandango/haku_x/record/RecordOptions.kt
 new file mode 100644
-index 0000000..492a919
+index 0000000..09b3376
 --- /dev/null
 +++ b/android/app/src/main/java/com/rfandango/haku_x/record/RecordOptions.kt
-@@ -0,0 +1,159 @@
+@@ -0,0 +1,168 @@
 +package com.rfandango.haku_x.record
 +
 +import android.content.Context
@@ -3948,6 +4599,15 @@ index 0000000..492a919
 +    get() = prefs.getBoolean("voice", false)
 +    set(v) = prefs.edit().putBoolean("voice", v).apply()
 +
++  /** Only while the player speaks; false: all the microphone hears. */
++  @Volatile private var spoken = prefs.getBoolean("voice_spoken", true)
++  var voiceSpoken: Boolean
++    get() = spoken
++    set(v) {
++      spoken = v
++      prefs.edit().putBoolean("voice_spoken", v).apply()
++    }
++
 +  /** How loud, in percent. */
 +  @Volatile private var loud = prefs.getInt("voice_volume", 150)
 +  var voiceVolume: Int
@@ -3967,8 +4627,446 @@ index 0000000..492a919
 +      (s.width.toDouble() * s.height * fps * c.bits).toInt().coerceIn(1_500_000, 60_000_000)
 +  }
 +}
+diff --git a/android/app/src/main/java/com/rfandango/haku_x/record/Rtmp.kt b/android/app/src/main/java/com/rfandango/haku_x/record/Rtmp.kt
+new file mode 100644
+index 0000000..2359e34
+--- /dev/null
++++ b/android/app/src/main/java/com/rfandango/haku_x/record/Rtmp.kt
+@@ -0,0 +1,432 @@
++package com.rfandango.haku_x.record
++
++import java.io.BufferedInputStream
++import java.io.BufferedOutputStream
++import java.io.ByteArrayOutputStream
++import java.io.Closeable
++import java.io.DataInputStream
++import java.io.EOFException
++import java.io.IOException
++import java.io.OutputStream
++import java.net.InetSocketAddress
++import java.net.Socket
++import java.net.URI
++import java.security.SecureRandom
++import java.util.concurrent.CountDownLatch
++import java.util.concurrent.TimeUnit
++import javax.net.ssl.SSLSocket
++import javax.net.ssl.SSLSocketFactory
++import kotlin.concurrent.thread
++
++/** The server turned the stream down, in its words. */
++class RtmpRefused(message: String) : IOException(message)
++
++/**
++ * A live stream to an RTMP or RTMPS server, as Twitch and Kick take one:
++ * H.264 and AAC in FLV's packaging, over RTMP's chunks. connect, then the
++ * headers, then samples, all from one thread; an IOException ends it.
++ * The key is never put in a message.
++ */
++class RtmpPublisher(private val url: String, private val key: String, private val agent: String) : Closeable {
++  private lateinit var socket: Socket
++  private lateinit var out: OutputStream
++  private lateinit var reader: Thread
++  private val writing = Any()
++  private val ready = CountDownLatch(1)
++  @Volatile private var stream = 0
++  @Volatile private var failure: IOException? = null
++  @Volatile private var closed = false
++  @Volatile private var writeSince = 0L
++
++  /** Bytes sent so far. */
++  @Volatile var sent = 0L
++    private set
++
++  /** For how long the last write has been stuck, in ms: the network takes nothing. */
++  val stuck: Long get() = writeSince.let { if (it == 0L) 0 else (System.nanoTime() - it) / 1_000_000 }
++
++  fun connect(timeoutMs: Int = 10_000) {
++    val at = parse(url)
++    val plain = Socket()
++    socket = plain
++    plain.tcpNoDelay = true
++    plain.sendBufferSize = 1 shl 17 // what is late waits in LiveStream's queue, where it is seen
++    plain.connect(InetSocketAddress(at.host, at.port), timeoutMs)
++    plain.soTimeout = timeoutMs
++    if (at.secure) {
++      val tls = (SSLSocketFactory.getDefault() as SSLSocketFactory).createSocket(plain, at.host, at.port, true) as SSLSocket
++      tls.sslParameters = tls.sslParameters.apply { endpointIdentificationAlgorithm = "HTTPS" } // the right server, or none
++      tls.startHandshake()
++      socket = tls
++    }
++    out = BufferedOutputStream(socket.getOutputStream(), 1 shl 16)
++    val input = DataInputStream(BufferedInputStream(socket.getInputStream(), 1 shl 14))
++    handshake(input)
++    write(2, 1, 0, 0, int4(CHUNK))
++    writeChunk = CHUNK
++    socket.soTimeout = 0
++    reader = thread(name = "live.read", isDaemon = true) { read(input) }
++    command(0, "connect", 1.0) {
++      obj(
++        "app" to at.app, "type" to "nonprivate", "flashVer" to "FMLE/3.0 (compatible; $agent)", "tcUrl" to at.base,
++      )
++    }
++    if (!ready.await(timeoutMs.toLong(), TimeUnit.MILLISECONDS)) throw failure ?: IOException("the server didn't answer")
++    failure?.let { throw it }
++  }
++
++  private fun handshake(input: DataInputStream) {
++    val c1 = ByteArray(1536).also { SecureRandom().nextBytes(it) }
++    c1.fill(0, 0, 8)
++    out.write(3)
++    out.write(c1)
++    out.flush()
++    if (input.readUnsignedByte() != 3) throw IOException("this isn't an RTMP server")
++    val s1 = ByteArray(1536).also { input.readFully(it) }
++    out.write(s1)
++    out.flush()
++    input.readFully(ByteArray(1536))
++  }
++
++  // ------------------------------------------------------------- to the server
++
++  private var writeChunk = 128
++
++  /** A message in chunks: a full header, then the short one for each further chunk. */
++  private fun write(chunkStream: Int, type: Int, streamId: Int, time: Long, body: ByteArray, size: Int = body.size) {
++    failure?.let { throw it }
++    synchronized(writing) {
++      writeSince = System.nanoTime()
++      try {
++        val t = time and 0xFFFFFFFFL
++        val long = t >= 0xFFFFFF // over four and a half hours: the time comes apart
++        val h = ByteArrayOutputStream(16)
++        h.write(chunkStream)
++        h.int3(if (long) 0xFFFFFF else t.toInt())
++        h.int3(size)
++        h.write(type)
++        for (i in 0..3) h.write(streamId ushr 8 * i) // the one little-endian number
++        if (long) h.write(int4(t.toInt()))
++        out.write(h.toByteArray())
++        var at = 0
++        while (true) {
++          val n = minOf(writeChunk, size - at)
++          out.write(body, at, n)
++          at += n
++          if (at >= size) break
++          out.write(0xC0 or chunkStream)
++          if (long) out.write(int4(t.toInt()))
++        }
++        out.flush()
++        sent += size
++      } catch (e: IOException) {
++        throw failure ?: e
++      } finally {
++        writeSince = 0
++      }
++    }
++  }
++
++  private fun command(streamId: Int, name: String, transaction: Double, args: Amf.() -> Unit) =
++    write(3, 20, streamId, 0, Amf().apply { text(name); number(transaction); args() }.bytes())
++
++  /** What the stream is, for the server and the players. */
++  fun metadata(width: Int, height: Int, fps: Int, videoBits: Int, soundBits: Int) = write(
++    4, 18, stream, 0,
++    Amf().apply {
++      text("@setDataFrame")
++      text("onMetaData")
++      obj(
++        "width" to width, "height" to height, "framerate" to fps, "videocodecid" to 7, "videodatarate" to videoBits / 1000,
++        "audiocodecid" to 10, "audiodatarate" to soundBits / 1000, "audiosamplerate" to 48000, "audiosamplesize" to 16,
++        "audiochannels" to 2, "stereo" to true, "encoder" to agent,
++      )
++    }.bytes(),
++  )
++
++  /** H.264's parameter sets, without start codes. */
++  fun videoHeader(sps: ByteArray, pps: ByteArray) {
++    val b = ByteArrayOutputStream()
++    b.write(byteArrayOf(0x17, 0, 0, 0, 0))
++    b.write(byteArrayOf(1, sps[1], sps[2], sps[3], 0xFF.toByte(), 0xE1.toByte())) // lengths of four bytes, one set
++    b.write(sps.size ushr 8)
++    b.write(sps.size)
++    b.write(sps)
++    b.write(1)
++    b.write(pps.size ushr 8)
++    b.write(pps.size)
++    b.write(pps)
++    write(6, 9, stream, 0, b.toByteArray())
++  }
++
++  /** AAC's AudioSpecificConfig. */
++  fun soundHeader(config: ByteArray) = write(5, 8, stream, 0, byteArrayOf(0xAF.toByte(), 0) + config)
++
++  /** An access unit as the encoder gives it (start codes), at ms. */
++  fun video(ms: Long, keyFrame: Boolean, annexB: ByteArray) {
++    val b = ByteArrayOutputStream(annexB.size + 32)
++    b.write(byteArrayOf(if (keyFrame) 0x17 else 0x27, 1, 0, 0, 0))
++    for (r in nalUnits(annexB)) {
++      b.write(int4(r.last - r.first + 1))
++      b.write(annexB, r.first, r.last - r.first + 1)
++    }
++    write(6, 9, stream, ms, b.toByteArray())
++  }
++
++  fun sound(ms: Long, aac: ByteArray) = write(5, 8, stream, ms, byteArrayOf(0xAF.toByte(), 1) + aac)
++
++  /** Says goodbye if it can, and closes. */
++  override fun close() {
++    if (closed) return
++    closed = true
++    if (failure == null && stream != 0) {
++      runCatching { socket.soTimeout = 1000 }
++      runCatching {
++        command(0, "FCUnpublish", 6.0) { nothing(); text(key) }
++        command(0, "deleteStream", 7.0) { nothing(); number(stream.toDouble()) }
++      }
++    }
++    abort()
++  }
++
++  /** Closed at once, from any thread: a write that is stuck ends too. */
++  fun abort() {
++    closed = true
++    if (::socket.isInitialized) runCatching { socket.close() }
++  }
++
++  // ----------------------------------------------------------- from the server
++
++  private class Incoming {
++    var time = 0L
++    var size = 0
++    var type = 0
++    var body = ByteArray(0)
++    var at = 0
++    var long = false
++  }
++
++  private fun read(input: DataInputStream) {
++    try {
++      val open = HashMap<Int, Incoming>()
++      var chunk = 128
++      var received = 0L
++      var said = 0L
++      var window = 0L
++      while (true) {
++        val first = input.readUnsignedByte()
++        val id = when (val low = first and 63) {
++          0 -> 64 + input.readUnsignedByte()
++          1 -> 64 + input.readUnsignedByte() + 256 * input.readUnsignedByte()
++          else -> low
++        }
++        val m = open.getOrPut(id) { Incoming() }
++        val form = first ushr 6
++        if (form < 3) {
++          m.time = input.int3().toLong()
++          if (form < 2) {
++            m.size = input.int3()
++            m.type = input.readUnsignedByte()
++          }
++          if (form == 0) input.readInt()
++          m.long = m.time == 0xFFFFFFL
++        }
++        if (m.long) input.readInt()
++        if (m.at == 0) {
++          if (m.size > 1 shl 20) throw IOException("the server's answer makes no sense")
++          m.body = ByteArray(m.size)
++        }
++        val n = minOf(chunk, m.size - m.at)
++        input.readFully(m.body, m.at, n)
++        m.at += n
++        received += n + 12
++        if (window > 0 && received - said > window / 2) {
++          said = received
++          write(2, 3, 0, 0, int4(received.toInt()))
++        }
++        if (m.at < m.size) continue
++        m.at = 0
++        when (m.type) {
++          1 -> chunk = (m.body.int4(0) and 0x7FFFFFFF).coerceAtLeast(1)
++          5 -> window = m.body.int4(0).toLong()
++          4 -> if (m.body.size >= 6 && m.body[0].toInt() == 0 && m.body[1].toInt() == 6) { // a ping
++            write(2, 4, 0, 0, m.body.copyOf(6).also { it[1] = 7 })
++          }
++          20 -> answer(AmfReader(m.body, 0))
++          17 -> answer(AmfReader(m.body, 1))
++        }
++      }
++    } catch (e: Exception) {
++      if (!closed) {
++        failure = failure ?: if (e is EOFException) IOException("the server closed the connection") else e as? IOException ?: IOException(e.message)
++        runCatching { socket.close() }
++      }
++      ready.countDown()
++    }
++  }
++
++  private fun answer(a: AmfReader) {
++    val name = a.next() as? String ?: return
++    val transaction = runCatching { a.next() }.getOrNull() as? Double ?: 0.0 // onFCPublish comes without one
++    val rest = ArrayList<Any?>()
++    try {
++      while (a.more) rest += a.next()
++    } catch (e: IOException) {
++      // some servers end a message carelessly: what was read is what counts
++    }
++    val info = rest.filterIsInstance<Map<*, *>>().firstOrNull { it["code"] != null }
++    val code = info?.get("code") as? String ?: ""
++    val words = (info?.get("description") as? String).orEmpty().replace(key, "…").ifEmpty { code }
++    when {
++      name == "_result" && transaction == 1.0 -> {
++        command(0, "releaseStream", 2.0) { nothing(); text(key) }
++        command(0, "FCPublish", 3.0) { nothing(); text(key) }
++        command(0, "createStream", 4.0) { nothing() }
++      }
++      name == "_result" && transaction == 4.0 -> {
++        stream = (rest.lastOrNull() as? Double ?: 1.0).toInt()
++        write(4, 20, stream, 0, Amf().apply { text("publish"); number(5.0); nothing(); text(key); text("live") }.bytes())
++      }
++      name == "_error" && (transaction == 1.0 || transaction == 4.0) -> throw RtmpRefused(words.ifEmpty { "the server said no" })
++      name == "onStatus" && code == "NetStream.Publish.Start" -> ready.countDown()
++      name == "onStatus" && (info?.get("level") == "error" || code.endsWith("BadName") || code.endsWith("Denied")) -> throw RtmpRefused(words)
++      name == "close" -> throw IOException("the server closed the connection")
++    }
++  }
++
++  class Address(val host: String, val port: Int, val secure: Boolean, val app: String, val base: String)
++
++  companion object {
++    private const val CHUNK = 4096
++
++    /** An address such as rtmps://host:443/app; IllegalArgumentException: it isn't one. */
++    fun parse(url: String): Address {
++      val u = runCatching { URI(url.trim().trimEnd('/')) }.getOrNull()
++      val scheme = u?.scheme?.lowercase()
++      val app = u?.rawPath.orEmpty().trim('/') + (u?.rawQuery?.let { "?$it" } ?: "")
++      require(u != null && u.host != null && (scheme == "rtmp" || scheme == "rtmps") && app.isNotEmpty()) {
++        "The server's address has to look like rtmps://server/app."
++      }
++      val secure = scheme == "rtmps"
++      val port = if (u.port > 0) u.port else if (secure) 443 else 1935
++      return Address(u.host, port, secure, app, "$scheme://${u.host}${if (u.port > 0) ":${u.port}" else ""}/$app")
++    }
++
++    /** Where the units between start codes are. */
++    fun nalUnits(b: ByteArray): List<IntRange> {
++      val r = ArrayList<IntRange>()
++      var from = -1
++      var i = 0
++      while (i + 2 < b.size) {
++        if (b[i + 2] > 1) { // no start code reaches into the next three
++          i += 3
++        } else if (b[i].toInt() == 0 && b[i + 1].toInt() == 0 && b[i + 2].toInt() == 1) {
++          if (from >= 0) add(r, b, from, i)
++          from = i + 3
++          i += 3
++        } else {
++          i++
++        }
++      }
++      if (from >= 0) add(r, b, from, b.size)
++      return r
++    }
++
++    private fun add(r: MutableList<IntRange>, b: ByteArray, from: Int, to: Int) {
++      var end = to
++      while (end > from && b[end - 1].toInt() == 0) end-- // the next one's longer start code
++      if (end > from) r += from until end
++    }
++
++    private fun int4(v: Int) = byteArrayOf((v ushr 24).toByte(), (v ushr 16).toByte(), (v ushr 8).toByte(), v.toByte())
++    private fun ByteArrayOutputStream.int3(v: Int) {
++      write(v ushr 16)
++      write(v ushr 8)
++      write(v)
++    }
++    private fun DataInputStream.int3() = readUnsignedByte() shl 16 or readUnsignedShort()
++    private fun ByteArray.int4(at: Int): Int =
++      if (size < at + 4) 0 else (0..3).fold(0) { v, i -> v shl 8 or (this[at + i].toInt() and 0xFF) }
++  }
++}
++
++/** AMF0, what RTMP's commands are written in. */
++private class Amf {
++  private val b = ByteArrayOutputStream()
++
++  fun bytes(): ByteArray = b.toByteArray()
++
++  fun number(v: Double) {
++    b.write(0)
++    val x = v.toRawBits()
++    for (i in 7 downTo 0) b.write((x ushr 8 * i).toInt())
++  }
++
++  fun text(s: String) {
++    b.write(2)
++    bare(s)
++  }
++
++  fun nothing() = b.write(5)
++
++  fun obj(vararg fields: Pair<String, Any>) {
++    b.write(3)
++    for ((k, v) in fields) {
++      bare(k)
++      when (v) {
++        is String -> text(v)
++        is Boolean -> {
++          b.write(1)
++          b.write(if (v) 1 else 0)
++        }
++        else -> number((v as Number).toDouble())
++      }
++    }
++    b.write(byteArrayOf(0, 0, 9))
++  }
++
++  private fun bare(s: String) {
++    val t = s.toByteArray()
++    b.write(t.size ushr 8)
++    b.write(t.size)
++    b.write(t)
++  }
++}
++
++private class AmfReader(private val b: ByteArray, private var at: Int) {
++  val more get() = at < b.size
++
++  private fun byte() = if (at < b.size) b[at++].toInt() and 0xFF else throw IOException("the server's answer is cut short")
++  private fun int(n: Int) = (1..n).fold(0) { v, _ -> v shl 8 or byte() }
++  private fun bare(n: Int): String {
++    if (n < 0 || n > b.size - at) throw IOException("the server's answer is cut short")
++    return String(b, at, n).also { at += n }
++  }
++
++  fun next(): Any? = when (val t = byte()) {
++    0 -> Double.fromBits((1..8).fold(0L) { v, _ -> v shl 8 or byte().toLong() })
++    1 -> byte() != 0
++    2 -> bare(int(2))
++    3 -> fields()
++    8 -> {
++      int(4)
++      fields()
++    }
++    10 -> List(int(4).coerceIn(0, 1000)) { next() }
++    12 -> bare(int(4))
++    5, 6 -> null
++    else -> throw IOException("the server's answer has an unknown part ($t)")
++  }
++
++  private fun fields(): Map<String, Any?> {
++    val m = HashMap<String, Any?>()
++    while (true) {
++      val k = bare(int(2))
++      if (k.isEmpty() && at < b.size && b[at].toInt() == 9) {
++        at++
++        return m
++      }
++      m[k] = next()
++    }
++  }
++}
 diff --git a/android/app/src/main/res/values/strings.xml b/android/app/src/main/res/values/strings.xml
-index 10732ad..1ab8aef 100644
+index 10732ad..5c4aa31 100644
 --- a/android/app/src/main/res/values/strings.xml
 +++ b/android/app/src/main/res/values/strings.xml
 @@ -286,6 +286,7 @@
@@ -3979,13 +5077,15 @@ index 10732ad..1ab8aef 100644
    <string name="overlay_editor_cancel">Cancel</string>
    <string name="overlay_editor_done">Done</string>
    <string name="overlay_editor_fold">▲</string>
-@@ -319,6 +320,9 @@
+@@ -319,6 +320,11 @@
    <string name="mods_section_cheats">Cheats</string>
    <string name="mods_cheats_desc">Cheats can also be turned on and off from the in-game menu.</string>
    <string name="overlay_menu_cheats">Cheats</string>
 +  <string name="overlay_menu_overlay">On-Screen Overlay</string>
 +  <string name="overlay_menu_record">Record video</string>
 +  <string name="overlay_menu_recording">Recording: stop or continue</string>
++  <string name="overlay_menu_live">Go live</string>
++  <string name="overlay_menu_living">Live: end or continue</string>
    <string name="migrate_title">hakuX has a new core</string>
    <string name="migrate_subtitle">Games now run on hakuX\'s own core instead of xemu\'s. What the previous version kept comes along.</string>
    <string name="migrate_hdd_title">Xbox hard disk</string>
@@ -4087,6 +5187,65 @@ index 0000000..0e5d039
 +    assertEquals(0, c.words()[9])
 +  }
 +}
+diff --git a/android/app/src/test/java/com/rfandango/haku_x/record/LiveTest.kt b/android/app/src/test/java/com/rfandango/haku_x/record/LiveTest.kt
+new file mode 100644
+index 0000000..07dc63c
+--- /dev/null
++++ b/android/app/src/test/java/com/rfandango/haku_x/record/LiveTest.kt
+@@ -0,0 +1,53 @@
++package com.rfandango.haku_x.record
++
++import java.io.DataInputStream
++import java.net.ServerSocket
++import kotlin.concurrent.thread
++import org.junit.Assert.assertEquals
++import org.junit.Assert.assertFalse
++import org.junit.Assert.assertNotNull
++import org.junit.Assert.assertTrue
++import org.junit.Test
++
++class LiveTest {
++  @Test fun bitrates() {
++    assertTrue(LiveOptions.automatic(480, 30) < LiveOptions.automatic(720, 30))
++    assertTrue(LiveOptions.automatic(720, 30) < LiveOptions.automatic(720, 60))
++    assertTrue(LiveOptions.automatic(720, 60) <= LiveService.TWITCH.most)
++  }
++
++  @Test fun addresses() {
++    for (s in LiveService.entries) s.server?.let { RtmpPublisher.parse(it) }
++    for (bad in listOf("", "https://twitch.tv", "live.twitch.tv", "rtmp://")) {
++      assertTrue(bad, runCatching { RtmpPublisher.parse(bad) }.isFailure)
++    }
++  }
++
++  @Test fun units() {
++    val b = byteArrayOf(0, 0, 0, 1, 0x67, 5, 6, 0, 0, 1, 0x68, 7)
++    assertEquals(listOf(0x67, 0x68), RtmpPublisher.nalUnits(b).map { b[it.first].toInt() })
++  }
++
++  /** A server that hangs up: said to the player, without the key. */
++  @Test fun neverTaken() {
++    val server = ServerSocket(0)
++    val t = thread(isDaemon = true) {
++      runCatching {
++        while (true) server.accept().use { DataInputStream(it.getInputStream()).readFully(ByteArray(1537)) }
++      }
++    }
++    val log = StringBuffer()
++    val l = LiveStream(
++      "rtmp://127.0.0.1:${server.localPort}/app", "live_secret", "t", 640, 480, 30, 1_500_000, 160_000, {}, {}, { log.append(it) },
++    )
++    l.videoHeader(byteArrayOf(0, 0, 0, 1, 0x67, 100, 0, 30, 1, 0, 0, 0, 1, 0x68, 7))
++    l.soundHeader(byteArrayOf(0x11, 0x90.toByte()))
++    val until = System.nanoTime() + 15_000_000_000L
++    while (l.trouble == null && System.nanoTime() < until) Thread.sleep(50)
++    assertNotNull(l.trouble)
++    assertFalse("live_secret" in l.trouble!! + log)
++    l.stop()
++    server.close()
++    t.interrupt()
++  }
++}
 diff --git a/android/app/src/test/java/com/rfandango/haku_x/record/RecordTest.kt b/android/app/src/test/java/com/rfandango/haku_x/record/RecordTest.kt
 new file mode 100644
 index 0000000..0021892
@@ -4135,7 +5294,7 @@ index 0000000..0021892
 +  }
 +}
 diff --git a/hw/xbox/hle/vk/swapchain.c b/hw/xbox/hle/vk/swapchain.c
-index 398b7a0..8f3a479 100644
+index 398b7a0..9db1795 100644
 --- a/hw/xbox/hle/vk/swapchain.c
 +++ b/hw/xbox/hle/vk/swapchain.c
 @@ -26,6 +26,12 @@
@@ -4151,7 +5310,7 @@ index 398b7a0..8f3a479 100644
   */
  #include "hw/xbox/hle/base.h"
  #include "hw/xbox/hle/hle.h"
-@@ -37,10 +43,13 @@
+@@ -37,10 +43,14 @@
  #include "hw/xbox/hle/vk/swapchain.h"
  
  #include <android/native_window.h>
@@ -4161,11 +5320,12 @@ index 398b7a0..8f3a479 100644
  #define T (g_ps.t)
  #define PS_FRAMES 3             /* the presenter's submits in flight */
  #define PS_IMAGES 8             /* swapchain images at most */
-+#define REC_IMAGES 64           /* the encoder's: as many as it asks for (Snapdragon 8 Elite's over 8) */
++#define REC_IMAGES 64           /* the encoder's: as many as it asks for (more than 8, on some phones) */
++#define REC_STILL_NS 100000000ll        /* a live stream of a game that stands still: a frame this often */
  #define PS_RAMP 1024            /* a frame's share of the ramp buffer (768 used) */
  
  enum { P_BILINEAR, P_AREA, P_SGSR, P_FXAA, P_COUNT };
-@@ -49,7 +58,9 @@ typedef struct PsFrame {
+@@ -49,7 +59,9 @@ typedef struct PsFrame {
      VkCommandPool pool;
      VkCommandBuffer cb;
      VkSemaphore acquired;       /* its swapchain image is ready */
@@ -4176,7 +5336,7 @@ index 398b7a0..8f3a479 100644
      uint64_t value;             /* its last submit's on the timeline */
      bool ramp_stale;            /* its share of the ramp buffer is behind */
  } PsFrame;
-@@ -104,6 +115,33 @@ static struct {
+@@ -104,6 +116,34 @@ static struct {
      uint64_t shown_key;
  } g_ps;
  
@@ -4186,6 +5346,7 @@ index 398b7a0..8f3a479 100644
 +    pthread_mutex_t mu;
 +    pthread_cond_t cv;
 +    struct ANativeWindow *want; /* a reference of ours */
++    bool want_live, live;
 +    unsigned want_fps, asked, done;     /* the asking the window's thread has followed */
 +    unsigned drawn_n, left_out; /* atomic: frames */
 +    bool failed;                /* atomic */
@@ -4210,7 +5371,7 @@ index 398b7a0..8f3a479 100644
  /* ---- shaders ---- */
  
  /* rect: x0, y0, x1, y1 in the window's clip space; rot: that space turned
-@@ -395,10 +433,10 @@ static bool init(void)
+@@ -395,10 +435,10 @@ static bool init(void)
      VkPipelineLayoutCreateInfo lci = {
          .sType = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO, .setLayoutCount = 1,
          .pSetLayouts = &g_ps.dsl, .pushConstantRangeCount = 1, .pPushConstantRanges = &pcr };
@@ -4224,7 +5385,7 @@ index 398b7a0..8f3a479 100644
          .poolSizeCount = 2, .pPoolSizes = ps };
      VkBufferCreateInfo bci = { .sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO, .size = PS_FRAMES * PS_RAMP,
                                 .usage = VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT };
-@@ -427,19 +465,21 @@ static bool init(void)
+@@ -427,19 +467,21 @@ static bool init(void)
                                          .flags = VK_COMMAND_POOL_CREATE_TRANSIENT_BIT,
                                          .queueFamilyIndex = g_hvk.qfam };
          VkSemaphoreCreateInfo si = { .sType = VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO };
@@ -4249,7 +5410,26 @@ index 398b7a0..8f3a479 100644
              return false;
          }
          f->ramp_stale = true;
-@@ -865,6 +905,355 @@ static void log_path(unsigned p, bool fxaa, uint32_t vw, uint32_t vh)
+@@ -641,8 +683,18 @@ static void lose_window(void)
+     drop_window();
+ }
+ 
++/* A live stream's frame is old: the same one goes in again. */
++static bool rec_still(int64_t now)
++{
++    return g_rec.win && g_rec.live && g_ps.have && !__atomic_load_n(&g_rec.failed, __ATOMIC_RELAXED) &&
++           now - g_rec.last_ns > REC_STILL_NS;
++}
++
+ bool hle_present_unchanged(struct ANativeWindow *win, uint64_t key)
+ {
++    if (rec_still(hle_now_ns())) {
++        return false;
++    }
+     if (!g_ps.shown || !win || win != g_ps.win || g_ps.stale || !g_ps.sc || key != g_ps.shown_key ||
+         (uint32_t)ANativeWindow_getWidth(win) != g_ps.wsize.width ||
+         (uint32_t)ANativeWindow_getHeight(win) != g_ps.wsize.height || hle_disp_gamma_seq() != g_ps.ramp_gen) {
+@@ -865,6 +917,357 @@ static void log_path(unsigned p, bool fxaa, uint32_t vw, uint32_t vh)
              p == P_AREA ? "averaged down" : p == P_SGSR ? "scaled up by SGSR" : "bilinear");
  }
  
@@ -4276,7 +5456,7 @@ index 398b7a0..8f3a479 100644
 +
 +/* ---- the recording ---- */
 +
-+bool hle_record_set(struct ANativeWindow *win, unsigned fps)
++bool hle_record_set(struct ANativeWindow *win, unsigned fps, bool live)
 +{
 +    if (win) {
 +        ANativeWindow_acquire(win);
@@ -4287,6 +5467,7 @@ index 398b7a0..8f3a479 100644
 +    }
 +    g_rec.want = win;
 +    g_rec.want_fps = fps;
++    g_rec.want_live = live;
 +    if (win) {
 +        __atomic_store_n(&g_rec.drawn_n, 0, __ATOMIC_RELAXED);
 +        __atomic_store_n(&g_rec.left_out, 0, __ATOMIC_RELAXED);
@@ -4470,6 +5651,7 @@ index 398b7a0..8f3a479 100644
 +    struct ANativeWindow *want = g_rec.want;
 +    g_rec.want = NULL;                  /* its reference is this thread's now */
 +    g_rec.fps = g_rec.want_fps ? g_rec.want_fps : 60;
++    g_rec.live = g_rec.want_live;
 +    pthread_mutex_unlock(&g_rec.mu);
 +
 +    if (g_ps.inited && !g_ps.failed) {
@@ -4504,12 +5686,12 @@ index 398b7a0..8f3a479 100644
 +/* Whether the frame shown goes into the recording: a new one, at its time. */
 +static bool rec_due(void)
 +{
-+    if (!g_rec.win || !g_ps.have || g_rec.serial == g_ps.serial ||
++    const int64_t now = hle_now_ns(), step = 1000000000ll / (g_rec.fps ? g_rec.fps : 60);
++    if (!g_rec.win || !g_ps.have || (g_rec.serial == g_ps.serial && !rec_still(now)) ||
 +        __atomic_load_n(&g_rec.failed, __ATOMIC_RELAXED)) {
 +        return false;
 +    }
 +    g_rec.serial = g_ps.serial;
-+    const int64_t now = hle_now_ns(), step = 1000000000ll / g_rec.fps;
 +    if (now < g_rec.due_ns - 8000000ll) {
 +        return false;                   /* over the video's frame rate */
 +    }
@@ -4517,7 +5699,7 @@ index 398b7a0..8f3a479 100644
 +    /* An encoder that is behind has its images, and waiting for one (older
 +     * Androids do, whatever the timeout) would hold the window up. */
 +    const int64_t out = __atomic_load_n(&g_rec.out_ns, __ATOMIC_RELAXED);
-+    if (out && g_rec.last_ns - out > 250000000ll && now - g_rec.last_ns < 1000000000ll) {
++    if (out && g_rec.last_ns - out > (g_rec.live ? 5 * REC_STILL_NS : 250000000ll) && now - g_rec.last_ns < 1000000000ll) {
 +        __atomic_fetch_add(&g_rec.left_out, 1, __ATOMIC_RELAXED);
 +        return false;
 +    }
@@ -4605,7 +5787,7 @@ index 398b7a0..8f3a479 100644
  void hle_present_end(float sx, float sy, bool fxaa, int upscale, bool average, uint64_t key)
  {
      g_ps.shown = false;
-@@ -926,23 +1315,9 @@ void hle_present_end(float sx, float sy, bool fxaa, int upscale, bool average, u
+@@ -926,23 +1329,9 @@ void hle_present_end(float sx, float sy, bool fxaa, int upscale, bool average, u
              VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT);
      rendering(cb, g_ps.view[g_ps.idx], iw, ih, true);
      if (g_ps.have) {
@@ -4630,7 +5812,7 @@ index 398b7a0..8f3a479 100644
          quad(cb, f, 0, g_ps.pipe[p], src, pc, iw, ih);
          log_path(p, fxaa_done, (uint32_t)(vw + 0.5f), (uint32_t)(vh + 0.5f));
      }
-@@ -992,7 +1367,9 @@ void hle_present_end(float sx, float sy, bool fxaa, int upscale, bool average, u
+@@ -992,7 +1381,9 @@ void hle_present_end(float sx, float sy, bool fxaa, int upscale, bool average, u
      } else {
          hle_vk_check(r, "vkQueueSubmit2 (present)");
      }
@@ -4641,7 +5823,7 @@ index 398b7a0..8f3a479 100644
          g_ps.using = false;
          hle_disp_use_end();
      }
-@@ -1009,6 +1386,15 @@ void hle_present_end(float sx, float sy, bool fxaa, int upscale, bool average, u
+@@ -1009,6 +1400,15 @@ void hle_present_end(float sx, float sy, bool fxaa, int upscale, bool average, u
          g_present_ns += hle_now_ns() - tp0;
          hle_vk_queue_unlock();
      }
@@ -4658,18 +5840,19 @@ index 398b7a0..8f3a479 100644
          g_ps.shown = true;
          g_ps.shown_key = key;
 diff --git a/hw/xbox/hle/vk/swapchain.h b/hw/xbox/hle/vk/swapchain.h
-index c1c1c94..9e29c42 100644
+index c1c1c94..82f70db 100644
 --- a/hw/xbox/hle/vk/swapchain.h
 +++ b/hw/xbox/hle/vk/swapchain.h
-@@ -37,4 +37,24 @@ bool hle_present_frame(uint32_t *w, uint32_t *h);
+@@ -37,4 +37,25 @@ bool hle_present_frame(uint32_t *w, uint32_t *h);
   * key: what hle_present_unchanged compares next. */
  void hle_present_end(float sx, float sy, bool fxaa, int upscale, bool average, uint64_t key);
  
 +/* The recording (native/core/record.h): each new front frame, at most fps a
 + * second, drawn into win too, a video encoder's input surface, at its size.
-+ * NULL: it ends; false if the window's thread hasn't let go of the surface
++ * live: a stream: a game that stands still is drawn again, some times a
++ * second, so that whoever takes it doesn't see it end. NULL: it ends; false if the window's thread hasn't let go of the surface
 + * within a second (it will, before it draws again). Any thread. */
-+bool hle_record_set(struct ANativeWindow *win, unsigned fps);
++bool hle_record_set(struct ANativeWindow *win, unsigned fps, bool live);
 +/* Frames drawn, and left out because the encoder was behind; failed: the
 + * surface can't be drawn to (any more). Any thread. */
 +void hle_record_stats(unsigned *drawn, unsigned *left_out, bool *failed);
@@ -5174,10 +6357,10 @@ index dfd48bd..0773175 100644
      hle_present_end(sx, sy, fxaa, upscale, g_dbg.average, key);
 diff --git a/native/app/record_jni.c b/native/app/record_jni.c
 new file mode 100644
-index 0000000..4c53a83
+index 0000000..d017d1c
 --- /dev/null
 +++ b/native/app/record_jni.c
-@@ -0,0 +1,117 @@
+@@ -0,0 +1,123 @@
 +/*
 + * hakuX native core, app front end — recording the game to a video
 + * (com.rfandango.haku_x.record.RecordCore): the encoder's surface to the
@@ -5202,14 +6385,14 @@ index 0000000..4c53a83
 +    return (int64_t)ts.tv_sec * 1000000000ll + ts.tv_nsec;
 +}
 +
-+FN(jboolean, begin)(JNIEnv *env, jclass cls, jobject surface, jint fps)
++FN(jboolean, begin)(JNIEnv *env, jclass cls, jobject surface, jint fps, jboolean live)
 +{
 +    struct ANativeWindow *win = ANativeWindow_fromSurface(env, surface);
 +    if (!win) {
 +        return false;
 +    }
-+    nc_rec_begin(mono_ns(), nc_paused());
-+    hle_record_set(win, (unsigned)fps);
++    nc_rec_begin(mono_ns(), nc_paused(), live);
++    hle_record_set(win, (unsigned)fps, live);
 +    ANativeWindow_release(win);         /* the presenter has its own */
 +    return true;
 +}
@@ -5217,7 +6400,7 @@ index 0000000..4c53a83
 +/* No more picture; false: the surface is still held (the app in the background). */
 +FN(jboolean, endPicture)(JNIEnv *env, jclass cls)
 +{
-+    return hle_record_set(NULL, 0);
++    return hle_record_set(NULL, 0, false);
 +}
 +
 +FN(void, endSound)(JNIEnv *env, jclass cls)
@@ -5233,6 +6416,12 @@ index 0000000..4c53a83
 +FN(void, encoded)(JNIEnv *env, jclass cls, jlong mono)
 +{
 +    hle_record_encoded(mono);
++}
++
++/* What of it goes in: all, or what is spoken; aloud: the game comes from the loudspeaker (record.h). */
++FN(void, voiceWhen)(JNIEnv *env, jclass cls, jboolean spoken, jboolean aloud)
++{
++    nc_rec_voice_when(spoken, aloud);
 +}
 +
 +/* What the microphone heard from at on: n frames, mono. */
@@ -5849,15 +7038,16 @@ index 0000000..e4fd2f7
 +#endif
 diff --git a/native/core/record.c b/native/core/record.c
 new file mode 100644
-index 0000000..42a45f6
+index 0000000..d5e5cb2
 --- /dev/null
 +++ b/native/core/record.c
-@@ -0,0 +1,225 @@
+@@ -0,0 +1,317 @@
 +/*
 + * hakuX native core — a recording's clock and sound (record.h).
 + */
 +#include "native/core/record.h"
 +
++#include <math.h>
 +#include <pthread.h>
 +#include <string.h>
 +
@@ -5870,9 +7060,13 @@ index 0000000..42a45f6
 +
 +enum { GAME, VOICE, LANES };
 +
++#define BEFORE 14u                      /* blocks let in from before a voice is noticed: a word's start */
++#define AFTER_NS 600000000ll            /* and it is listened to this long after */
++
 +typedef struct Block {
 +    int64_t at;                         /* monotonic */
 +    uint32_t frames;
++    bool heard;                         /* atomic; the voice's: let in */
 +    int16_t pcm[BLOCK * 2];
 +} Block;
 +
@@ -5893,16 +7087,25 @@ index 0000000..42a45f6
 +    int64_t from[PAUSES], to[PAUSES];   /* the pauses; the last's to: INT64_MAX while in it */
 +    unsigned n;
 +    bool on;                            /* atomic */
++    bool live;                          /* under mu */
 +    uint64_t out;                       /* frames given; the consumer's */
 +    Lane lane[LANES];
++    float open;                         /* the consumer's: how far the voice is let in now */
++    float loud;                         /* atomic: the game's level lately, held a while */
++    /* the microphone's caller's */
++    bool spoken, loudspeaker;           /* atomic */
++    float noise, back;                  /* the room's level; the game's come back, of its own */
++    unsigned over;                      /* blocks in a row too loud for either */
++    int64_t until;
 +} g = {.mu = PTHREAD_MUTEX_INITIALIZER};
 +
-+void nc_rec_begin(int64_t now_ns, bool paused)
++void nc_rec_begin(int64_t now_ns, bool paused, bool live)
 +{
 +    pthread_mutex_lock(&g.mu);
 +    g.start = now_ns;
 +    g.n = 0;
-+    if (paused) {
++    g.live = live;
++    if (paused && !live) {
 +        g.from[0] = now_ns;
 +        g.to[0] = INT64_MAX;
 +        g.n = 1;
@@ -5918,6 +7121,7 @@ index 0000000..42a45f6
 +        l->late = 0;
 +    }
 +    g.out = 0;
++    g.open = __atomic_load_n(&g.spoken, __ATOMIC_RELAXED) ? 0 : 1;
 +    __atomic_store_n(&g.on, true, __ATOMIC_RELEASE);
 +}
 +
@@ -5935,7 +7139,9 @@ index 0000000..42a45f6
 +{
 +    pthread_mutex_lock(&g.mu);
 +    const bool in = g.n && g.to[g.n - 1] == INT64_MAX;
-+    if (on && !in) {
++    if (g.live) {
++        /* the picture stands still, the time doesn't */
++    } else if (on && !in) {
 +        if (g.n == PAUSES) {            /* the first two as one: only times long past them are asked for */
 +            g.from[1] = g.from[0] + (g.from[1] - g.to[0]);
 +            memmove(g.from, g.from + 1, (PAUSES - 1) * sizeof(g.from[0]));
@@ -5976,10 +7182,32 @@ index 0000000..42a45f6
 +    return l->head - __atomic_load_n(&l->tail, __ATOMIC_ACQUIRE) == BLOCKS ? NULL : &l->ring[l->head % BLOCKS];
 +}
 +
++static float level(const int16_t *pcm, unsigned n, unsigned step)
++{
++    float sum = 0;
++    for (unsigned i = 0; i < n; i++) {
++        const float x = pcm[i * step];
++        sum += x * x;
++    }
++    return n ? sqrtf(sum / (float)n) : 0;
++}
++
++static float get(const float *p)
++{
++    float v;
++    __atomic_load(p, &v, __ATOMIC_RELAXED);
++    return v;
++}
++
 +void nc_rec_sound(const int16_t *pcm, unsigned frames, int64_t now_ns)
 +{
 +    Lane *l = &g.lane[GAME];
 +    Block *b;
++    if (nc_rec_on()) {                  /* the loudest of the last few tenths of a second: it takes a while to come back */
++        const float now = level(pcm, frames * 2, 1), held = get(&g.loud) * expf(-(float)frames / (0.25f * NC_REC_RATE));
++        const float v = now > held ? now : held;
++        __atomic_store(&g.loud, &v, __ATOMIC_RELAXED);
++    }
 +    for (unsigned at = 0; at < frames && nc_rec_on() && (b = next(l)); at += b->frames) {
 +        b->frames = frames - at < BLOCK ? frames - at : BLOCK;
 +        b->at = now_ns + (int64_t)at * 1000000000ll / NC_REC_RATE;
@@ -5993,6 +7221,42 @@ index 0000000..42a45f6
 +    return (int16_t)(v > 32767 ? 32767 : v < -32768 ? -32768 : v);
 +}
 +
++void nc_rec_voice_when(bool spoken, bool loudspeaker)
++{
++    __atomic_store_n(&g.loudspeaker, loudspeaker, __ATOMIC_RELAXED);
++    __atomic_store_n(&g.spoken, spoken, __ATOMIC_RELAXED);
++    g.noise = 200;
++    g.back = loudspeaker ? 0.3f : 0;
++    g.over = 0;
++    g.until = 0;
++}
++
++/* Whether someone speaks in the block: it is louder than the room, and than
++ * the game as it has been coming back from the loudspeaker. */
++static bool speaks(float v, float seconds, int64_t at)
++{
++    const float game = __atomic_load_n(&g.loudspeaker, __ATOMIC_RELAXED) ? get(&g.loud) : 0;
++    const float room = fmaxf(120, g.noise * 3), echo = game * g.back * 2;
++    const bool over = v > room && v > echo;
++    /* both are learnt all the time: down soon, up slowly (a voice is there
++     * for seconds, a room and a loudspeaker for good) */
++    if (game < 100) {
++        g.noise += (v - g.noise) * seconds * (v < g.noise ? 5.0f : over ? 0.05f : 0.5f);
++    } else {
++        const float now = v / game;
++        g.back += (now - g.back) * seconds * (now < g.back ? 0.3f : over ? 0.03f : 1.5f);
++        g.back = fminf(g.back, 4);
++        if (v < g.noise) {
++            g.noise += (v - g.noise) * seconds * 5.0f;
++        }
++    }
++    g.over = over ? g.over + 1 : 0;
++    if (g.over >= 3) {
++        g.until = at + AFTER_NS;
++    }
++    return at < g.until;
++}
++
 +void nc_rec_voice(const int16_t *pcm, unsigned frames, int percent, int64_t at_ns)
 +{
 +    Lane *l = &g.lane[VOICE];
@@ -6002,6 +7266,12 @@ index 0000000..42a45f6
 +        b->at = at_ns + (int64_t)at * 1000000000ll / NC_REC_RATE;
 +        for (unsigned i = 0; i < b->frames; i++) {
 +            b->pcm[i * 2] = b->pcm[i * 2 + 1] = clip(pcm[at + i] * percent / 100);
++        }
++        const bool talk = speaks(level(pcm + at, b->frames, 1), (float)b->frames / NC_REC_RATE, b->at);
++        const bool in = talk || !__atomic_load_n(&g.spoken, __ATOMIC_RELAXED);
++        __atomic_store_n(&b->heard, in, __ATOMIC_RELAXED);
++        for (uint32_t i = 1; talk && i <= BEFORE && i < l->head - __atomic_load_n(&l->tail, __ATOMIC_ACQUIRE); i++) {
++            __atomic_store_n(&l->ring[(l->head - i) % BLOCKS].heard, true, __ATOMIC_RELAXED);
 +        }
 +        __atomic_store_n(&l->head, l->head + 1, __ATOMIC_RELEASE);
 +    }
@@ -6052,7 +7322,18 @@ index 0000000..42a45f6
 +            continue;                   /* its silence first */
 +        }
 +        const unsigned left = b->frames - l->used, k = left < n - at ? left : n - at;
-+        for (unsigned i = 0; heard && i < k * 2; i++) {
++        if (l == &g.lane[VOICE]) {      /* let in and out softly, over some hundredths of a second */
++            const float to = __atomic_load_n(&b->heard, __ATOMIC_RELAXED) ? 1.0f : 0.0f;
++            const float step = to > g.open ? 1.0f / 480 : -1.0f / 4800;
++            for (unsigned i = 0; i < k; i++) {
++                g.open = fminf(1, fmaxf(0, g.open + (to == g.open ? 0 : step)));
++                for (unsigned c = 0; c < 2; c++) {
++                    int16_t *o = &out[(at + i) * 2 + c];
++                    *o = clip(*o + (int32_t)((float)b->pcm[(l->used + i) * 2 + c] * g.open));
++                }
++            }
++        }
++        for (unsigned i = 0; l == &g.lane[GAME] && heard && i < k * 2; i++) {
 +            out[at * 2 + i] = clip(out[at * 2 + i] + b->pcm[l->used * 2 + i]);
 +        }
 +        l->used += k;
@@ -6080,10 +7361,10 @@ index 0000000..42a45f6
 +}
 diff --git a/native/core/record.h b/native/core/record.h
 new file mode 100644
-index 0000000..2484997
+index 0000000..2f9d3d0
 --- /dev/null
 +++ b/native/core/record.h
-@@ -0,0 +1,50 @@
+@@ -0,0 +1,55 @@
 +/*
 + * hakuX native core — recording the game to a video (the in-game menu's
 + * Record Video): its clock and its sound. The picture is the presenter's
@@ -6109,8 +7390,9 @@ index 0000000..2484997
 +
 +#define NC_REC_RATE 48000
 +
-+/* A recording from now on (paused: the game stands still now), and its end. */
-+void nc_rec_begin(int64_t now_ns, bool paused);
++/* A recording from now on (paused: the game stands still now), and its end.
++ * live: a live stream, whose time goes on through the pauses. */
++void nc_rec_begin(int64_t now_ns, bool paused, bool live);
 +void nc_rec_end(void);
 +bool nc_rec_on(void);
 +/* The emulation paused or resumed; any time. */
@@ -6121,6 +7403,10 @@ index 0000000..2484997
 +
 +/* 48 kHz stereo played at now_ns: the audio callback's, never waits. */
 +void nc_rec_sound(const int16_t *pcm, unsigned frames, int64_t now_ns);
++/* What of the microphone's goes in: all of it, or only while someone speaks.
++ * loudspeaker: the game is heard from one, by the microphone too: it is told
++ * from a voice by how loud it comes back. */
++void nc_rec_voice_when(bool spoken, bool loudspeaker);
 +/* 48 kHz mono whose first frame the microphone heard at at_ns, this many
 + * percent as loud. One caller at a time. */
 +void nc_rec_voice(const int16_t *pcm, unsigned frames, int percent, int64_t at_ns);
@@ -7170,16 +8456,18 @@ index 0000000..ded3f04
 +}
 diff --git a/tests/hle/test_record.c b/tests/hle/test_record.c
 new file mode 100644
-index 0000000..eaa3fca
+index 0000000..149996a
 --- /dev/null
 +++ b/tests/hle/test_record.c
-@@ -0,0 +1,210 @@
+@@ -0,0 +1,308 @@
 +/*
 + * hakuX native core — a recording's clock and sound (native/core/record.c).
 + */
 +#include "hle_test.h"
 +
 +#include "native/core/record.h"
++
++#include <math.h>
 +
 +#define MS 1000000ll
 +#define T0 (5000 * MS)
@@ -7189,7 +8477,7 @@ index 0000000..eaa3fca
 +static void test_clock(void)
 +{
 +    bool in;
-+    nc_rec_begin(T0, false);
++    nc_rec_begin(T0, false, false);
 +    HT_CHECK(nc_rec_time(T0 - 1, &in) == 0 && in);
 +    HT_CHECK(nc_rec_time(T0 + 10 * MS, &in) == 10 * MS && !in);
 +    nc_rec_pause(true, T0 + 100 * MS);
@@ -7202,7 +8490,7 @@ index 0000000..eaa3fca
 +    nc_rec_pause(true, T0 + 1200 * MS);
 +    nc_rec_pause(false, T0 + 1300 * MS);
 +    HT_CHECK(nc_rec_time(T0 + 1400 * MS, &in) == 300 * MS && !in);
-+    nc_rec_begin(T0, true);             /* begun from the menu */
++    nc_rec_begin(T0, true, false);             /* begun from the menu */
 +    HT_CHECK(nc_rec_time(T0 + 900 * MS, &in) == 0 && in);
 +    nc_rec_pause(false, T0 + 900 * MS);
 +    HT_CHECK(nc_rec_time(T0 + 950 * MS, &in) == 50 * MS && !in);
@@ -7210,7 +8498,7 @@ index 0000000..eaa3fca
 +
 +static void test_many_pauses(void)
 +{
-+    nc_rec_begin(T0, false);
++    nc_rec_begin(T0, false, false);
 +    int64_t t = T0;
 +    for (int i = 0; i < 2000; i++) {
 +        nc_rec_pause(true, t += 10 * MS);
@@ -7269,7 +8557,7 @@ index 0000000..eaa3fca
 +    for (int i = 0; i < 4096 * 2; i++) {
 +        g_in[i] = (int16_t)(i + 1);
 +    }
-+    nc_rec_begin(T0, false);
++    nc_rec_begin(T0, false, false);
 +    nc_rec_sound(g_in, 1500, T0);       /* over a block: in order, all of it */
 +    HT_EQ_U32(nc_rec_pull(g_out, 48000, true, false, T0 + 40 * MS), 0);     /* more may still come */
 +    HT_EQ_U32(nc_rec_pull(g_out, 100, true, false, T0 + 1000 * MS), 100);
@@ -7279,20 +8567,20 @@ index 0000000..eaa3fca
 +    HT_CHECK(g_out[0] == 0);
 +
 +    /* a pause: nothing played in it, no silence for it */
-+    nc_rec_begin(T0, false);
++    nc_rec_begin(T0, false, false);
 +    nc_rec_pause(true, T0 + 500 * MS);
 +    nc_rec_pause(false, T0 + 60500 * MS);
 +    HT_CHECK(pull(T0 + 61000 * MS, true) == 48000);
 +
 +    /* turned off, the game isn't heard, the voice is */
-+    nc_rec_begin(T0, false);
++    nc_rec_begin(T0, false, false);
 +    nc_rec_sound(g_in, 480, T0);
 +    nc_rec_voice(g_in, 480, 100, T0);
 +    HT_EQ_U32(nc_rec_pull(g_out, 480, false, true, T0 + 10 * MS), 480);
 +    HT_CHECK(g_out[0] == 1 && g_out[1] == 1 && g_out[2] == 2);
 +
 +    /* louder than there is room for */
-+    nc_rec_begin(T0, false);
++    nc_rec_begin(T0, false, false);
 +    int16_t loud[2] = {30000, -30000};
 +    nc_rec_sound(loud, 1, T0);
 +    nc_rec_voice(loud, 1, 300, T0);
@@ -7306,7 +8594,7 @@ index 0000000..eaa3fca
 +{
 +    for (int lane = 0; lane < 2; lane++) {
 +        for (int way = -1; way <= 1; way++) {
-+            nc_rec_begin(T0, false);
++            nc_rec_begin(T0, false, false);
 +            int64_t t = T0, own = 0, off = 0;
 +            g_n = g_worst = g_marks = 0;
 +            for (int i = 0; i < 360000; i++) {
@@ -7335,7 +8623,7 @@ index 0000000..eaa3fca
 +/* The voice comes on in the middle. */
 +static void test_voice_later(void)
 +{
-+    nc_rec_begin(T0, false);
++    nc_rec_begin(T0, false, false);
 +    g_n = g_worst = g_marks = 0;
 +    for (int i = 0; i < 1000; i++) {
 +        const int64_t t = T0 + i * 10 * MS;
@@ -7354,7 +8642,7 @@ index 0000000..eaa3fca
 +/* Nobody pulls for a while: no harm, and it lines up again. */
 +static void test_full(void)
 +{
-+    nc_rec_begin(T0, false);
++    nc_rec_begin(T0, false, false);
 +    for (int i = 0; i < 2000; i++) {
 +        block(0, T0 + i * 10 * MS, 10 * MS);
 +    }
@@ -7374,8 +8662,104 @@ index 0000000..eaa3fca
 +    HT_EQ_U32(g_marks, 0);
 +}
 +
++/* A live stream's time goes on through a pause. */
++static void test_live(void)
++{
++    bool in;
++    nc_rec_begin(T0, true, true);
++    HT_CHECK(nc_rec_time(T0 + 10 * MS, &in) == 10 * MS && !in);
++    nc_rec_pause(true, T0 + 20 * MS);
++    HT_CHECK(nc_rec_time(T0 + 5000 * MS, &in) == 5000 * MS && !in);
++    HT_CHECK(pull(T0 + 5000 * MS, true) == 240000);     /* silence, not nothing */
++}
++
++static float noise(void)
++{
++    static uint32_t s = 1;
++    s = s * 1664525u + 1013904223u;
++    return (float)(int32_t)s / 2147483648.0f;
++}
++
++/* Within what is let in around it. */
++static bool near_speech(const bool *spoke, unsigned at)
++{
++    for (unsigned i = at < 80 ? 0 : at - 80; i < at + 20; i++) {
++        if (spoke[i]) {
++            return true;
++        }
++    }
++    return false;
++}
++
++/* Someone at a phone for a minute: quiet, or the game from its loudspeaker (back of
++ * it as loud, 60 ms late, in bursts), or in headphones; speaking from 20 to 23 s, 31 to
++ * 31.5 s, and 40 to 48 s. How much of the voice came through, and of the rest. */
++static void someone(float back, bool loudspeaker, float voice, float room, float *said, float *rest)
++{
++    static float late[8][480];
++    double in_said = 0, out_said = 0, out_rest = 0;
++    unsigned n_rest = 0;
++    nc_rec_begin(T0, false, true);
++    nc_rec_voice_when(true, loudspeaker);
++    uint64_t done = 0;
++    static bool spoke[6100];
++    for (int i = 0; i < 6000; i++) {
++        const float s = (float)i / 100;
++        int16_t game[960], mic[480];
++        const float burst = ((i / 23) * 7919) % 10 < 7 ? 5000 : 900;   /* music and hits */
++        const bool talk = (s >= 20 && s < 23) || (s >= 31 && s < 31.5f) || (s >= 40 && s < 48);
++        const float say = talk && i % 30 < 24 ? voice : 0;              /* syllables */
++        spoke[i] = talk;
++        for (int k = 0; k < 480; k++) {
++            late[i % 8][k] = noise() * burst;
++            game[k * 2] = game[k * 2 + 1] = 0;                          /* not wanted in what is measured */
++            mic[k] = (int16_t)(late[(i + 2) % 8][k] * back + noise() * room + say * sinf((float)(i * 480 + k) * 0.05f));
++        }
++        /* its level all the same */
++        for (int k = 0; k < 480; k++) {
++            game[k * 2] = game[k * 2 + 1] = (int16_t)late[i % 8][k];
++        }
++        nc_rec_sound(game, 480, T0 + i * 10 * MS);
++        nc_rec_voice(mic, 480, 100, T0 + i * 10 * MS);
++        for (unsigned k; (k = nc_rec_pull(g_out, 480, false, false, T0 + i * 10 * MS)); done += k) {
++            const unsigned at = (unsigned)(done / 480);
++            for (unsigned j = 0; j < k; j++) {
++                const double v = g_out[j * 2];
++                if (spoke[at]) {
++                    out_said += v * v;
++                } else if (!near_speech(spoke, at)) {
++                    out_rest += v * v;
++                    n_rest++;
++                }
++            }
++            if (spoke[at]) {
++                in_said += at % 30 < 24 ? 480 * voice * voice / 2 : 0;
++            }
++        }
++    }
++    *said = (float)sqrt(out_said / in_said);
++    *rest = (float)sqrt(out_rest / n_rest);
++}
++
++static void test_spoken(void)
++{
++    static const struct { float back; bool speaker; float voice, room; } k[] = {
++        {0, false, 3000, 30}, {0, false, 1200, 150}, {0.1f, true, 3000, 40}, {0.3f, true, 6000, 40}, {0.02f, true, 1500, 60}};
++    for (unsigned i = 0; i < sizeof(k) / sizeof(k[0]); i++) {
++        float said, rest;
++        someone(k[i].back, k[i].speaker, k[i].voice, k[i].room, &said, &rest);
++        printf("  back %.2f voice %4.0f room %3.0f: %3.0f%% of the voice, %5.1f of the rest\n", (double)k[i].back,
++               (double)k[i].voice, (double)k[i].room, (double)said * 100, (double)rest);
++        HT_CHECK(said > 0.9f);
++        HT_CHECK(rest < 30);
++    }
++    nc_rec_voice_when(false, false);
++}
++
 +int main(void)
 +{
++    HT_RUN(test_live);
++    HT_RUN(test_spoken);
 +    HT_RUN(test_clock);
 +    HT_RUN(test_many_pauses);
 +    HT_RUN(test_sound);

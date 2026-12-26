@@ -4,6 +4,8 @@ import android.app.Activity
 import android.os.Bundle
 import android.util.Log
 import com.rfandango.haku_x.record.GameRecorder
+import com.rfandango.haku_x.record.LiveOptions
+import com.rfandango.haku_x.record.LiveService
 import com.rfandango.haku_x.record.RecordOptions
 import com.rfandango.haku_x.record.VideoCompression
 import com.rfandango.haku_x.record.VideoEncoder
@@ -42,13 +44,47 @@ class Main : Activity() {
     o.apply { height = 480; fps = 30; sound = false }
     // the microphone alone, whose beeps are 3 kHz
     one("voice", fromMenu = false, stopPaused = false, o.apply { voice = true; voiceVolume = 100 })
+    o.voiceSpoken = false
+    one("voice_always", fromMenu = false, stopPaused = false, o)
     o.voice = false
+    o.sound = true
+    useVulkan(true)
+    live("live", 1935, "k", o, save = true)
+    live("again", 1936, "k", o, save = false)
+    live("nobody", 1939, "secret", o, save = false)
+    useVulkan(false)
     // started in the menu and stopped there: nothing to save, no harm
     pauseGame(true)
     val none = GameRecorder.start(this, o, "none")
     Thread.sleep(500)
     say("none: saved ${none.stop().saved}")
     say("DONE")
+  }
+
+  /** A stream to a server on the computer the emulator runs on: as a recording, its pause in it. */
+  private fun live(name: String, port: Int, key: String, o: RecordOptions, save: Boolean) {
+    try {
+      val l = LiveOptions(this).apply {
+        service = LiveService.CUSTOM; server = "rtmp://10.0.2.2:$port/app"; this.key = key
+        height = 480; fps = 30; kilobits = 1500; sound = true; this.save = save
+      }
+      pauseGame(false)
+      val r = GameRecorder.goLive(this, l, o, name, "test")
+      val states = mutableListOf<Any>()
+      for (i in 0 until 180) {
+        if (i == 60) pauseGame(true)
+        if (i == 100) pauseGame(false)
+        r.live!!.state.let { if (states.lastOrNull() != it) states += it }
+        if (r.trouble != null) break
+        Thread.sleep(100)
+      }
+      say("$name: states $states, speed ${r.live!!.speed}, left out ${r.live!!.leftOut}")
+      val t = System.nanoTime()
+      val end = r.stop()
+      say("$name: live over, saved ${end.saved} in ${(System.nanoTime() - t) / 1_000_000} ms: ${end.text}")
+    } catch (e: Throwable) {
+      Log.e("RECTEST", "$name: FAILED ${e.message}", e)
+    }
   }
 
   private fun one(name: String, fromMenu: Boolean, stopPaused: Boolean, o: RecordOptions) {

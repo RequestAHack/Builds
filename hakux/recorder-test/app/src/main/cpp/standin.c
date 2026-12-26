@@ -202,13 +202,17 @@ JNIEXPORT void JNICALL Java_test_recorder_Main_useVulkan(JNIEnv *env, jobject o,
     g_vulkan = on;
 }
 
+static bool g_live;
+
 static void *picture(void *arg)
 {
+    int64_t last = 0;
     for (int64_t t = mono();;) {
         t += 1000000000ll / 60;
         sleep_to(t);
         pthread_mutex_lock(&g_mu);
-        if (g_win && !g_paused && (g_fps != 30 || (t / (1000000000ll / 60)) % 2 == 0)) {
+        if (g_win && ((!g_paused && (g_fps != 30 || (t / (1000000000ll / 60)) % 2 == 0)) || (g_live && t - last > 100000000ll))) {
+            last = t;
             ANativeWindow_Buffer b;
             const bool flash = game(mono()) % 1000000000ll < 100000000ll;
             if (v.sc) {
@@ -278,10 +282,11 @@ JNIEXPORT void JNICALL Java_test_recorder_Main_pauseGame(JNIEnv *env, jobject o,
     pthread_mutex_unlock(&g_mu);
 }
 
-FN(jboolean, begin)(JNIEnv *env, jclass cls, jobject surface, jint fps)
+FN(jboolean, begin)(JNIEnv *env, jclass cls, jobject surface, jint fps, jboolean live)
 {
     pthread_mutex_lock(&g_mu);
-    nc_rec_begin(mono(), g_paused);
+    nc_rec_begin(mono(), g_paused, live);
+    g_live = live;
     g_win = ANativeWindow_fromSurface(env, surface);
     if (g_vulkan) {
         vk_make(g_win);
@@ -311,6 +316,8 @@ FN(jboolean, endPicture)(JNIEnv *env, jclass cls)
 FN(void, endSound)(JNIEnv *env, jclass cls) { nc_rec_end(); }
 FN(jlong, time)(JNIEnv *env, jclass cls, jlong t) { return nc_rec_time(t, NULL); }
 FN(void, encoded)(JNIEnv *env, jclass cls, jlong t) {}
+
+FN(void, voiceWhen)(JNIEnv *env, jclass cls, jboolean spoken, jboolean aloud) { nc_rec_voice_when(spoken, aloud); }
 
 /* a voice of its own in the microphone's stead: a 3 kHz beep with each flash */
 FN(void, voice)(JNIEnv *env, jclass cls, jshortArray pcm, jint n, jint percent, jlong at)

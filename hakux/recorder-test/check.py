@@ -20,13 +20,19 @@ def starts(times, on):
 
 
 names = re.findall(r'RECTEST *: (\w+): saved true', log)
+if 'live: live over, saved true' not in log or 'nobody: live over, saved false' not in log or 'secret' in log:
+    bad.append('the live streams')
+if not re.search(r'again: states \[.*LIVE, AGAIN, LIVE\]', log):
+    bad.append('a lost connection not made again')
 files = {re.sub(r' \d{4}-.*', '', os.path.basename(f)): f for f in glob.glob(folder + '/**/*.mp4', recursive=True)}
 print('recorded:', names)
 if 'FAILED' in log or 'DONE' not in log or 'none: saved false' not in log:
     bad.append('the run itself')
-if len(names) < 9 or set(names) - set(files):
+if len(names) < 10 or set(names) - set(files):
     bad.append(f'videos missing: {set(names) - set(files)}')
+files.update({os.path.basename(f)[:-4]: f for f in glob.glob('live*.flv') + glob.glob('again*.flv')})
 for n, f in sorted(files.items()):
+    live = n.startswith(('live', 'again'))     # a stream: the pause is in it, in still pictures
     info = json.loads(out('ffprobe', '-v', 'error', '-count_frames', '-show_streams', '-show_format', '-of', 'json', f))
     v = next(s for s in info['streams'] if s['codec_type'] == 'video')
     a = next((s for s in info['streams'] if s['codec_type'] == 'audio'), None)
@@ -36,7 +42,7 @@ for n, f in sorted(files.items()):
     pts = [float(x) for x in out('ffprobe', '-v', 'error', '-select_streams', 'v', '-show_entries', 'frame=pts_time', '-of', 'csv=p=0', f).decode().replace(',', ' ').split()]
     w = out('ffmpeg', '-v', 'error', '-i', f, '-map', '0:v', '-fps_mode', 'passthrough', '-vf', 'scale=16:16', '-pix_fmt', 'gray', '-f', 'rawvideo', '-')
     flash = starts(pts, [sum(w[i * 256:i * 256 + 256]) > 200 * 256 for i in range(len(w) // 256)])
-    if not 6.4 < length < 8.2:
+    if not (0.7 < length < 20 if live else 6.4 < length < 8.2):
         bad.append(f'{n}: {length} s long')
     if pts != sorted(pts) or max(y - x for x, y in zip(pts, pts[1:])) > 0.5:
         bad.append(f'{n}: times out of order, or a gap')
@@ -50,7 +56,7 @@ for n, f in sorted(files.items()):
         if n == 'mute':
             if beep:
                 bad.append('mute: not silent')
-        elif len(off) < 5 or max(map(abs, off)) > 0.09:
+        elif len(off) < (3 if live else 5) or max(map(abs, off)) > 0.09:
             bad.append(f'{n}: picture and sound apart')
     else:
         bad.append(f'{n}: no sound')
