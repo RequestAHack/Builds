@@ -6983,7 +6983,7 @@ index 35877b3..c775eb2 100644
    "${CMAKE_CURRENT_SOURCE_DIR}/app/vklayer.c"
 diff --git a/native/core/denoise.c b/native/core/denoise.c
 new file mode 100644
-index 0000000..cb0d92f
+index 0000000..587c958
 --- /dev/null
 +++ b/native/core/denoise.c
 @@ -0,0 +1,247 @@
@@ -7103,7 +7103,7 @@ index 0000000..cb0d92f
 +    for (unsigned b = hi0; b < hi1; b++) {
 +        hi += re[b] * re[b] + im[b] * im[b];
 +    }
-+    const float want = 5 * log10f(fmaxf(1, hi / (lo * 0.3f)));  /* half of what it is over */
++    const float want = 10 * log10f(fmaxf(1, hi / (lo * 0.3f)));
 +    d.hiss = fmaxf(fminf(most, want), d.hiss * 0.7f);
 +    if (d.hiss < 0.1f) {
 +        return;
@@ -9294,10 +9294,10 @@ index 0000000..ded3f04
 +}
 diff --git a/tests/hle/test_record.c b/tests/hle/test_record.c
 new file mode 100644
-index 0000000..781ce02
+index 0000000..85c1627
 --- /dev/null
 +++ b/tests/hle/test_record.c
-@@ -0,0 +1,510 @@
+@@ -0,0 +1,512 @@
 +/*
 + * hakuX native core — a recording's clock and sound (native/core/record.c).
 + */
@@ -9769,14 +9769,16 @@ index 0000000..781ce02
 +{
 +    const NcDenoise how = {0, 1, 0, 0, 6};
 +    double in[2] = {0}, out[2] = {0};
-+    float was = 0;
++    float was[8] = {0};
 +    nc_denoise_reset();
 +    for (int i = 0; i < 400; i++) {
 +        int16_t p[480];
 +        const int s = i / 50 % 2;
 +        for (int j = 0; j < 480; j++) {
-+            const float n = noise(), hiss = (n - was) * 5000, vowel = 8000 * sinf((float)(i * 480 + j) * 0.05f);
-+            was = n;
++            const unsigned t = (unsigned)(i * 480 + j);
++            was[t % 8] = noise();                       /* around 6 kHz, as an s is */
++            const float hiss = (was[t % 8] + was[(t - 1) % 8] + was[(t - 2) % 8] - was[(t - 4) % 8] - was[(t - 5) % 8] - was[(t - 6) % 8]) * 3000;
++            const float vowel = 8000 * sinf((float)t * 0.05f);
 +            p[j] = (int16_t)(s ? hiss : vowel);
 +            in[s] += i % 50 >= 10 ? (double)p[j] * p[j] : 0;
 +        }
