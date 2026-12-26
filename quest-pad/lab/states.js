@@ -9,6 +9,7 @@ const load = (g, slot) => step(g, "load " + slot, async slot => { await questpad
   const url = "https://web.zquestclassic.com/play/?open=" + (process.env.Q || "/questpad/t.qst");
   let g = await open(url, "t.qst");
   await play(g);
+  console.log("LAB threads", await g.p.evaluate(() => questpadLab.threadBlocks()));
   await pause(g, true); await g.p.waitForTimeout(300); await save(g, 1); await pause(g, false); await g.shot("saved1");
   await g.key("ArrowRight", 1500); await g.p.waitForTimeout(500); await g.shot("moved");
   await pause(g, true); await g.p.waitForTimeout(300); await save(g, 2); await load(g, 1); await pause(g, false); await g.p.waitForTimeout(700); await g.shot("loaded1");
