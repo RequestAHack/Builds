@@ -52,7 +52,15 @@ for n, f in sorted(files.items()):
         at = float(a['start_time'])
         beep = starts([at + i / 48000 for i in range(0, len(pcm), k)], [max(map(abs, pcm[i:i + k])) > 3000 for i in range(0, len(pcm), k)])
         off = [min((b - x for b in beep), key=abs) for x in flash] if beep else []
+        if n.startswith('voice'):
+            off = off[1:]      # said as the microphone opened, before its noise was known
         line += f"; beeps after flashes by {[round(x * 1000) for x in off]} ms"
+        # the game flashes and beeps each second of its own time: so must the video, over the menu's pause too
+        if not live and n != 'live' and not n.startswith('voice') and len(beep) > 1:
+            apart = [max(abs(b - a - 1) for a, b in zip(x, x[1:])) for x in (flash, beep)]
+            line += f"; over the pause {apart[0] * 1000:.0f} ms off in the picture, {apart[1] * 1000:.0f} in the sound"
+            if apart[0] > 0.05 or apart[1] > 0.011:
+                bad.append(f'{n}: the pause shows')
         if n == 'mute':
             if beep:
                 bad.append('mute: not silent')

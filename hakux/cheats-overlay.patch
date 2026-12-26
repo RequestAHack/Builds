@@ -6724,10 +6724,10 @@ index 35877b3..c775eb2 100644
    "${CMAKE_CURRENT_SOURCE_DIR}/app/vklayer.c"
 diff --git a/native/core/denoise.c b/native/core/denoise.c
 new file mode 100644
-index 0000000..c03469f
+index 0000000..789a4a6
 --- /dev/null
 +++ b/native/core/denoise.c
-@@ -0,0 +1,154 @@
+@@ -0,0 +1,155 @@
 +/*
 + * hakuX native core — steady noise out of the microphone (denoise.h).
 + *
@@ -6836,7 +6836,8 @@ index 0000000..c03469f
 +        for (unsigned p = 0; p < parts; p++) {
 +            noise = fminf(noise, d.least[(d.part + PARTS - p) % PARTS][b]);
 +        }
-+        d.held[b] = d.hops <= 6 ? 0 : noise > d.held[b] * HOLD && noise < INFINITY ? noise : d.held[b] * HOLD;
++        /* not at the start, where a word said as the microphone opened is taken for noise for a moment */
++        d.held[b] = d.hops <= 6 ? 0 : d.hops < PARTS * PART || noise > d.held[b] * HOLD ? noise : d.held[b] * HOLD;
 +        noise = fmaxf(d.held[b], 1) * BIAS * OVER;
 +        const float ratio = fmaxf(now / noise - 1, 0);
 +        const float prior = 0.94f * d.prior[b] / noise + 0.06f * ratio;
@@ -7448,7 +7449,7 @@ index 0000000..e4fd2f7
 +#endif
 diff --git a/native/core/record.c b/native/core/record.c
 new file mode 100644
-index 0000000..d5e5cb2
+index 0000000..a2a7ece
 --- /dev/null
 +++ b/native/core/record.c
 @@ -0,0 +1,317 @@
@@ -7692,7 +7693,7 @@ index 0000000..d5e5cb2
 +{
 +    bool in;
 +    const int64_t want = nc_rec_time(b->at, &in);
-+    if (in) {
++    if (in && l != &g.lane[GAME]) {     /* the game plays nothing in a pause: what comes just as one begins is still of before */
 +        return false;
 +    }
 +    const int64_t have = (int64_t)(done * 1000000ull / (NC_REC_RATE / 1000));
@@ -8867,10 +8868,10 @@ index 0000000..ded3f04
 +}
 diff --git a/tests/hle/test_record.c b/tests/hle/test_record.c
 new file mode 100644
-index 0000000..31c2c25
+index 0000000..5f9468d
 --- /dev/null
 +++ b/tests/hle/test_record.c
-@@ -0,0 +1,367 @@
+@@ -0,0 +1,398 @@
 +/*
 + * hakuX native core — a recording's clock and sound (native/core/record.c).
 + */
@@ -8983,6 +8984,16 @@ index 0000000..31c2c25
 +    nc_rec_pause(true, T0 + 500 * MS);
 +    nc_rec_pause(false, T0 + 60500 * MS);
 +    HT_CHECK(pull(T0 + 61000 * MS, true) == 48000);
++
++    /* a block that comes just as the game stops, and the next as it goes on: both whole, end to end */
++    nc_rec_begin(T0, false, false);
++    nc_rec_sound(g_in, 480, T0);
++    nc_rec_pause(true, T0 + 9900000);
++    nc_rec_sound(g_in + 960, 480, T0 + 10 * MS);
++    nc_rec_pause(false, T0 + 60000 * MS);
++    nc_rec_sound(g_in + 1920, 480, T0 + 60010 * MS);
++    HT_CHECK(pull(T0 + 60030 * MS, true) >= 1440);
++    HT_CHECK(!memcmp(g_out, g_in, 1440 * 4));
 +
 +    /* turned off, the game isn't heard, the voice is */
 +    nc_rec_begin(T0, false, false);
@@ -9225,8 +9236,29 @@ index 0000000..31c2c25
 +    nc_rec_voice_when(false, false);
 +}
 +
++/* A sound now and then, the first as the microphone opens: only that one may be lost. */
++static void test_at_once(void)
++{
++    nc_denoise_reset();
++    double sum[8] = {0};
++    for (int i = 0; i < 800; i++) {
++        int16_t p[480];
++        for (int j = 0; j < 480; j++) {
++            p[j] = i % 100 < 10 ? (int16_t)(12000 * sinf((float)(i * 480 + j) * 0.39f)) : 0;
++        }
++        nc_denoise(p, 480, true);
++        for (int j = 0; j < 480; j++) {
++            sum[i / 100] += (double)p[j] * p[j];
++        }
++    }
++    for (int s = 1; s < 8; s++) {
++        HT_CHECK(sqrt(sum[s] / 4800) > 0.8 * 8485);
++    }
++}
++
 +int main(void)
 +{
++    HT_RUN(test_at_once);
 +    HT_RUN(test_humming);
 +    HT_RUN(test_live);
 +    HT_RUN(test_spoken);
