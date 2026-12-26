@@ -14,6 +14,8 @@ class Main : Activity() {
 
   override fun onCreate(b: Bundle?) {
     super.onCreate(b)
+    if (started) return // Android made the activity again: the run goes on
+    started = true
     Thread(::run).start()
   }
 
@@ -67,5 +69,9 @@ class Main : Activity() {
     } catch (e: Throwable) {
       Log.e("RECTEST", "$name: FAILED ${e.message}", e)
     }
+  }
+
+  private companion object {
+    var started = false
   }
 }
