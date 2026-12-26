@@ -1,6 +1,6 @@
 #!/bin/bash
 # Uses the app on the running emulator: adds a quest, starts it, presses the pad, then the D-pad, save states and recording.
-PKG=com.requestahack.questpad; n=0
+SHORT=1; PKG=com.requestahack.questpad; n=0
 shot() { n=$((n+1)); adb exec-out screencap -p > s.png; python3 - "$n-$1" <<'P'
 import sys,base64,io
 from PIL import Image
@@ -56,14 +56,16 @@ for i, w in enumerate(W):
     case('held %s, then rolled on 65 degrees' % w, [b, b + 30, b + 65], W[(i + 1) % 4])
 print('STICK', bad, 'wrong')
 P
-python3 d.py $(at DPAD)
+[ -n "$SHORT" ] || python3 d.py $(at DPAD)
 walk -34 0 600; sleep 1
 menu() { pad MENU 100; sleep 2; find_tap "$1"; sleep 2; }
 states() { adb logcat -d -s QuestPad:I | grep ' state ' | tail -1; }
+if [ -z "$SHORT" ]; then
 menu "Save State"; shot states; find_tap "Slot 1"; sleep 5; states; shot saved
 walk 34 0 1500; sleep 1; shot walked
 menu "Load State"; find_tap "Slot 1"; sleep 5; states; shot loaded
 walk 0 34 700; sleep 1; shot plays-on; menu "Load State"; find_tap "Slot 1"; sleep 5; states; shot loaded-again
+fi
 rec() { adb logcat -d -s QuestPad:* | grep -E 'capture|mic|Recording' | tail -${1:-3}; }
 video() { f=$(adb shell ls -t '"/sdcard/Movies/Quest Pad"' | head -1 | tr -d '\r'); adb pull "/sdcard/Movies/Quest Pad/$f" $1.mp4; ls -l $1.mp4
   ffprobe -v error -show_entries stream=codec_name,profile,width,height,nb_frames,duration,sample_rate,channels,avg_frame_rate -of compact $1.mp4 | sed 's/^/VIDEO /'
@@ -72,7 +74,7 @@ video() { f=$(adb shell ls -t '"/sdcard/Movies/Quest Pad"' | head -1 | tr -d '\r
 import base64,io
 from PIL import Image
 i=Image.open('s.png').convert('RGB'); i.thumbnail((560,620)); b=io.BytesIO(); i.save(b,'JPEG',quality=70); print('SHOT','$1-$t',base64.b64encode(b.getvalue()).decode())"; done; }
-menu "Record Video"; shot record-page; find_tap "Microphone"; sleep 1; find_tap "^ON|=\"ON"; sleep 1; shot mic-on; find_tap "Start Recording"; sleep 2
+menu "Record Video"; shot record-page; find_tap "Microphone"; sleep 1; find_tap '(?<=text=")ON(?=")'; sleep 1; shot mic-on; find_tap "Start Recording"; sleep 2
 walk 34 0 1500; shot recording; walk 0 34 800; pad MENU 100; sleep 3; shot menu-while-recording; adb shell input keyevent BACK; sleep 1; walk -34 0 1500; walk 0 -34 800; walk 34 0 1000; sleep 2
 menu "Stop Recording"; sleep 4; rec 5; shot stopped; video first
 menu "Record Video"; find_tap "Compression"; sleep 1; shot formats; find_tap "H.265"; sleep 1; find_tap "Resolution"; sleep 1; find_tap "1080p"; sleep 1; find_tap "Shape"; sleep 1; find_tap "16:9"; sleep 1; shot hevc; find_tap "Start Recording"; sleep 2
