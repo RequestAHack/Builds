@@ -5,7 +5,7 @@ exports.open = async (url, quest) => {
   const b = await firefox.launch({ headless: false, firefoxUserPrefs: { "webgl.force-enabled": true, "media.autoplay.default": 0, "media.autoplay.blocking_policy": 0 } });
   const c = await b.newContext({ viewport: { width: 640, height: 520 }, serviceWorkers: "block" });
   const p = await c.newPage();
-  p.on("console", m => { const t = m.text(); if (/questpad|LAB|abort|rror|assert/i.test(t)) console.log("  page:", t.slice(0, 300)); });
+  p.on("console", m => { const t = m.text(); if (/questpad|LAB|abort|rror|assert/i.test(t)) console.log("  page:", t.slice(0, 1800)); });
   p.on("pageerror", e => console.log("  pageerror:", String(e).slice(0, 300)));
   await p.addInitScript(() => { window.__questpadTest = true; try { if (localStorage.labSettle) window.__questpadSettle = +localStorage.labSettle; } catch {} });
   await p.addInitScript("(" + page_fn + ")();");

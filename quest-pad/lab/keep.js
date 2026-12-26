@@ -15,6 +15,9 @@ const online = process.env.ONLINE;
     console.log("LAB", op, slot, r.error || "ok", Date.now() - t + " ms, new starts for it " + starts); if (r.error === "HUNG") throw new Error("hung");
     await g.say({ t: "pause", on: false }); await g.p.waitForTimeout(900); return r; };
   await g.p.evaluate(() => 0);
+  const watch = () => g.p.evaluate(() => { let n = 0, said = 0; const f = performance.now, iv = window.setInterval; const c = new MessageChannel(); c.port1.onmessage = () => { n = 0; setTimeout0(() => c.port2.postMessage(0)); }; const setTimeout0 = f => requestIdleCallback(f); c.port2.postMessage(0);
+    performance.now = () => { if (++n > 400000 && said < 2) { said++; n = 0; console.log("LAB stuck " + new Error().stack.replace(/https:\S*?\/(zplayer\.\w+)/g, "$1").replace(/\n/g, " < ").slice(0, 1500)); } return f(); }; });
+  await watch();
   const look = () => g.p.evaluate(() => { const c = document.getElementById("canvas"), o = document.createElement("canvas"); return { threads: Object.entries(PThread.pthreads).map(([p, w]) => p + ":" + (w.questpadRuns || [])[1]).join(" "), clock: _emscripten_get_now(), sounds: Module.SDL2?.audioContext?.state, rew: [Asyncify.currData && HEAP32[Asyncify.currData + 8 >> 2], Asyncify.callstackFuncToId.size, [...Asyncify.callstackFuncToId.keys()].map(f => f.name).join("/")], held: 0, streams: FS.streams.map((f, i) => f && i > 3 ? i + f.path : 0).filter(Boolean).join() }; });
   if (!process.env.FIRST) await begin(); await play(g); if (online) { await g.shot("a"); for (let i = 0; i < 14; i++) await g.key(i % 3 ? "KeyZ" : "Enter", 150); await g.p.waitForTimeout(4000); await g.shot("b"); }
   console.log("LAB first", JSON.stringify(await look()));
