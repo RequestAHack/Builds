@@ -3198,7 +3198,7 @@ index 2f1ba76..4aad0dd 100644
  }
 diff --git a/android/app/src/main/java/com/rfandango/haku_x/record/GameRecorder.kt b/android/app/src/main/java/com/rfandango/haku_x/record/GameRecorder.kt
 new file mode 100644
-index 0000000..b4a7ae9
+index 0000000..3a2c8f5
 --- /dev/null
 +++ b/android/app/src/main/java/com/rfandango/haku_x/record/GameRecorder.kt
 @@ -0,0 +1,525 @@
@@ -3482,7 +3482,7 @@ index 0000000..b4a7ae9
 +    val whole = muxer != null && synchronized(lock) {
 +      runCatching {
 +        if (!muxing || videoSamples == 0) error("nothing in it")
-+        muxer.stop()
++        muxer?.stop()
 +      }.onFailure { Log.w(TAG, "not finished: ${it.message}") }.isSuccess
 +    }
 +    runCatching { muxer?.release() }
