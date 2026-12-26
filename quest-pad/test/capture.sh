@@ -1,6 +1,6 @@
 #!/bin/bash
 # Uses the app on the running emulator: adds a quest, starts it, presses the pad, then the D-pad, save states and recording.
-PKG=com.requestahack.questpad; n=0
+SHORT=1; PKG=com.requestahack.questpad; n=0
 shot() { n=$((n+1)); adb exec-out screencap -p > s.png; python3 - "$n-$1" <<'P'
 import sys,base64,io
 from PIL import Image
@@ -70,6 +70,11 @@ rec() { adb logcat -d -s QuestPad:* | grep -E 'capture|mic|Recording' | tail -${
 video() { f=$(adb shell ls -t '"/sdcard/Movies/Quest Pad"' | head -1 | tr -d '\r'); adb pull "/sdcard/Movies/Quest Pad/$f" $1.mp4; ls -l $1.mp4
   ffprobe -v error -show_entries stream=codec_name,profile,width,height,nb_frames,duration,sample_rate,channels,avg_frame_rate -of compact $1.mp4 | sed 's/^/VIDEO /'
   ffmpeg -hide_banner -i $1.mp4 -af volumedetect -vn -f null - 2>&1 | grep -E 'mean_volume|max_volume' | sed 's/^/VIDEO /'
+  ffmpeg -hide_banner -i $1.mp4 -vn -af astats=measure_perchannel=none -f null - 2>&1 | grep -E 'Peak count|Zero|Flat|Crest|Entropy|RMS level|Peak level' | sed 's/^/VIDEO /'
+  ffmpeg -v error -y -i $1.mp4 -lavfi showspectrumpic=s=512x256:legend=0:stop=12000 s.png && python3 -c "
+import base64,io
+from PIL import Image
+b=io.BytesIO(); Image.open('s.png').convert('RGB').save(b,'JPEG',quality=75); print('SHOT','$1-spectrum',base64.b64encode(b.getvalue()).decode())"
   for t in 1 4 8; do ffmpeg -v error -ss $t -i $1.mp4 -frames:v 1 -y s.png && python3 -c "
 import base64,io
 from PIL import Image

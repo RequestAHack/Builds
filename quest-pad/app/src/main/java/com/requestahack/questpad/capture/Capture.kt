@@ -339,11 +339,12 @@ class Capture(
             val vn = voice.take(v)
             val to = codec.getInputBuffer(i)!!
             to.clear()
+            to.order(java.nio.ByteOrder.nativeOrder()) // as the encoder wants its samples
             for (k in 0 until BLOCK) {
               val say = if (k < vn) v[k] * 1.2f else 0f
               for (c in 0..1) {
                 val play = if (k * 2 + c < gn) g[k * 2 + c].toFloat() else 0f
-                to.putShort(java.lang.Short.reverseBytes(soft(play + say)))
+                to.putShort(soft(play + say))
               }
             }
             codec.queueInputBuffer(i, 0, BLOCK * 4, done * 1_000_000 / RATE, if (ending) MediaCodec.BUFFER_FLAG_END_OF_STREAM else 0)
