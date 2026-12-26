@@ -332,8 +332,8 @@ FN(void, voice)(JNIEnv *env, jclass cls, jshortArray pcm, jint n, jint percent, 
         const int64_t s = s0 + i * 1000000000ll / 48000;
         p[i] = s >= 0 && s % 1000000000ll < 100000000ll ? (int16_t)(12000 * sin(2 * M_PI * 3000 * (double)(s % 1000000000ll) / 1e9)) : 0;
     }
-    nc_denoise(p, (unsigned)n, clean);
-    nc_rec_voice(p, (unsigned)n, percent, at - NC_DENOISE_LATE * 1000000000ll / 48000);
+    const float heard = nc_denoise(p, (unsigned)n, clean);
+    nc_rec_voice(p, (unsigned)n, percent, at - NC_DENOISE_LATE * 1000000000ll / 48000, heard);
 }
 
 FN(jint, sound)(JNIEnv *env, jclass cls, jobject buffer, jint max, jboolean game_on, jboolean last, jlong t)

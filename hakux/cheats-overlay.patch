@@ -1,5 +1,5 @@
 diff --git a/CHANGELOG.md b/CHANGELOG.md
-index c3867ea..09dd0fa 100644
+index c3867ea..77c05f2 100644
 --- a/CHANGELOG.md
 +++ b/CHANGELOG.md
 @@ -1,5 +1,20 @@
@@ -14,7 +14,7 @@ index c3867ea..09dd0fa 100644
 +- **duke-custom** — a third overlay preset, the Duke with a player's own arrangement
 +- **Controls** — every preset's layout saved to a file, and loaded from one
 +- **Memory editor** — the console's memory in hexadecimal, changed in place
-+- **Record video** — the game's own picture and sound as an MP4, without the on-screen controls and the menus: H.264, H.265 or AV1, its profile, the resolution, frame rate and bitrate; from the in-game menu, or the overlay's record button; and the player's voice over it, from the microphone, turned on and off by the overlay's button, behind a noise gate that opens as they speak or at a loudness they choose, without the hum of an air conditioner, in four strengths, and from the earphones' own microphone when they have one
++- **Record video** — the game's own picture and sound as an MP4, without the on-screen controls and the menus: H.264, H.265 or AV1, its profile, the resolution, frame rate and bitrate; from the in-game menu, or the overlay's record button; and the player's voice over it, from the microphone, turned on and off by the overlay's button, behind a noise gate that opens as they speak or at a loudness they choose, and never for a steady hum, without the hum of an air conditioner, in four strengths, and from the earphones' own microphone when they have one
 +- **Go live** — the game to Twitch, Kick or any RTMP(S) server, without the controls and menus: the resolution, frame rate and bitrate, the player's voice, a coarser picture while the network is slow, a lost connection made again, a test mode for Twitch, and a video of it on the phone if wanted
 +- **No swipe up** — sliding a finger up the screen no longer opens the in-game menu: its button and Android's back do
 +- **On-screen overlay** — the retropad-fast-forward preset, after RetroArch's, beside the Duke's; menu → On-Screen Overlay
@@ -24,7 +24,7 @@ index c3867ea..09dd0fa 100644
  
  Xbox Live through Insignia, and game fixes.
 diff --git a/android/app/build.gradle.kts b/android/app/build.gradle.kts
-index 6d3022c..8008d54 100644
+index 6d3022c..28a63a5 100644
 --- a/android/app/build.gradle.kts
 +++ b/android/app/build.gradle.kts
 @@ -74,7 +74,10 @@ android {
@@ -34,7 +34,7 @@ index 6d3022c..8008d54 100644
 -      resValue("string", "app_name", "hakuX")
 +      // an unofficial build: beside hakuX's own app, not in its place
 +      applicationIdSuffix = ".cheats"
-+      versionNameSuffix = "-cheats10"
++      versionNameSuffix = "-cheats11"
 +      resValue("string", "app_name", "hakuX Cheats")
        isMinifyEnabled = true
        proguardFiles(
@@ -3907,7 +3907,7 @@ index 0000000..faa8cd9
 +}
 diff --git a/android/app/src/main/java/com/rfandango/haku_x/record/LiveMenu.kt b/android/app/src/main/java/com/rfandango/haku_x/record/LiveMenu.kt
 new file mode 100644
-index 0000000..f9db55d
+index 0000000..430bb7a
 --- /dev/null
 +++ b/android/app/src/main/java/com/rfandango/haku_x/record/LiveMenu.kt
 @@ -0,0 +1,159 @@
@@ -4044,9 +4044,9 @@ index 0000000..f9db55d
 +      MenuRow(
 +        "Noise Gate",
 +        when (options.voiceGate) {
-+          0 -> "Always open: everything your microphone hears."
-+          1 -> "Opens while you speak, by itself: the room and the phone's speaker stay out."
-+          else -> "Opens only for what is at least this loud."
++          0 -> "No gate: everything your microphone hears."
++          1 -> "Always on: opens while you speak, by itself. The room and the phone's speaker stay out."
++          else -> "Always on: opens only for a voice at least this loud. A steady hum never opens it."
 +        },
 +        gates[gate].second, step = { gate(gate + it) },
 +      ) { menu.choose("Noise Gate", gates.map { it.second }, gate, ::gate) },
@@ -6615,7 +6615,7 @@ index dfd48bd..0773175 100644
      hle_present_end(sx, sy, fxaa, upscale, g_dbg.average, key);
 diff --git a/native/app/record_jni.c b/native/app/record_jni.c
 new file mode 100644
-index 0000000..9bb8f68
+index 0000000..132b0b5
 --- /dev/null
 +++ b/native/app/record_jni.c
 @@ -0,0 +1,143 @@
@@ -6708,8 +6708,8 @@ index 0000000..9bb8f68
 +    for (jint i = 0, k; i < n; i += k) {
 +        k = n - i < 1024 ? n - i : 1024;
 +        (*env)->GetShortArrayRegion(env, pcm, i, k, p);
-+        nc_denoise(p, (unsigned)k, clean);
-+        nc_rec_voice(p, (unsigned)k, percent, at + ((jlong)i - NC_DENOISE_LATE) * 1000000000ll / NC_REC_RATE);
++        const float heard = nc_denoise(p, (unsigned)k, clean);
++        nc_rec_voice(p, (unsigned)k, percent, at + ((jlong)i - NC_DENOISE_LATE) * 1000000000ll / NC_REC_RATE, heard);
 +    }
 +}
 +
@@ -6777,10 +6777,10 @@ index 35877b3..c775eb2 100644
    "${CMAKE_CURRENT_SOURCE_DIR}/app/vklayer.c"
 diff --git a/native/core/denoise.c b/native/core/denoise.c
 new file mode 100644
-index 0000000..3ef55bd
+index 0000000..0efa223
 --- /dev/null
 +++ b/native/core/denoise.c
-@@ -0,0 +1,163 @@
+@@ -0,0 +1,189 @@
 +/*
 + * hakuX native core — steady noise out of the microphone (denoise.h).
 + *
@@ -6804,6 +6804,7 @@ index 0000000..3ef55bd
 +#define SMOOTH 0.75f
 +#define BIAS 2.8f                       /* a noise's mean over its least */
 +#define HOLD 0.9973f                    /* what a noise was is kept 4 s: phones turn a loud talker down, the noise too */
++#define KNOWN 0.99982f                  /* a hop's share: a minute */
 +#define HELD_MOST 10.0f
 +#define START 24u                       /* hops: silent while the first of the noise is learnt (a quarter second) */
 +
@@ -6820,6 +6821,8 @@ index 0000000..3ef55bd
 +    unsigned have;                      /* of the hop */
 +    float power[BINS], least[PARTS][BINS], prior[BINS], held[BINS];
 +    unsigned hops, part;
++    float known[BINS], heard[BINS];     /* the level's own noise and prior */
++    float level[2];                     /* of the frames that make up what goes out */
 +} d;
 +
 +void nc_denoise_reset(void)
@@ -6867,6 +6870,14 @@ index 0000000..3ef55bd
 +    }
 +}
 +
++/* A band's gain: over its noise by so much. */
++static float gain_of(float now, float noise, float prior_power, float lowest)
++{
++    const float ratio = fmaxf(now / noise - 1, 0);
++    const float prior = 0.94f * prior_power / noise + 0.06f * ratio;
++    return fmaxf(lowest, prior / (1 + prior));
++}
++
 +static void frame(int strength)
 +{
 +    const bool on = strength > 0;
@@ -6885,6 +6896,7 @@ index 0000000..3ef55bd
 +    }
 +    /* at the start only the newer half: a microphone fades in */
 +    const unsigned parts = d.hops / PART / 2 + 1 < PARTS ? d.hops / PART / 2 + 1 : PARTS;
++    float sum = 0, hum = 0;
 +    for (unsigned b = 0; b < BINS; b++) {
 +        const float now = re[b] * re[b] + im[b] * im[b] + 1.0f;
 +        d.power[b] = d.hops ? SMOOTH * d.power[b] + (1 - SMOOTH) * now : now;
@@ -6897,11 +6909,19 @@ index 0000000..3ef55bd
 +        }
 +        /* not at the start, where a word said as the microphone opened is taken for noise for a moment */
 +        d.held[b] = d.hops <= 6 ? 0 : d.hops < PARTS * PART || noise > d.held[b] * HOLD ? noise : d.held[b] * HOLD;
++        /* For the level, the most a noise has been in the last minute: a phone
++         * that has turned a talker down turns an air conditioner up again once
++         * they stop, and that is no voice. */
++        d.known[b] = d.hops <= 6 ? 0 : fmaxf(noise, d.known[b] * KNOWN);
++        if (d.hops >= START) {
++            const float g = gain_of(now, fmaxf(d.known[b], 1) * BIAS * 2.0f, d.heard[b], 0);
++            d.heard[b] = g * g * now;
++            hum += (b && b < N / 2 ? 2 : 1) * fmaxf(d.known[b], 1) * BIAS;
++            sum += b && b < N / 2 ? 2 * d.heard[b] : d.heard[b];
++        }
 +        d.held[b] = fminf(d.held[b], noise * HELD_MOST);        /* a long held note has gone, and wasn't one */
 +        noise = fmaxf(d.held[b], 1) * BIAS * over;
-+        const float ratio = fmaxf(now / noise - 1, 0);
-+        const float prior = 0.94f * d.prior[b] / noise + 0.06f * ratio;
-+        const float gain = d.hops < START && on ? 0 : fmaxf(lowest, prior / (1 + prior));
++        const float gain = d.hops < START && on ? 0 : gain_of(now, noise, d.prior[b], lowest);
 +        d.prior[b] = gain * gain * now;
 +        if (on) {
 +            re[b] *= gain;
@@ -6912,6 +6932,9 @@ index 0000000..3ef55bd
 +            }
 +        }
 +    }
++    d.level[0] = d.level[1];
++    /* well under the hum it is what flutters of the hum itself */
++    d.level[1] = sum < 0.1f * hum ? 0 : sqrtf(sum / ((float)N * (float)N / 2));
 +    d.hops++;
 +    for (unsigned i = 0; i < N; i++) {  /* the inverse, by the same one */
 +        im[i] = -im[i];
@@ -6929,27 +6952,30 @@ index 0000000..3ef55bd
 +    memmove(d.in, d.in + HOP, HOP * sizeof(float));
 +}
 +
-+void nc_denoise(int16_t *pcm, unsigned n, int strength)
++float nc_denoise(int16_t *pcm, unsigned n, int strength)
 +{
 +    strength = strength < 0 ? 0 : strength > NC_DENOISE_MOST ? NC_DENOISE_MOST : strength;
 +    if (!d.ready) {
 +        nc_denoise_reset();
 +    }
++    float level = fmaxf(d.level[0], d.level[1]);
 +    for (unsigned i = 0; i < n; i++) {
 +        d.in[HOP + d.have] = pcm[i];
 +        pcm[i] = d.give[d.have];
 +        if (++d.have == HOP) {
 +            d.have = 0;
 +            frame(strength);
++            level = fmaxf(level, d.level[1]);
 +        }
 +    }
++    return level;
 +}
 diff --git a/native/core/denoise.h b/native/core/denoise.h
 new file mode 100644
-index 0000000..eeac5e6
+index 0000000..b15722c
 --- /dev/null
 +++ b/native/core/denoise.h
-@@ -0,0 +1,22 @@
+@@ -0,0 +1,23 @@
 +/*
 + * hakuX native core — a steady noise (a fan, an air conditioner) taken out of
 + * a microphone's sound: per band, what is there all the time is learnt, and
@@ -6967,9 +6993,10 @@ index 0000000..eeac5e6
 +void nc_denoise_reset(void);
 +/* n frames, 48 kHz mono, in place; strength 0: only late, up to
 + * NC_DENOISE_MOST: more of the noise goes, and more of a voice with it.
-+ * One caller at a time. */
++ * One caller at a time. Returns how loud (32768: the most) what comes out is
++ * without any steady noise, whatever the strength: a noise gate's to go by. */
 +#define NC_DENOISE_MOST 4
-+void nc_denoise(int16_t *pcm, unsigned n, int strength);
++float nc_denoise(int16_t *pcm, unsigned n, int strength);
 +
 +#endif
 diff --git a/native/core/ffwd.c b/native/core/ffwd.c
@@ -7513,7 +7540,7 @@ index 0000000..e4fd2f7
 +#endif
 diff --git a/native/core/record.c b/native/core/record.c
 new file mode 100644
-index 0000000..971fce0
+index 0000000..4851cfb
 --- /dev/null
 +++ b/native/core/record.c
 @@ -0,0 +1,359 @@
@@ -7774,7 +7801,7 @@ index 0000000..971fce0
 +    return at < g.until;
 +}
 +
-+void nc_rec_voice(const int16_t *pcm, unsigned frames, int percent, int64_t at_ns)
++void nc_rec_voice(const int16_t *pcm, unsigned frames, int percent, int64_t at_ns, float heard)
 +{
 +    Lane *l = &g.lane[VOICE];
 +    Block *b;
@@ -7784,7 +7811,7 @@ index 0000000..971fce0
 +        for (unsigned i = 0; i < b->frames; i++) {
 +            b->pcm[i * 2] = b->pcm[i * 2 + 1] = clip(pcm[at + i] * percent / 100);
 +        }
-+        const bool talk = speaks(level(pcm + at, b->frames, 1), (float)b->frames / NC_REC_RATE, b->at);
++        const bool talk = speaks(heard >= 0 ? heard : level(pcm + at, b->frames, 1), (float)b->frames / NC_REC_RATE, b->at);
 +        const bool in = talk || !__atomic_load_n(&g.gate, __ATOMIC_RELAXED);
 +        __atomic_store_n(&b->heard, in, __ATOMIC_RELAXED);
 +        for (uint32_t i = 1; talk && i <= BEFORE && i < l->head - __atomic_load_n(&l->tail, __ATOMIC_ACQUIRE); i++) {
@@ -7878,10 +7905,10 @@ index 0000000..971fce0
 +}
 diff --git a/native/core/record.h b/native/core/record.h
 new file mode 100644
-index 0000000..6107bac
+index 0000000..f4bae4f
 --- /dev/null
 +++ b/native/core/record.h
-@@ -0,0 +1,60 @@
+@@ -0,0 +1,61 @@
 +/*
 + * hakuX native core — recording the game to a video (the in-game menu's
 + * Record Video): its clock and its sound. The picture is the presenter's
@@ -7930,8 +7957,9 @@ index 0000000..6107bac
 + * percent; false: nothing heard yet. */
 +bool nc_rec_voice_levels(float *room, float *voice);
 +/* 48 kHz mono whose first frame the microphone heard at at_ns, this many
-+ * percent as loud. One caller at a time. */
-+void nc_rec_voice(const int16_t *pcm, unsigned frames, int percent, int64_t at_ns);
++ * percent as loud; heard: how loud it is for the gate (denoise.h's), under 0: as
++ * loud as it is. One caller at a time. */
++void nc_rec_voice(const int16_t *pcm, unsigned frames, int percent, int64_t at_ns, float heard);
 +/* The recording's next frames, stereo, up to max and as far as its time is
 + * at now_ns, less the while blocks take to come (last: all of it): how many.
 + * game: the game's sound in it. One caller at a time. */
@@ -8979,10 +9007,10 @@ index 0000000..ded3f04
 +}
 diff --git a/tests/hle/test_record.c b/tests/hle/test_record.c
 new file mode 100644
-index 0000000..1416b57
+index 0000000..8e58aac
 --- /dev/null
 +++ b/tests/hle/test_record.c
-@@ -0,0 +1,474 @@
+@@ -0,0 +1,476 @@
 +/*
 + * hakuX native core — a recording's clock and sound (native/core/record.c).
 + */
@@ -9052,7 +9080,7 @@ index 0000000..1416b57
 +        pcm[1] = lane ? 0 : 1000;
 +    }
 +    if (lane) {
-+        nc_rec_voice(pcm, 480, 200, t);
++        nc_rec_voice(pcm, 480, 200, t, -1);
 +    } else {
 +        nc_rec_sound(pcm, 480, t);
 +    }
@@ -9109,7 +9137,7 @@ index 0000000..1416b57
 +    /* turned off, the game isn't heard, the voice is */
 +    nc_rec_begin(T0, false, false);
 +    nc_rec_sound(g_in, 480, T0);
-+    nc_rec_voice(g_in, 480, 100, T0);
++    nc_rec_voice(g_in, 480, 100, T0, -1);
 +    HT_EQ_U32(nc_rec_pull(g_out, 480, false, true, T0 + 10 * MS), 480);
 +    HT_CHECK(g_out[0] == 1 && g_out[1] == 1 && g_out[2] == 2);
 +
@@ -9117,7 +9145,7 @@ index 0000000..1416b57
 +    nc_rec_begin(T0, false, false);
 +    int16_t loud[2] = {30000, -30000};
 +    nc_rec_sound(loud, 1, T0);
-+    nc_rec_voice(loud, 1, 300, T0);
++    nc_rec_voice(loud, 1, 300, T0, -1);
 +    HT_EQ_U32(nc_rec_pull(g_out, 1, true, true, T0 + 10 * MS), 1);
 +    HT_CHECK(g_out[0] == 32767 && g_out[1] == 2767);
 +}
@@ -9254,7 +9282,7 @@ index 0000000..1416b57
 +            game[k * 2] = game[k * 2 + 1] = (int16_t)late[i % 8][k];
 +        }
 +        nc_rec_sound(game, 480, T0 + i * 10 * MS);
-+        nc_rec_voice(mic, 480, 100, T0 + i * 10 * MS);
++        nc_rec_voice(mic, 480, 100, T0 + i * 10 * MS, -1);
 +        for (unsigned k; (k = nc_rec_pull(g_out, 480, false, false, T0 + i * 10 * MS)); done += k) {
 +            const unsigned at = (unsigned)(done / 480);
 +            for (unsigned j = 0; j < k; j++) {
@@ -9294,14 +9322,16 @@ index 0000000..1416b57
 + * turns it down with the voice, and up again after. Speech in bursts. */
 +static void test_humming(void)
 +{
-+    static const struct { float hum, voice; bool gate; } k[] = {{3500, 14000, true}, {3500, 14000, false}, {1000, 5000, true}, {20, 5000, true}};
++    static const struct { float hum, voice; int gate, strength; } k[] = {
++        {3500, 14000, NC_REC_GATE_AUTO, 3}, {3500, 14000, NC_REC_GATE_OFF, 3}, {1000, 5000, NC_REC_GATE_AUTO, 3},
++        {20, 5000, NC_REC_GATE_AUTO, 3}, {5000, 14000, -20, 0}, {5000, 14000, -50, 0}, {5000, 14000, NC_REC_GATE_AUTO, 0}};
 +    for (unsigned n = 0; n < sizeof(k) / sizeof(k[0]); n++) {
 +        double said = 0, out_said = 0, before = 0, rest = 0;
 +        float low = 0, gain = 1, phase = 0;
 +        static bool spoke[4000];
 +        uint64_t done = 0;
 +        nc_rec_begin(T0, false, true);
-+        nc_rec_voice_when(k[n].gate ? NC_REC_GATE_AUTO : NC_REC_GATE_OFF, false);
++        nc_rec_voice_when(k[n].gate, false);
 +        nc_denoise_reset();
 +        for (int i = 0; i < 4000; i++) {
 +            const float s = (float)i / 100;
@@ -9324,8 +9354,8 @@ index 0000000..1416b57
 +                said += (double)v * v;
 +                before += talk ? 0 : (double)hum * hum;
 +            }
-+            nc_denoise(mic, 480, 3);
-+            nc_rec_voice(mic, 480, 100, T0 + i * 10 * MS - NC_DENOISE_LATE * 1000000000ll / 48000);
++            const float heard = nc_denoise(mic, 480, k[n].strength);
++            nc_rec_voice(mic, 480, 100, T0 + i * 10 * MS - NC_DENOISE_LATE * 1000000000ll / 48000, heard);
 +            for (unsigned g; (g = nc_rec_pull(g_out, 480, false, false, T0 + i * 10 * MS)); done += g) {
 +                const unsigned at = (unsigned)(done / 480);
 +                for (unsigned j = 0; j < g; j++) {
@@ -9339,9 +9369,9 @@ index 0000000..1416b57
 +            }
 +        }
 +        const double kept = sqrt(out_said / said), left = sqrt(rest / before);
-+        printf("  hum %4.0f, voice %5.0f, %s: %3.0f%% of the voice, %.1f%% of the hum\n", (double)k[n].hum, (double)k[n].voice,
-+               k[n].gate ? "spoken" : "always", kept * 100, left * 100);
-+        HT_CHECK(kept > 0.75 && kept < 1.1);
++        printf("  hum %4.0f, voice %5.0f, gate %d, strength %d: %3.0f%% of the voice, %.1f%% of the hum\n", (double)k[n].hum, (double)k[n].voice,
++               k[n].gate, k[n].strength, kept * 100, left * 100);
++        HT_CHECK(kept > 0.75 && kept < (k[n].strength ? 1.1 : 1.4));
 +        HT_CHECK(left < (k[n].gate ? 0.01 : 0.08) || k[n].hum < 100);
 +    }
 +    nc_rec_voice_when(NC_REC_GATE_OFF, false);
@@ -9416,7 +9446,7 @@ index 0000000..1416b57
 +            for (int j = 0; j < 480; j++) {
 +                mic[j] = (int16_t)(amp * sinf((float)(i * 480 + j) * 0.05f));
 +            }
-+            nc_rec_voice(mic, 480, 100, T0 + i * 10 * MS);
++            nc_rec_voice(mic, 480, 100, T0 + i * 10 * MS, -1);
 +            for (unsigned k; (k = nc_rec_pull(g_out, 480, false, false, T0 + i * 10 * MS)); done += k) {
 +                const unsigned at = (unsigned)(done / 480);
 +                for (unsigned j = 0; j < k; j++) {
