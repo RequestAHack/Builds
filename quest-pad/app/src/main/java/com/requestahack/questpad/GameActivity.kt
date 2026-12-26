@@ -252,7 +252,7 @@ class GameActivity : Activity(), OnScreenController.ControllerListener {
       "state" -> stateDone(m)
       "pcm" -> {
         val at = pageClock.nanos(m.optDouble("sent"), m.optDouble("at"))
-        RecordCore.gameSound(Base64.decode(m.optString("data"), Base64.DEFAULT), m.optInt("rate"), at)
+        RecordCore.gameSound(Base64.decode(m.optString("data"), Base64.DEFAULT), m.optInt("rate"), at + PICTURE_LATE_NS)
       }
       "paused" -> {
         answered++
@@ -978,6 +978,8 @@ class GameActivity : Activity(), OnScreenController.ControllerListener {
     /** A recording's end takes a second at most; an encoder that hangs isn't waited for longer. */
     const val FINISH_MS = 4000L
     const val PAUSE_ANSWER_MS = 500L
+    /** What the game draws is on the screen, and copied, this much after the sound that goes with it is made. */
+    const val PICTURE_LATE_NS = 25_000_000L
     /** Time for the quest to be in memory before a cheat writes there. */
     const val AUTO_APPLY_MS = 20_000L
     private var shared: GeckoRuntime? = null

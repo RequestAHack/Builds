@@ -8,7 +8,12 @@ document.documentElement.append(d);
   requestAnimationFrame(frame);
 })();
 let at = null; // the game's time the next sample is for, by counting them
+let main = null; // one of the two outputs beeps, the other is silent
 page.sound(e => {
+  if (e.target !== (main = main || e.target)) {
+    for (let c = 0; c < e.outputBuffer.numberOfChannels; c++) e.outputBuffer.getChannelData(c).fill(0);
+    return;
+  }
   const b = e.outputBuffer, now = page.gameTime();
   if (at === null || Math.abs(now - at) > 120) { console.log("questpad: beep clock put right by " + (now - at)); at = now; }
   for (let i = 0; i < b.length; i++) {

@@ -64,6 +64,8 @@ script.textContent = "(" + function () {
     if (on !== paused) stand(on);
     tell({ t: "paused", on, at, sent: performance.now() });
   }
+  /** The time by the game: it stands still with it. */
+  const gameTime = () => (paused ? stoodAt : performance.now()) - stood;
   function stand(on) {
     paused = on;
     if (on) stoodAt = performance.now();
@@ -213,18 +215,45 @@ script.textContent = "(" + function () {
 
   // ---- for a recording: the game's sound as the game makes it, and the picture's place
   let listening = false;
-  /** One buffer of it, made from "at" on: nothing is made while the game is paused, so nothing of a pause is in it. */
+  // The engine has two outputs, its own sounds and its music's, which only the speaker brings
+  // together: here each has a line, and what every line in use has is added up.
+  const lines = new Map(); // node: { l, r, n (frames waiting), seen (the game's time) }
+  /** One buffer of an output, made from "at" on: nothing is made while the game is paused, so nothing of a pause is in it. */
   function heard(e, at) {
-    const b = e.outputBuffer, l = b.getChannelData(0), r = b.numberOfChannels > 1 ? b.getChannelData(1) : l;
-    const pcm = new Int16Array(l.length * 2);
-    for (let i = 0; i < l.length; i++) {
-      pcm[i * 2] = Math.max(-1, Math.min(1, l[i])) * 32767;
-      pcm[i * 2 + 1] = Math.max(-1, Math.min(1, r[i])) * 32767;
+    const b = e.outputBuffer, now = gameTime(), rate = b.sampleRate;
+    let me = lines.get(e.target);
+    if (!me) {
+      lines.set(e.target, me = { l: new Float32Array(rate | 0), r: new Float32Array(rate | 0), n: 0, seen: now });
+      console.log("questpad: listening to output " + lines.size + ", " + rate + " Hz, " + b.length + " frames");
+    }
+    if (me.n + b.length > me.l.length) me.n = 0;
+    at -= me.n * 1000 / rate;
+    me.l.set(b.getChannelData(0), me.n);
+    me.r.set(b.getChannelData(b.numberOfChannels > 1 ? 1 : 0), me.n);
+    me.n += b.length;
+    me.seen = now;
+    let k = me.n;
+    for (const [node, o] of lines) {
+      if (now - o.seen > 300) lines.delete(node); // it has ended
+      else k = Math.min(k, o.n);
+    }
+    if (!k) return;
+    const pcm = new Int16Array(k * 2);
+    for (let i = 0; i < k; i++) {
+      let l = 0, r = 0;
+      for (const o of lines.values()) { l += o.l[i]; r += o.r[i]; }
+      pcm[i * 2] = Math.max(-1, Math.min(1, l)) * 32767;
+      pcm[i * 2 + 1] = Math.max(-1, Math.min(1, r)) * 32767;
+    }
+    for (const o of lines.values()) {
+      o.l.copyWithin(0, k, o.n);
+      o.r.copyWithin(0, k, o.n);
+      o.n -= k;
     }
     const bytes = new Uint8Array(pcm.buffer);
     let t = "";
     for (let i = 0; i < bytes.length; i += 4096) t += String.fromCharCode.apply(null, bytes.subarray(i, i + 4096));
-    tell({ t: "pcm", rate: b.sampleRate, at, sent: performance.now(), data: btoa(t) });
+    tell({ t: "pcm", rate, at, sent: performance.now(), data: btoa(t) });
   }
   let rectSaid = "";
   function sendRect() {
@@ -381,8 +410,9 @@ script.textContent = "(" + function () {
       stateOp(m);
     } else if (m.t === "listen") {
       listening = m.on;
+      lines.clear();
     } else if (m.t === "test") {
-      new Function("page", m.code)({ gameTime: () => (paused ? stoodAt : performance.now()) - stood, sound: f => { testSound = f; } });
+      new Function("page", m.code)({ gameTime, sound: f => { testSound = f; } });
     } else if (m.t === "worker") {
       workerCode(m.code);
     } else if (m.t === "chunk") {

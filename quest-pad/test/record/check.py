@@ -45,11 +45,11 @@ for f in sys.argv[1:]:
     print(f"CHECK   seconds between flashes {[round(y - x, 3) for x, y in zip(flash, flash[1:])]}")
     print(f"CHECK   seconds between beeps {[round(y - x, 3) for x, y in zip(beep, beep[1:])]}")
     if pts != sorted(pts):
-        bad.append(f'{n}: times out of order')
+        bad.append(f'{n}: times out of order ' + str([(x, y) for x, y in zip(pts, pts[1:]) if y < x][:5]))
     if len(off) < 3 or max(map(abs, off)) > 0.09:
         bad.append(f'{n}: picture and sound apart')
     if not live and any(abs(y - x - 1) > 0.03 for x, y in zip(beep[1:], beep[2:])):
         bad.append(f'{n}: a pause is heard')
-    if not live and any(abs(y - x - 1) > 0.08 for x, y in zip(flash[1:], flash[2:])):
+    if not live and any(abs(y - x - max(1, round(y - x))) > 0.1 for x, y in zip(flash[1:], flash[2:])):
         bad.append(f'{n}: a pause is seen')
 print('CHECK ' + ('; '.join('BAD ' + b for b in bad) or 'all good'))

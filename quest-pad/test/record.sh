@@ -88,16 +88,19 @@ pad MIC 80; sleep 1
 pad RECORD 80; sleep 6; adb shell input keyevent HOME; sleep 5; said; latest home.mp4; adb shell am start -W -n $PKG/.MainActivity; adb shell am start -n $PKG/.GameActivity >/dev/null 2>&1; sleep 4; shot back-again
 # ---- streams, to a server here
 if ! at LIVE | grep -q .; then echo "no LIVE button"; fi
-fill() { adb shell input keyevent KEYCODE_MOVE_END; adb shell input keyevent $(yes KEYCODE_DEL | head -50); adb shell input text "$1"; sleep 1; find_tap '(?<=text=")(OK|Ok)(?=")'; sleep 1; }
+endlive() { adb shell input keyevent TAB; adb shell input keyevent TAB; adb shell input keyevent ENTER; }
+fill() { adb shell input keyevent KEYCODE_MOVE_END; adb shell input keyevent $(yes KEYCODE_DEL | head -50); adb shell input text "$1"; adb shell input keyevent ENTER; sleep 1; }
 ffmpeg -v error -y -listen 1 -i rtmp://0.0.0.0:1935/app/testkey123 -c copy -flush_packets 1 live.flv </dev/null & F=$!
 pad LIVE 80; sleep 2; shot live-page; find_tap "Service"; sleep 1; find_tap "Custom"; sleep 1; find_tap "Stream Key"; sleep 1; fill testkey123; find_tap '(?<=text=")Server(?=")'; sleep 1; fill rtmp://10.0.2.2:1935/app; shot live-set
 find_tap '(?<=text=")Go Live(?=")'; sleep 1; find_tap "Closes this menu"; sleep 8; shot live; pad MENU 100; sleep 3; adb shell input keyevent BACK; sleep 6
-pad LIVE 80; sleep 2; shot end-question; find_tap "(?i)End Stream"; sleep 5; said 12; shot live-over; for i in 1 2 3 4 5; do kill -0 $F 2>/dev/null && sleep 1; done; kill $F 2>/dev/null
+pad LIVE 80; sleep 2; shot end-question; endlive; sleep 5; said 12; shot live-over; for i in 1 2 3 4 5; do kill -0 $F 2>/dev/null && sleep 1; done; kill $F 2>/dev/null
 # a server that is lost and comes back
 python3 quest-pad/test/record/cut.py & C=$!
-pad MENU 100; sleep 2; find_tap "Go Live"; sleep 2; find_tap '(?<=text=")Server(?=")'; sleep 1; fill rtmp://10.0.2.2:1936/app; find_tap "Closes this menu"; sleep 24; pad LIVE 80; sleep 2; find_tap "(?i)End Stream"; sleep 6; said 14; kill $C 2>/dev/null
+pad MENU 100; sleep 2; find_tap "Go Live"; sleep 2; find_tap '(?<=text=")Server(?=")'; sleep 1; fill rtmp://10.0.2.2:1936/app; find_tap "Closes this menu"; sleep 24; pad LIVE 80; sleep 2; endlive; sleep 6; said 14; pkill -P $C; kill $C 2>/dev/null
+# sideways
+adb shell wm size 1170x540; sleep 5; shot sideways; pad RECORD 80; sleep 5; shot sideways-recording; pad RECORD 80; sleep 4; said 2; latest side.mp4; still side.mp4 2 side-1; adb shell wm size 540x1170; sleep 3
 adb logcat -d | grep -c testkey123 | sed 's/^/KEY IN LOG /'
 video *.mp4 *.flv
-python3 quest-pad/test/record/check.py pause.mp4 thirty.mp4 home.mp4 live.flv again1.flv again2.flv
-adb logcat -d | grep "questpad: beep" | tail -5
+python3 quest-pad/test/record/check.py pause.mp4 thirty.mp4 home.mp4 side.mp4 live.flv again1.flv again2.flv
+adb logcat -d | grep "questpad: \(beep\|listening\)" | tail -12
 echo LOGS; adb logcat -d | grep -E " (QuestPad|QuestPad-record|Isolated Web Content|AndroidRuntime|DEBUG|libc|MediaCodec|ACodec|MPEG4Writer) *:" | grep -vE "Reading|Tried to read|key |video: \{" | cut -c1-230 | tail -90
