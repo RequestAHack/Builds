@@ -10,15 +10,18 @@ exports.open = async (url, quest) => {
   await p.addInitScript("(" + page_fn + ")();");
   await p.goto(url, { waitUntil: "domcontentloaded" });
   const say = m => p.evaluate(d => document.dispatchEvent(new CustomEvent("questpad", { detail: d })), JSON.stringify(m));
-  await say({ t: "worker", code: fs.readFileSync("../quest-pad/app/src/main/assets/ext/engine.js", "utf8") });
-  await say({ t: "bar", show: false });
-  const q = fs.readFileSync("test.qst").toString("base64");
-  for (let i = 0; i < q.length; i += 524288) await say({ t: "chunk", data: q.slice(i, i + 524288) });
-  await say({ t: "quest", name: quest });
+  const again = async () => {
+    await say({ t: "worker", code: fs.readFileSync("../quest-pad/app/src/main/assets/ext/engine.js", "utf8") });
+    await say({ t: "bar", show: false });
+    const q = fs.readFileSync("test.qst").toString("base64");
+    for (let i = 0; i < q.length; i += 524288) await say({ t: "chunk", data: q.slice(i, i + 524288) });
+    await say({ t: "quest", name: quest });
+  };
+  await again();
   const key = async (code, ms = 120) => { await say({ t: "key", code, down: true }); await p.waitForTimeout(ms); await say({ t: "key", code, down: false }); await p.waitForTimeout(250); };
   let n = 0;
   const shot = async name => { const j = await p.locator("#canvas").screenshot({ type: "jpeg", quality: 60 }); console.log("SHOT", ++n + "-" + name, j.toString("base64")); };
-  return { b, p, say, key, shot };
+  return { b, p, say, key, shot, again };
 };
 exports.play = async g => {
   await g.p.waitForTimeout(25000);

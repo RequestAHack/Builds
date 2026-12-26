@@ -16,6 +16,7 @@ script.textContent = "(" + function () {
   const tell = m => document.dispatchEvent(new CustomEvent("questpad-app", { detail: JSON.stringify(m) }));
   // The game runs on this page's timers and frames: held back, it stands still.
   let paused = false, held = [];
+  const nativeTimeout = window.setTimeout.bind(window);
   const later = (start, stop, startName, stopName) => {
     window[startName] = (f, ...rest) => {
       if (typeof f !== "function") return start(f, ...rest);
@@ -47,6 +48,53 @@ script.textContent = "(" + function () {
       try { h.go(); } catch (e) { reportError(e); }
     }
   }
+  // ---- save states: all of the engine's memory, taken and put back while the game stands still
+  const PAGE = 65536;
+  /** Where the engine's own threads keep their stacks: a running thread's isn't to be touched. */
+  const threadBlocks = () => Object.keys(PThread.pthreads).map(Number).sort((a, b) => a - b).map(at => {
+    const high = new Uint32Array(Module.wasmMemory.buffer)[(at + 48) >> 2];
+    return [at, high];
+  });
+  /** Paused, and the game's main thread asleep between two steps. */
+  async function still() {
+    for (let i = 0; i < 60; i++) {
+      if (paused && held.length && Asyncify.state === 0 && Asyncify.currData) return;
+      await new Promise(r => nativeTimeout(r, 25));
+    }
+    throw new Error("The game is busy. Try again in a moment.");
+  }
+  async function takeState() {
+    await still();
+    const mem = new Uint8Array(Module.wasmMemory.buffer), words = new Float64Array(mem.buffer, 0, mem.length >> 3), pages = [];
+    for (let p = 0; p < mem.length / PAGE; p++) {
+      for (let i = p * PAGE / 8, e = i + PAGE / 8; i < e; i++) if (words[i] !== 0) { pages.push(p); break; }
+    }
+    const data = new Uint8Array(pages.length * PAGE);
+    pages.forEach((p, i) => data.set(mem.subarray(p * PAGE, (p + 1) * PAGE), i * PAGE));
+    return { head: { size: mem.length, sp: stackSave(), sleep: Asyncify.currData, threads: threadBlocks(), textures: GL.textures.length, pages }, data };
+  }
+  async function putState({ head, data }) {
+    await still();
+    const have = threadBlocks();
+    if (String(have) !== String(head.threads)) throw new Error("threads " + have + " / " + head.threads);
+    if (Module.wasmMemory.buffer.byteLength < head.size) Module.wasmMemory.grow((head.size - Module.wasmMemory.buffer.byteLength) / PAGE);
+    const mem = new Uint8Array(Module.wasmMemory.buffer), where = new Map(head.pages.map((p, i) => [p, i]));
+    // in stretches between the threads' own blocks
+    let from = 0;
+    for (const [low, high] of [...have, [mem.length, mem.length]]) {
+      for (let at = from; at < low;) {
+        const p = Math.floor(at / PAGE), end = Math.min(low, (p + 1) * PAGE), i = where.get(p);
+        if (i === undefined) mem.fill(0, at, end);
+        else mem.set(data.subarray(i * PAGE + at - p * PAGE, i * PAGE + end - p * PAGE), at);
+        at = end;
+      }
+      from = high;
+    }
+    stackRestore(head.sp);
+    Asyncify.currData = head.sleep;
+  }
+  window.questpadLab = { takeState, putState, threadBlocks, pause: on => pause(on) };
+
   /** Sound may start only once the player has done something: the pad's buttons count. */
   let soundSaid = "";
   function wakeSound() {

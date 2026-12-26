@@ -15,4 +15,4 @@ jobs:
       - run: |
           mkdir lab && cd lab && npm init -y >/dev/null && npm i playwright@latest >/dev/null 2>&1 && npx playwright install --with-deps firefox >/dev/null 2>&1
           curl -fsSL -o test.qst https://raw.githubusercontent.com/RequestAHack/Builds/e03d6d4/android/ZIslands.qst
-          cp ../quest-pad/lab/*.js . ; xvfb-run -a node lab.js
+          cp ../quest-pad/lab/*.js . ; xvfb-run -a node $(cat ../quest-pad/lab/run)
