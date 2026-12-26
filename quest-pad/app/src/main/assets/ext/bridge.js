@@ -17,6 +17,7 @@ script.textContent = "(" + function () {
   // The game runs on this page's timers and frames: held back, it stands still.
   let paused = false, held = [], stoodAt = 0, stood = 0;
   const nativeTimeout = window.setTimeout.bind(window);
+  const realNow = performance.now.bind(performance);
   const later = (start, stop, startName, stopName) => {
     window[startName] = (f, ...rest) => {
       if (typeof f !== "function") return start(f, ...rest);
@@ -43,7 +44,7 @@ script.textContent = "(" + function () {
       this.questpadMakes = f;
       making.set.call(this, f && function (e) { 
         if (paused) return;
-        const at = performance.now();
+        const at = realNow();
         f.call(this, e);
         if (testSound) testSound(e);
         if (listening) heard(e, at);
@@ -60,16 +61,16 @@ script.textContent = "(" + function () {
   }
   /** Always answered with the time from which it holds: the recording's clock goes by that. */
   function pause(on) {
-    const at = performance.now();
+    const at = realNow();
     if (on !== paused) stand(on);
-    tell({ t: "paused", on, at, sent: performance.now() });
+    tell({ t: "paused", on, at, sent: realNow() });
   }
   /** The time by the game: it stands still with it. */
-  const gameTime = () => (paused ? stoodAt : performance.now()) - stood;
+  const gameTime = () => (paused ? stoodAt : realNow()) - stood;
   function stand(on) {
     paused = on;
-    if (on) stoodAt = performance.now();
-    else stood += performance.now() - stoodAt;
+    if (on) stoodAt = realNow();
+    else stood += realNow() - stoodAt;
     for (const s of sounds) (on ? s.suspend() : s.resume()).catch(() => {});
     if (on) return;
     const go = held;
@@ -84,14 +85,22 @@ script.textContent = "(" + function () {
   // are stopped while the gate is shut, each telling where its sleep is kept. The other
   // threads only wait to be woken, which nobody does while the game stands still.
   const SLOTS = 8, SLEEPING = 0, PARKED = 1, DATA = 2, STACK = 3, NEW_DATA = 4, NEW_STACK = 5; // one worker's
-  const gate = window.crossOriginIsolated ? new Int32Array(new SharedArrayBuffer(4 * SLOTS * 65)) : null; // 0: shut
-  const workers = [];
+  const gate = window.crossOriginIsolated ? new Int32Array(new SharedArrayBuffer(4 * SLOTS * 65 + 8)) : null; // 0: shut
+  // The engine's clock, for all its threads: a loaded state goes on at the time it was saved at.
+  const shift = gate ? new Float64Array(gate.buffer, 4 * SLOTS * 65, 1) : new Float64Array(1);
+  performance.now = () => realNow() + shift[0];
+  const clock = () => performance.timeOrigin + performance.now();
+  const workers = [], SETTLE_MS = 40;
+  let started = 0, places = 0;
+  const ends = []; // places at the gate that are free again
   if (gate) {
     const Plain = window.Worker, prefix = "(" + function () {
       let gate, at;
       self.addEventListener("message", e => {
         if (!e.data || !e.data.questpadGate) return;
         gate = e.data.questpadGate; at = e.data.at;
+        const shift = new Float64Array(gate.buffer, e.data.clock, 1), now = performance.now.bind(performance);
+        performance.now = () => now() + shift[0];
         e.stopImmediatePropagation();
       });
       const start = self.setTimeout.bind(self);
@@ -118,8 +127,16 @@ script.textContent = "(" + function () {
         if (!opts || !/^em-pthread/.test(opts.name || "")) return new Plain(url, opts);
         super(URL.createObjectURL(new Blob([prefix + "importScripts(" + JSON.stringify(new URL(url, location.href).href) + ");"], { type: "text/javascript" })), opts);
         workers.push(this);
-        this.questpadAt = workers.length * SLOTS;
-        this.postMessage({ questpadGate: gate, at: this.questpadAt });
+        this.questpadAt = ends.pop() || ++places * SLOTS;
+        this.postMessage({ questpadGate: gate, at: this.questpadAt, clock: 4 * SLOTS * 65 });
+      }
+      postMessage(m, ...rest) {
+        super.postMessage(m, ...rest);
+        if (!m || !m.start_routine) return;
+        this.questpadRuns = [m.start_routine, m.arg];
+        // The engine starts its threads one upon the other, and they race for memory: then no two starts
+        // of it lay it out alike, and a state kept from one wouldn't fit the next. So each gets settled first.
+        if (started++ < 8) for (const t = realNow() + SETTLE_MS; realNow() < t;);
       }
     };
   }
@@ -128,14 +145,14 @@ script.textContent = "(" + function () {
     Atomics.store(gate, 0, 0);
     Atomics.notify(gate, 0);
   };
-  /** The threads: [record, end of its stack, where its sleep is kept, stack pointer], the last two 0 for those that wait. */
+  /** The threads: [record, end of its stack, where its sleep is kept, stack pointer, what it runs, with what], the two in the middle 0 for those that wait. */
   async function shutGate() {
     Atomics.store(gate, 0, 1);
     for (let i = 0; i < 200 && workers.some(w => gate[w.questpadAt + SLEEPING] && !gate[w.questpadAt + PARKED]); i++) await sleep(5);
     const u32 = new Uint32Array(Module.wasmMemory.buffer);
     return Object.entries(PThread.pthreads).map(([ptr, w]) => {
       const at = w.questpadAt, parked = gate[at + PARKED];
-      return [+ptr, u32[(+ptr + 48) >> 2], parked ? gate[at + DATA] : 0, parked ? gate[at + STACK] : 0];
+      return [+ptr, u32[(+ptr + 48) >> 2], parked ? gate[at + DATA] : 0, parked ? gate[at + STACK] : 0, ...(w.questpadRuns || [0, 0])];
     }).sort((a, b) => a[0] - b[0]);
   }
   /** Paused, and the game itself asleep between two steps. */
@@ -160,23 +177,187 @@ script.textContent = "(" + function () {
     for (let p = 0; p < mem.length / PAGE; p++) {
       for (let i = p * PAGE / 8, e = i + PAGE / 8; i < e; i++) if (words[i] !== 0 || last[i] !== 0n) { pages.push(p); break; }
     }
-    const data = new Uint8Array(pages.length * PAGE);
+    const pics = readPictures();
+    const data = new Uint8Array(pages.length * PAGE + pics.data.length);
     pages.forEach((p, i) => data.set(mem.subarray(p * PAGE, (p + 1) * PAGE), i * PAGE));
-    return { head: { size: mem.length, sp: stackSave(), sleep: Asyncify.currData, threads, textures: GL.textures.length, pages }, data };
+    data.set(pics.data, pages.length * PAGE);
+    return { head: {
+      size: mem.length, sp: stackSave(), sleep: Asyncify.currData, threads, pages, pics: pics.head, now: clock(),
+      speakers: speakers.map(x => x.args), events: eventsNow(), files: filesNow(), canvas: [GLctx.canvas.width, GLctx.canvas.height],
+    }, data };
   }
   async function putState({ head, data }) {
     await still();
-    const have = await shutGate(), kind = t => t.map(x => [x[0], x[1], !!x[2]]).join();
+    if (eventsNow() !== head.events) throw new Error("start");
+    const have = await shutGate();
     try {
-      if (kind(have) !== kind(head.threads)) throw new Error("threads " + kind(have) + " / " + kind(head.threads));
-      writeState(head, data, have);
-      for (const [ptr, , sleeping, stack] of head.threads) {
+      // a thread that is the same in both goes on from where it is; the others are ended, or begin anew
+      const alike = (a, b) => a[0] === b[0] && a[1] === b[1] && !a[2] === !b[2] && a[4] === b[4] && a[5] === b[5];
+      const stay = have.filter(h => head.threads.some(t => alike(h, t)));
+      for (const [ptr] of have.filter(h => !stay.includes(h))) endThread(ptr);
+      writeState(head, data, stay);
+      for (const [ptr, , sleeping, stack] of head.threads.filter(t => stay.some(h => alike(h, t)))) {
         if (!sleeping) continue;
         const at = PThread.pthreads[ptr].questpadAt;
         gate[at + NEW_DATA] = sleeping;
         gate[at + NEW_STACK] = stack;
       }
+      writePictures(head.pics, data.subarray(head.pages.length * PAGE), head.canvas);
+      sameSpeakers(head.speakers);
+      sameFiles(head.files);
+      shift[0] += head.now - clock();
+      for (const t of head.threads) if (!stay.some(h => alike(h, t))) spawnThread({ pthread_ptr: t[0], startRoutine: t[4], arg: t[5], transferList: [] });
+      console.log("questpad: state put back, " + stay.length + " threads stayed of " + have.length + ", " + head.threads.length + " wanted");
     } finally { openGate(); }
+  }
+  function endThread(ptr) {
+    const w = PThread.pthreads[ptr];
+    w.terminate();
+    delete PThread.pthreads[ptr];
+    if (PThread.runningWorkers) PThread.runningWorkers = PThread.runningWorkers.filter(x => x !== w);
+    workers.splice(workers.indexOf(w), 1);
+    gate.fill(0, w.questpadAt, w.questpadAt + SLOTS);
+    ends.push(w.questpadAt);
+  }
+  /** What the page passes on to the engine, and where to in its memory: the same in every start, or a state of another doesn't fit. */
+  const eventsNow = () => JSEvents.eventHandlers.map(h => h.eventTypeString + h.userData).join();
+  /** The files the engine reads as it goes (its streams of music); the first four are its own console and log. */
+  const filesNow = () => FS.streams.flatMap((f, fd) => f && fd > 3 && f.path ? [[fd, f.path, f.flags, f.position]] : []);
+  function sameFiles(want) {
+    for (const f of [...FS.streams]) if (f && f.fd > 3 && !want.some(w => w[0] === f.fd && w[1] === f.path)) FS.close(f);
+    for (const [fd, path, flags, position] of want) {
+      let f = FS.streams[fd];
+      if (!f) {
+        try { f = FS.open(path, flags); } catch (e) { console.warn("questpad: state: " + path + " isn't there"); continue; }
+        if (f.fd !== fd) {
+          const own = f;
+          f = FS.dupStream(own, fd);
+          FS.close(own);
+        }
+      }
+      f.position = position;
+    }
+  }
+  // Its sound outputs: each is a node that asks an address in the engine's memory for sound.
+  const speakers = []; // { args, node }
+  let openSpeaker, readySpeakers;
+  function watchSpeakers() {
+    for (const k in ASM_CONSTS) {
+      const f = ASM_CONSTS[k], text = String(f);
+      if (/new AudioContext/.test(text) && /SDL2\.audio\s*=\s*\{\}/.test(text)) readySpeakers = f;
+      if (!/createScriptProcessor/.test(text) || /microphone/i.test(text)) continue;
+      openSpeaker = ASM_CONSTS[k] = (...args) => {
+        const r = f(...args);
+        if (args[0] !== undefined && Module.SDL2.audio?.scriptProcessorNode) {
+          const node = Module.SDL2.audio.scriptProcessorNode, me = { args, node }, off = node.disconnect;
+          if (!speakers.some(x => x.node === node)) speakers.push(me);
+          node.disconnect = function (...a) {
+            const i = speakers.indexOf(me);
+            if (i >= 0) speakers.splice(i, 1);
+            return off.apply(this, a);
+          };
+        }
+        return r;
+      };
+    }
+    console.log("questpad: speakers watched " + !!openSpeaker + " " + !!readySpeakers);
+  }
+  function sameSpeakers(want) {
+    const left = want.map(String);
+    for (const x of [...speakers]) {
+      const i = left.indexOf(String(x.args));
+      if (i >= 0) { left[i] = null; continue; }
+      x.node.onaudioprocess = null;
+      x.node.disconnect();
+    }
+    want.forEach((args, i) => {
+      if (left[i] === null) return;
+      readySpeakers(0);
+      openSpeaker(...args);
+    });
+  }
+  // The pictures it keeps in the graphics chip, by the numbers it knows them by.
+  const sizes = new WeakMap(), P = window.WebGLRenderingContext?.prototype;
+  if (P) {
+    const make = P.texImage2D;
+    P.texImage2D = function (...a) {
+      const t = a[0] === this.TEXTURE_2D && a[1] === 0 && a.length > 6 && this.getParameter(this.TEXTURE_BINDING_2D);
+      if (t) sizes.set(t, [a[3], a[4], a[2], a[6], a[7]]);
+      return make.apply(this, a);
+    };
+  }
+  const SWITCHES = ["BLEND", "SCISSOR_TEST", "DEPTH_TEST", "CULL_FACE", "STENCIL_TEST"];
+  const LOOKS = ["TEXTURE_MIN_FILTER", "TEXTURE_MAG_FILTER", "TEXTURE_WRAP_S", "TEXTURE_WRAP_T"];
+  function readPictures() {
+    const gl = GLctx, was = gl.getParameter(gl.FRAMEBUFFER_BINDING), tex = gl.getParameter(gl.TEXTURE_BINDING_2D), pack = gl.getParameter(gl.PACK_ALIGNMENT);
+    const head = {
+      counter: GL.counter, tex: [], fbo: [], bound: [GL.textures.indexOf(tex), was ? GL.framebuffers.indexOf(was) : 0, GL.programs.indexOf(gl.getParameter(gl.CURRENT_PROGRAM))],
+      view: [...gl.getParameter(gl.VIEWPORT)], cut: [...gl.getParameter(gl.SCISSOR_BOX)], on: SWITCHES.map(k => gl.isEnabled(gl[k])),
+      mix: ["BLEND_SRC_RGB", "BLEND_DST_RGB", "BLEND_SRC_ALPHA", "BLEND_DST_ALPHA"].map(k => gl.getParameter(gl[k])),
+      mixBy: ["BLEND_EQUATION_RGB", "BLEND_EQUATION_ALPHA"].map(k => gl.getParameter(gl[k])),
+    };
+    const have = GL.textures.flatMap((t, id) => t && sizes.has(t) ? [[id, t, sizes.get(t)]] : []);
+    const data = new Uint8Array(have.reduce((n, [, , z]) => n + z[0] * z[1] * 4, 0)), f = gl.createFramebuffer();
+    GL.framebuffers.forEach((b, id) => {
+      if (!b) return;
+      gl.bindFramebuffer(gl.FRAMEBUFFER, b);
+      const what = k => gl.getFramebufferAttachmentParameter(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl[k]);
+      head.fbo.push([id, what("FRAMEBUFFER_ATTACHMENT_OBJECT_TYPE") === gl.TEXTURE ? GL.textures.indexOf(what("FRAMEBUFFER_ATTACHMENT_OBJECT_NAME")) : 0]);
+    });
+    gl.pixelStorei(gl.PACK_ALIGNMENT, 4);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, f);
+    let at = 0;
+    for (const [id, t, z] of have) {
+      const n = z[0] * z[1] * 4;
+      gl.bindTexture(gl.TEXTURE_2D, t);
+      head.tex.push([id, ...z, ...LOOKS.map(k => gl.getTexParameter(gl.TEXTURE_2D, gl[k]))]);
+      gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, t, 0);
+      if (n) gl.readPixels(0, 0, z[0], z[1], gl.RGBA, gl.UNSIGNED_BYTE, data.subarray(at, at + n));
+      at += n;
+    }
+    gl.deleteFramebuffer(f);
+    gl.pixelStorei(gl.PACK_ALIGNMENT, pack);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, was);
+    gl.bindTexture(gl.TEXTURE_2D, tex);
+    return { head, data };
+  }
+  function writePictures(head, data, canvas) {
+    const gl = GLctx, ways = [gl.UNPACK_ALIGNMENT, gl.UNPACK_FLIP_Y_WEBGL, gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL], had = ways.map(k => gl.getParameter(k));
+    [4, false, false].forEach((v, i) => gl.pixelStorei(ways[i], v));
+    const own = (list, id, make) => {
+      while (list.length < id) list.push(null);
+      if (!list[id]) { list[id] = gl[make](); list[id].name = id; }
+      return list[id];
+    };
+    const kept = new Set(head.tex.map(t => t[0])), frames = new Set(head.fbo.map(f => f[0]));
+    GL.framebuffers.forEach((f, id) => { if (f && !frames.has(id)) { gl.deleteFramebuffer(f); GL.framebuffers[id] = null; } });
+    GL.textures.forEach((t, id) => { if (t && !kept.has(id)) { gl.deleteTexture(t); GL.textures[id] = null; } });
+    let at = 0;
+    for (const [id, w, h, inside, format, type, ...looks] of head.tex) {
+      gl.bindTexture(gl.TEXTURE_2D, own(GL.textures, id, "createTexture"));
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, w, h, 0, gl.RGBA, gl.UNSIGNED_BYTE, data.subarray(at, at + w * h * 4));
+      LOOKS.forEach((k, i) => gl.texParameteri(gl.TEXTURE_2D, gl[k], looks[i]));
+      at += w * h * 4;
+    }
+    for (const [id, t] of head.fbo) {
+      gl.bindFramebuffer(gl.FRAMEBUFFER, own(GL.framebuffers, id, "createFramebuffer"));
+      gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, t ? GL.textures[t] : null, 0);
+    }
+    GL.counter = head.counter;
+    const c = gl.canvas;
+    if (canvas && (c.width !== canvas[0] || c.height !== canvas[1])) {
+      [c.width, c.height] = canvas;
+      nativeTimeout(() => window.dispatchEvent(new Event("resize")), 500);
+    }
+    had.forEach((v, i) => gl.pixelStorei(ways[i], v));
+    gl.bindTexture(gl.TEXTURE_2D, GL.textures[head.bound[0]] || null);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, GL.framebuffers[head.bound[1]] || null);
+    if (GL.programs[head.bound[2]]) gl.useProgram(GL.programs[head.bound[2]]);
+    gl.viewport(...head.view);
+    gl.scissor(...head.cut);
+    SWITCHES.forEach((k, i) => gl[head.on[i] ? "enable" : "disable"](gl[k]));
+    gl.blendFuncSeparate(...head.mix);
+    gl.blendEquationSeparate(...head.mixBy);
   }
   function writeState(head, data, have) {
     if (Module.wasmMemory.buffer.byteLength < head.size) Module.wasmMemory.grow((head.size - Module.wasmMemory.buffer.byteLength) / PAGE);
@@ -195,22 +376,49 @@ script.textContent = "(" + function () {
     stackRestore(head.sp);
     Asyncify.currData = head.sleep;
   }
-  /** This run's save states, packed; they fit only the engine as it runs now. */
-  const states = new Map();
+  // Kept in the app's own storage, by quest and slot, with the engine they fit.
+  let store, engineId = "", questName = "";
+  const states = () => store ||= new Promise((yes, no) => {
+    const q = indexedDB.open("questpad-states", 1);
+    q.onupgradeneeded = () => q.result.createObjectStore("states");
+    q.onsuccess = () => yes(q.result);
+    q.onerror = () => no(new Error("The phone's storage can't be used."));
+  });
+  const inStates = async (mode, job) => {
+    const t = (await states()).transaction("states", mode), q = job(t.objectStore("states"));
+    return new Promise((yes, no) => {
+      t.oncomplete = () => yes(q.result);
+      t.onerror = t.onabort = () => no(new Error(/quota/i.test(String(t.error)) ? "The phone is out of space." : "The phone's storage can't be used."));
+    });
+  };
+  async function sayStates() {
+    const all = [];
+    for (let slot = 1; slot <= 5; slot++) {
+      const st = await inStates("readonly", o => o.get([questName, slot]));
+      if (st) all.push({ slot, at: st.at, fits: st.engine === engineId });
+    }
+    tell({ t: "states", all });
+  }
   async function stateOp(m) {
+    const key = [questName, m.slot];
     try {
       if (m.op === "save") {
         const { head, data } = await takeState();
-        states.set(m.slot, { head, pack: await new Response(new Blob([data]).stream().pipeThrough(new CompressionStream("gzip"))).blob() });
+        const pack = await new Response(new Blob([data]).stream().pipeThrough(new CompressionStream("gzip"))).blob();
+        await inStates("readwrite", o => o.put({ head, pack, engine: engineId, at: Date.now() }, key));
+        console.log("questpad: state kept, " + (pack.size / 1e6).toFixed(1) + " MB");
       } else {
-        const st = states.get(m.slot);
+        const st = await inStates("readonly", o => o.get(key));
+        if (!st) throw new Error("There is nothing in this slot.");
+        if (st.engine !== engineId) throw new Error("The game engine was updated since, and old states don't fit it. Use the game's own save.");
         await putState({ head: st.head, data: new Uint8Array(await new Response(st.pack.stream().pipeThrough(new DecompressionStream("gzip"))).arrayBuffer()) });
       }
       tell({ t: "state", op: m.op, slot: m.slot });
     } catch (e) {
       console.warn("questpad: state " + m.op + ": " + e);
-      tell({ t: "state", op: m.op, slot: m.slot, error: /^Error: threads/.test(String(e)) ? "The game has changed too much since then (its music, for one)." : String(e.message || e) });
+      tell({ t: "state", op: m.op, slot: m.slot, error: /^Error: start/.test(String(e)) ? "The engine started a little differently this time. Close the quest, open it again and try once more." : String(e.message || e) });
     }
+    await sayStates().catch(() => {});
   }
 
   // ---- for a recording: the game's sound as the game makes it, and the picture's place
@@ -253,7 +461,7 @@ script.textContent = "(" + function () {
     const bytes = new Uint8Array(pcm.buffer);
     let t = "";
     for (let i = 0; i < bytes.length; i += 4096) t += String.fromCharCode.apply(null, bytes.subarray(i, i + 4096));
-    tell({ t: "pcm", rate, at, sent: performance.now(), data: btoa(t) });
+    tell({ t: "pcm", rate, at, sent: realNow(), data: btoa(t) });
   }
   let rectSaid = "";
   function sendRect() {
@@ -384,6 +592,11 @@ script.textContent = "(" + function () {
       }
     } catch (e) { console.log("questpad: offline"); }
     tell({ t: "engine", id });
+    engineId = id || localStorage.getItem("questpad-engine") || "";
+    if (id) localStorage.setItem("questpad-engine", id);
+    questName = (await quest)?.name || new URLSearchParams(location.search).get("open") || "web";
+    navigator.storage?.persist?.().catch(() => {});
+    sayStates().catch(e => console.warn("questpad: states: " + e));
     setTimeout(() => keepForOffline().catch(e => console.warn("questpad: " + e)), 15000);
   }
   const KEYS = {
@@ -445,6 +658,7 @@ script.textContent = "(" + function () {
           console.log("questpad: wrote " + q.name + " " + q.bytes.length);
           sayWays(q.bytes);
         }
+        watchSpeakers();
         startWorker().catch(e => console.error("questpad: " + e));
         return r;
       };

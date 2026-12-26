@@ -1,0 +1,25 @@
+// States over new starts of the engine: saved in one, loaded in the next, and played on.
+const { open, play } = require("./lab.js");
+const online = process.env.ONLINE;
+(async () => {
+  const g = await open("https://web.zquestclassic.com/play/?open=" + (online || "/questpad/t.qst"), "t.qst");
+  await g.p.addInitScript(() => document.addEventListener("questpad-app", e => { const m = JSON.parse(e.detail); if (m.t === "state" || m.t === "states") console.log("LAB app " + e.detail); }));
+  const begin = async () => { await g.p.reload({ waitUntil: "domcontentloaded" }); await g.again(); if (online) await g.say({ t: "quest", name: "" }); };
+  const op = async (op, slot) => { const t = Date.now(); await g.say({ t: "pause", on: true }); await g.p.waitForTimeout(300);
+    const r = await Promise.race([g.p.evaluate(m => new Promise(r => { document.addEventListener("questpad-app", function f(e) { const x = JSON.parse(e.detail); if (x.t === "state") { document.removeEventListener("questpad-app", f); r(x.error || "ok"); } }); document.dispatchEvent(new CustomEvent("questpad", { detail: JSON.stringify(m) })); }), { t: "state", op, slot }), new Promise(r => setTimeout(r, 40000, "HUNG"))]);
+    console.log("LAB", op, slot, r, Date.now() - t + " ms"); await g.say({ t: "pause", on: false }); await g.p.waitForTimeout(900); return r; };
+  const look = () => g.p.evaluate(() => { const c = document.getElementById("canvas"), o = document.createElement("canvas"); return { threads: Object.entries(PThread.pthreads).map(([p, w]) => p + ":" + (w.questpadRuns || [])[1]).join(" "), clock: _emscripten_get_now(), sounds: Module.SDL2?.audioContext?.state, streams: FS.streams.map((f, i) => f && i > 3 ? i + f.path : 0).filter(Boolean).join() }; });
+  await begin(); await play(g); if (online) await play(g);
+  console.log("LAB first", JSON.stringify(await look()));
+  await op("save", 1); await g.shot("saved");
+  await g.key("ArrowRight", 1200); await g.shot("moved"); await op("save", 2);
+  await op("load", 1); await g.shot("same-start");
+  for (let n = 0; n < 3; n++) {
+    await begin(); await g.p.waitForTimeout(n === 1 ? 6000 : 20000); if (n === 2) await play(g); await g.shot("new-start");
+    await op("load", 1); await g.shot("loaded"); console.log("LAB", n, JSON.stringify(await look()));
+    await g.key("ArrowRight", 900); await g.shot("walks"); await g.p.waitForTimeout(4000); await op("load", 2); await g.shot("loaded-2");
+    await g.key("ArrowDown", 700); await g.shot("walks-2"); await op("save", 3); await op("load", 3);
+    console.log("LAB  ", n, JSON.stringify(await look()));
+  }
+  await g.b.close();
+})().catch(e => { console.log("LAB failed", e); process.exit(1); });
