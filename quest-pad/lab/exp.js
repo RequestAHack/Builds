@@ -1,22 +1,23 @@
-// The fixed way to Panoply's counters over several starts, and an untouched spot for the code's own note.
-const { open, play } = require("./lab.js");
+// The code itself, from its file, on the running game: one press, one hundred.
+const { open, play } = require("./lab.js"), fs = require("fs");
+const k = {}; for (const m of fs.readFileSync("exp.cht", "utf8").matchAll(/^(\w+) = "(.*)"$/gm)) k[m[1]] = m[2];
+const words = []; for (let i = 0; i < +k.cheats; i++) { const n = x => +(k[`cheat${i}_${x}`]); const off = (k[`cheat${i}_hakux_pointer`] || "").split(" ").filter(Boolean).map(x => parseInt(x, 16));
+  words.push(n("memory_search_size"), n("cheat_type"), 0, 255, n("address"), n("value"), 1, 1, 0, 0, 0, 0, 0, 0, 0, 0, off.length, ...[0, 1, 2, 3, 4].map(j => off[j] || 0)); }
 (async () => {
   const U = "https://web.zquestclassic.com/play/?open=quests/purezc/618";
-  const g = await open(U, ""); let ways = null;
-  for (let n = 0; n < 4; n++) {
-    if (n) { await g.p.goto(U + (n === 2 ? "&new=1" : ""), { waitUntil: "domcontentloaded" }); await g.again(); await g.p.evaluate(v => { localStorage.labSettle = v; }, n % 2 ? 0 : 40); }
-    await g.say({ t: "quest", name: "" });
-    if (n === 1 || n === 3) await g.p.waitForTimeout(25000); else await play(g);
-    for (let i = 0; i < 14; i++) await g.key(i % 3 ? "KeyZ" : "Enter", 150);
-    await g.p.waitForTimeout(6000); await g.shot("start" + n);
-    const r = await g.p.evaluate(() => { const b = wasmMemory.buffer, w = new Uint16Array(b), u = new Uint32Array(b), out = [];
-      for (let p = 0; p < w.length - 400; p++) if (w[p + 25] === 100 && w[p + 28] === 0 && w[p] >= 16 && w[p] <= 640 && w[p + 22] === 1 && w[p + 29] === 1 && w[p + 30] === 1) out.push(p * 2);
-      const at = out[0], ptr = []; for (let i = 0; i < 30000000 / 4; i++) if (at && u[i] <= at && at - u[i] < 60000) ptr.push((i * 4) + "+" + (at + 56 - u[i]));
-      const f = x => { try { return (0, eval)(x)(); } catch { try { return (0, eval)("Module." + x)(); } catch { return null; } } };
-      return { out, ptr, sp: stackSave(), end: f("_emscripten_stack_get_end"), base: f("_emscripten_stack_get_base") }; });
-    console.log("LAB start", n, JSON.stringify(r).slice(0, 1500));
-    ways = ways ? ways.filter(x => r.ptr.includes(x)) : r.ptr; console.log("LAB still", ways.join(" "));
-    console.log("LAB zeros below the stack", await g.p.evaluate(() => { const u = new Uint32Array(wasmMemory.buffer), l = []; let from = -1; for (let i = 23500000 >> 2; i < 29095600 >> 2; i++) { if (!u[i]) { if (from < 0) from = i; } else { if (from >= 0 && i - from > 20000) l.push(from * 4 + "-" + i * 4); from = -1; } } return l.join(" "); }));
+  const g = await open(U, "");
+  const now = () => g.p.evaluate(() => { const u = new Uint32Array(wasmMemory.buffer), w = new Uint16Array(wasmMemory.buffer), p = u[2760548 / 4]; if (!p) return "no game"; const c = i => w[(p + 574 - 56 + i * 2) / 2]; return `xp ${c(28)} goal ${c(25)} attack ${c(22)} magic ${c(29)} life ${c(30)} hearts ${c(0)} note ${u[6000000]}`; });
+  for (let n = 0; n < 2; n++) {
+    if (n) { await g.p.goto(U, { waitUntil: "domcontentloaded" }); await g.again(); }
+    await g.say({ t: "quest", name: "" }); await g.p.waitForTimeout(15000);
+    await g.say({ t: "cheat", id: 1, op: "cheats", words }); console.log("LAB on before the game is there:", await now());
+    await play(g); for (let i = 0; i < 14; i++) await g.key(i % 3 ? "KeyZ" : "Enter", 150);
+    for (let i = 0; i < 24; i++) { await g.key("KeyZ", 100); await g.p.waitForTimeout(1800); } await g.shot("out"); await g.say({ t: "cheat", id: 2, op: "cheats", words });
+    await g.key("ArrowRight", 700); await g.p.waitForTimeout(1500); await g.shot("walk"); console.log("LAB before", await now());
+    for (const ms of [60, 80, 120, 1500]) { await g.key("Space", ms); await g.p.waitForTimeout(600); console.log("LAB select held", ms, await now()); if (ms === 60) { await g.p.waitForTimeout(1200); await g.shot("one"); } }
+    await g.p.waitForTimeout(1000); await g.shot("menu"); await g.key("ArrowDown"); await g.key("ArrowDown"); await g.p.waitForTimeout(300); await g.shot("pick"); await g.key("KeyZ"); await g.p.waitForTimeout(5000); await g.shot("after"); console.log("LAB after choosing", await now());
+    for (let i = 0; i < 10; i++) await g.key("Space", 50 + 9 * i); console.log("LAB ten more", await now());
+    await g.p.waitForTimeout(1500); await g.shot("end"); console.log("LAB a while later", await now());
   }
   await g.b.close();
 })().catch(e => { console.log("LAB failed", e); process.exit(1); });
