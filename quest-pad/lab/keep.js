@@ -20,10 +20,10 @@ const online = process.env.ONLINE;
   await g.key("ArrowRight", 1200); await g.shot("moved"); await op("save", 2);
   await op("load", 1); await g.shot("same-start");
   for (let n = 0; n < 6; n++) {
-    await begin(n < 5); await g.p.waitForTimeout(n === 1 ? 6000 : 20000); if (n === 2) await play(g); await g.shot("new-start");
+    await begin(n < 4); await g.p.waitForTimeout(n === 1 ? 6000 : 20000); if (n === 2) await play(g); await g.shot("new-start");
     await op("load", 1); await g.shot("loaded"); console.log("LAB", n, JSON.stringify(await look()));
     await g.key("ArrowRight", 900); await g.shot("walks"); await g.p.waitForTimeout(4000); await op("load", 2); await g.shot("loaded-2");
-    await g.p.mouse.move(300 + n, 200); await g.key("ArrowDown", 700); await g.shot("walks-2"); await op("save", 3); await op("load", 3);
+    await g.p.mouse.move(300 + n, 200); await g.key("ArrowDown", 700); await g.shot("walks-2"); await op("save", 3); await op("load", 3); for (let q = 0; q < 6; q++) { await g.key(["ArrowLeft", "ArrowUp", "ArrowRight"][q % 3], 250); await op("load", 1 + q % 3); } await g.key("ArrowLeft", 500); await g.shot("after-eight"); console.log("LAB sound", await g.p.evaluate(() => new Promise(r => { let n = 0, e = 0; const c = Module.SDL2.audioContext, a = c.createScriptProcessor(1024, 2, 2); c.resume(); setTimeout(() => r(c.state + " callbacks " + (window.__cb || 0)), 1500); })));
     console.log("LAB  ", n, JSON.stringify(await look()));
   }
   await g.b.close();
