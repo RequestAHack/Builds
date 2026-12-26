@@ -708,7 +708,7 @@ script.textContent = "(" + function () {
     tell({ t: "engine", id });
     engineId = id || localStorage.getItem("questpad-engine") || "";
     if (id) localStorage.setItem("questpad-engine", id);
-    questName = (await quest)?.name || questOf(way.get("open") || way.get("list") || "") || "web";
+    questName = (await quest)?.name || questOf(way.get("open") || "") || "web";
     navigator.storage?.persist?.().catch(() => {});
     sayStates().catch(e => console.warn("questpad: states: " + e));
     setTimeout(() => keepForOffline().catch(e => console.warn("questpad: " + e)), 15000);
@@ -736,8 +736,8 @@ script.textContent = "(" + function () {
     } else if (m.t === "state") {
       stateOp(m);
     } else if (m.t === "begin") { // from the menu: another save of this quest, or a new one
-      const of = way.get("open") || way.get("list") || "", site = /^[a-z]/.test(questOf(of)) ? "quests/" + questOf(of) : questOf(of);
-      if (site) location.replace(location.pathname + (m.how === "new" ? "?open=" + encodeURIComponent(site) + "&new=1" : "?list=" + encodeURIComponent(site)));
+      const of = way.get("open") || "", site = /^[a-z]/.test(questOf(of)) ? "quests/" + questOf(of) : questOf(of);
+      if (site) location.replace(location.pathname + (m.how === "new" ? "?open=" + encodeURIComponent(site) + "&new=1" : "?open=" + encodeURIComponent(site) + "&list=1"));
     } else if (m.t === "listen") {
       listening = m.on;
       lines.clear();
@@ -762,8 +762,15 @@ script.textContent = "(" + function () {
   // ---- the game's own saves: the engine shows all quests' in one list. Here each quest has its
   // own: the others' files wait in a folder beside it, and come back when their quest is opened.
   // The address says how: "open" is the engine's own word (it goes on from the quest's one save, or begins
-  // a new one); with "new" its saves are kept out of sight, so a new one is begun; "list" shows them all.
+  // a new one); with "new" its saves are kept out of sight, so a new one is begun; with "list" they are all shown.
   const way = new URLSearchParams(location.search);
+  let showList = false;
+  window.zcTestBeforeMain = () => { // the site waits for this right before it starts the engine
+    const a = Module.arguments, drop = (w, n) => { const i = a.indexOf(w); if (i >= 0) a.splice(i, n); };
+    drop("-new", 2); // the site passes on what it doesn't know
+    drop("-list", 2);
+    if (showList) drop("-web-open", 2);
+  };
   const SAVES = "/local/saves", WAITING = "/local/questpad-saves";
   const questOf = path => (/\/questpad\/.+\.qst/i.exec(path) || [])[0] // a file of the player's
     || (/(?:^|\/)([a-z][a-z0-9]*\/[0-9]+)(?:\/|$)/.exec(path) || [])[1] // one of the site's: "purezc/618"
@@ -836,10 +843,8 @@ script.textContent = "(" + function () {
       const say = () => { const n = own(); if (n !== said) tell({ t: "saves", count: said = n }); };
       say();
       plainInterval(() => { try { say(); } catch { /* one is being written */ } }, 5000);
-      if (said > 1 && way.has("open") && !way.has("new")) { // the engine would begin a new one
-        location.replace(location.pathname + "?list=" + encodeURIComponent(way.get("open")));
-        await new Promise(() => {});
-      }
+      // With several the engine would begin a new one; not told of the quest, it shows the list instead.
+      showList = !way.has("new") && (said > 1 || way.has("list"));
     }
     console.log("questpad: saves of " + (mine || "all quests") + ": " + all.length + ", put aside " + (here.length - stay.length) + ", brought back " + back);
   }
@@ -859,7 +864,7 @@ script.textContent = "(" + function () {
           console.log("questpad: wrote " + q.name + " " + q.bytes.length);
           sayWays(q.bytes);
         }
-        try { await ownSaves(q ? "/questpad/" + q.name : questOf(way.get("open") || way.get("list") || "")); } catch (e) { console.warn("questpad: saves: " + e); }
+        try { await ownSaves(q ? "/questpad/" + q.name : questOf(way.get("open") || "")); } catch (e) { console.warn("questpad: saves: " + e); }
         watchSpeakers();
         startWorker().catch(e => console.error("questpad: " + e));
         return r;
