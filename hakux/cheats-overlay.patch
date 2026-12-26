@@ -1,5 +1,5 @@
 diff --git a/CHANGELOG.md b/CHANGELOG.md
-index c3867ea..77c05f2 100644
+index c3867ea..38e8275 100644
 --- a/CHANGELOG.md
 +++ b/CHANGELOG.md
 @@ -1,5 +1,20 @@
@@ -14,7 +14,7 @@ index c3867ea..77c05f2 100644
 +- **duke-custom** — a third overlay preset, the Duke with a player's own arrangement
 +- **Controls** — every preset's layout saved to a file, and loaded from one
 +- **Memory editor** — the console's memory in hexadecimal, changed in place
-+- **Record video** — the game's own picture and sound as an MP4, without the on-screen controls and the menus: H.264, H.265 or AV1, its profile, the resolution, frame rate and bitrate; from the in-game menu, or the overlay's record button; and the player's voice over it, from the microphone, turned on and off by the overlay's button, behind a noise gate that opens as they speak or at a loudness they choose, and never for a steady hum, without the hum of an air conditioner, in four strengths, and from the earphones' own microphone when they have one
++- **Record video** — the game's own picture and sound as an MP4, without the on-screen controls and the menus: H.264, H.265 or AV1, its profile, the resolution, frame rate and bitrate; from the in-game menu, or the overlay's record button; its button beats and a clock runs while it does; and the player's voice over it, from the microphone, turned on and off by the overlay's button, behind a noise gate that opens as they speak or at a loudness they choose, and never for a steady hum, without the hum of an air conditioner, in four strengths or as finely as they like, and from the earphones' own microphone when they have one
 +- **Go live** — the game to Twitch, Kick or any RTMP(S) server, without the controls and menus: the resolution, frame rate and bitrate, the player's voice, a coarser picture while the network is slow, a lost connection made again, a test mode for Twitch, and a video of it on the phone if wanted
 +- **No swipe up** — sliding a finger up the screen no longer opens the in-game menu: its button and Android's back do
 +- **On-screen overlay** — the retropad-fast-forward preset, after RetroArch's, beside the Duke's; menu → On-Screen Overlay
@@ -24,7 +24,7 @@ index c3867ea..77c05f2 100644
  
  Xbox Live through Insignia, and game fixes.
 diff --git a/android/app/build.gradle.kts b/android/app/build.gradle.kts
-index 6d3022c..28a63a5 100644
+index 6d3022c..f7e82ab 100644
 --- a/android/app/build.gradle.kts
 +++ b/android/app/build.gradle.kts
 @@ -74,7 +74,10 @@ android {
@@ -34,7 +34,7 @@ index 6d3022c..28a63a5 100644
 -      resValue("string", "app_name", "hakuX")
 +      // an unofficial build: beside hakuX's own app, not in its place
 +      applicationIdSuffix = ".cheats"
-+      versionNameSuffix = "-cheats11"
++      versionNameSuffix = "-cheats12"
 +      resValue("string", "app_name", "hakuX Cheats")
        isMinifyEnabled = true
        proguardFiles(
@@ -54,7 +54,7 @@ index ecef0f7..6248640 100644
         (data/Updates.kt), installed by the system installer, which asks. -->
    <uses-permission android:name="android.permission.INTERNET" />
 diff --git a/android/app/src/main/java/com/rfandango/haku_x/NativeCoreActivity.kt b/android/app/src/main/java/com/rfandango/haku_x/NativeCoreActivity.kt
-index 93fc02f..34c1078 100644
+index 93fc02f..5c5e215 100644
 --- a/android/app/src/main/java/com/rfandango/haku_x/NativeCoreActivity.kt
 +++ b/android/app/src/main/java/com/rfandango/haku_x/NativeCoreActivity.kt
 @@ -1,6 +1,8 @@
@@ -79,9 +79,11 @@ index 93fc02f..34c1078 100644
  import com.rfandango.haku_x.data.AppPrefs
  import com.rfandango.haku_x.data.CheatInfo
  import com.rfandango.haku_x.data.Controllers
-@@ -47,6 +55,16 @@ import com.rfandango.haku_x.data.XboxDisc
+@@ -46,7 +54,18 @@ import com.rfandango.haku_x.data.SaveStateStore
+ import com.rfandango.haku_x.data.XboxDisc
  import com.rfandango.haku_x.data.hdd.Dashboard
  import com.rfandango.haku_x.input.PadRouter
++import com.rfandango.haku_x.overlay.ControlId
  import com.rfandango.haku_x.overlay.OverlayEditorBar
 +import com.rfandango.haku_x.overlay.OverlayPreset
 +import com.rfandango.haku_x.overlay.OverlayStore
@@ -96,7 +98,7 @@ index 93fc02f..34c1078 100644
  import com.rfandango.haku_x.ui.theme.AppTheme
  import java.io.File
  import java.util.TimeZone
-@@ -200,6 +218,7 @@ class NativeCoreActivity : SDLActivity(), InputManager.InputDeviceListener {
+@@ -200,6 +219,7 @@ class NativeCoreActivity : SDLActivity(), InputManager.InputDeviceListener {
    private fun restartGame() {
      if (relaunchStarted) return
      relaunchStarted = true
@@ -104,7 +106,7 @@ index 93fc02f..34c1078 100644
      RelaunchActivity.heldFrame(this).delete()
      startActivity(
        Intent(this, RelaunchActivity::class.java)
-@@ -285,6 +304,8 @@ class NativeCoreActivity : SDLActivity(), InputManager.InputDeviceListener {
+@@ -285,6 +305,8 @@ class NativeCoreActivity : SDLActivity(), InputManager.InputDeviceListener {
      /* The game's mods (their files and XBE patches) and cheats (mods/):
       * the manifest the core reads as the disc opens. */
      modsArg()?.let { args += it }
@@ -113,7 +115,7 @@ index 93fc02f..34c1078 100644
      /* The players with a controller plugged in at boot: player 1 and those a
       * connected controller plays as (later ones: syncPads). */
      plugged = Controllers.load(this).padMask(Controllers.connected())
-@@ -363,6 +384,333 @@ class NativeCoreActivity : SDLActivity(), InputManager.InputDeviceListener {
+@@ -363,6 +385,378 @@ class NativeCoreActivity : SDLActivity(), InputManager.InputDeviceListener {
      return b.show()
    }
  
@@ -320,6 +322,7 @@ index 93fc02f..34c1078 100644
 +          onScreenController?.recording = it.live == null
 +          onScreenController?.streaming = it.live != null
 +          fpsHandler.postDelayed(recordRunnable, RECORD_POLL_MS)
++          fpsHandler.post(timerRunnable)
 +          Toast.makeText(this, said(it), Toast.LENGTH_SHORT).show()
 +          done()
 +          if (outOfSight) finishRecording()
@@ -379,7 +382,51 @@ index 93fc02f..34c1078 100644
 +    }
 +  }
 +
++  /** How long the recording or the stream is so far, under its button (at the top with the button away). */
++  private var timerView: TextView? = null
++  private val timerRunnable = object : Runnable {
++    private var since = 0L
++
++    override fun run() {
++      val r = recorder ?: return
++      val v = timerView ?: timerLine().also { timerView = it }
++      val text = (if (r.live != null) "LIVE " else "REC ") + GameRecorder.clock(r.length)
++      val at = onScreenController?.place(if (r.live != null) ControlId.LIVE else ControlId.RECORD)
++      val w = v.paint.measureText(text) + v.paddingLeft + v.paddingRight
++      val x = if (at != null) maxOf(0f, at.cx - w / 2) else ((mLayout?.width ?: 0) - w) / 2
++      val y = if (at != null) at.cy + at.radius * 1.4f else 0f
++      if (v.text.toString() != text || v.translationX != x || v.translationY != y || v.visibility != View.VISIBLE) {
++        val now = SystemClock.uptimeMillis()
++        if (since == 0L) since = now
++        if (!overlayPacer.mayDraw(since)) {
++          fpsHandler.postDelayed(this, 16)
++          return
++        }
++        since = 0L
++        v.text = text
++        v.translationX = x
++        v.translationY = y
++        v.visibility = View.VISIBLE
++      }
++      fpsHandler.postDelayed(this, TIMER_MS)
++    }
++  }
++
++  private fun timerLine() = TextView(this).apply {
++    setTextColor(Color.WHITE)
++    setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
++    typeface = Typeface.MONOSPACE
++    setShadowLayer(2f, 1f, 1f, Color.BLACK)
++    setPadding(14, 4, 14, 4)
++    setBackgroundColor(Color.argb(150, 150, 20, 20))
++    maxLines = 1
++    visibility = View.GONE
++    mLayout?.addView(this, RelativeLayout.LayoutParams(RelativeLayout.LayoutParams.WRAP_CONTENT, RelativeLayout.LayoutParams.WRAP_CONTENT))
++  }
++
 +  private fun recordOver() {
++    fpsHandler.removeCallbacks(timerRunnable)
++    timerView?.visibility = View.GONE
 +    onScreenController?.recording = false
 +    onScreenController?.streaming = false
 +    fpsHandler.removeCallbacks(recordRunnable)
@@ -447,7 +494,7 @@ index 93fc02f..34c1078 100644
    /** Savestates (push-buffer mode): the menu's Save state and Load state. */
    private val saveStates by lazy {
      SaveStates(
-@@ -409,6 +757,7 @@ class NativeCoreActivity : SDLActivity(), InputManager.InputDeviceListener {
+@@ -409,6 +803,7 @@ class NativeCoreActivity : SDLActivity(), InputManager.InputDeviceListener {
    fun restartInto(path: String) {
      if (relaunchStarted) return
      relaunchStarted = true
@@ -455,7 +502,7 @@ index 93fc02f..34c1078 100644
      Log.i(TAG, "savestate: starting the core again into $path")
      val uri = discUri?.toString() ?: intent.getStringExtra(EXTRA_DVD_URI)
      startActivity(
-@@ -430,6 +779,7 @@ class NativeCoreActivity : SDLActivity(), InputManager.InputDeviceListener {
+@@ -430,6 +825,7 @@ class NativeCoreActivity : SDLActivity(), InputManager.InputDeviceListener {
    override fun onResume() {
      super.onResume()
      activityPaused = false
@@ -463,7 +510,7 @@ index 93fc02f..34c1078 100644
      syncPause() /* where it stopped (onPause), unless the menu is open */
      hideSystemBars()
      val prefs = getSharedPreferences("x1box_prefs", Context.MODE_PRIVATE)
-@@ -489,6 +839,13 @@ class NativeCoreActivity : SDLActivity(), InputManager.InputDeviceListener {
+@@ -489,6 +885,13 @@ class NativeCoreActivity : SDLActivity(), InputManager.InputDeviceListener {
      super.onPause()
    }
  
@@ -477,7 +524,7 @@ index 93fc02f..34c1078 100644
    override fun onDestroy() {
      fpsHandler.removeCallbacks(fpsRunnable)
      fpsHandler.removeCallbacks(fatalRunnable)
-@@ -573,6 +930,7 @@ class NativeCoreActivity : SDLActivity(), InputManager.InputDeviceListener {
+@@ -573,6 +976,7 @@ class NativeCoreActivity : SDLActivity(), InputManager.InputDeviceListener {
      }
      mLayout?.addView(fps, params)
      fpsView = fps
@@ -485,7 +532,7 @@ index 93fc02f..34c1078 100644
  
      if (!BuildConfig.DEBUG) {
        return
-@@ -694,6 +1052,12 @@ class NativeCoreActivity : SDLActivity(), InputManager.InputDeviceListener {
+@@ -694,6 +1098,12 @@ class NativeCoreActivity : SDLActivity(), InputManager.InputDeviceListener {
      }
      overlay.setControllerListener(OverlayBridge())
      overlay.onMenuButtonTapped = { showMenu() }
@@ -498,7 +545,7 @@ index 93fc02f..34c1078 100644
      overlay.drawGate = overlayPacer::mayDraw
      mLayout?.addView(overlay)
      overlayPacer.attach(overlay)
-@@ -703,7 +1067,7 @@ class NativeCoreActivity : SDLActivity(), InputManager.InputDeviceListener {
+@@ -703,7 +1113,7 @@ class NativeCoreActivity : SDLActivity(), InputManager.InputDeviceListener {
  
    /**
     * All the controls while no physical gamepad is attached; with one, none,
@@ -507,7 +554,7 @@ index 93fc02f..34c1078 100644
     * or hides them whatever is attached, for the rest of the session; hidden
     * without a gamepad, the jewel stays.
     */
-@@ -712,6 +1076,17 @@ class NativeCoreActivity : SDLActivity(), InputManager.InputDeviceListener {
+@@ -712,6 +1122,17 @@ class NativeCoreActivity : SDLActivity(), InputManager.InputDeviceListener {
      val shown = controlsShown ?: !hasPad
      onScreenController?.minimal = !shown
      onScreenController?.jewelHidden = hasPad && !shown
@@ -525,7 +572,7 @@ index 93fc02f..34c1078 100644
    }
  
    private fun hasGamepad() = Controllers.connected().isNotEmpty()
-@@ -730,7 +1105,7 @@ class NativeCoreActivity : SDLActivity(), InputManager.InputDeviceListener {
+@@ -730,7 +1151,7 @@ class NativeCoreActivity : SDLActivity(), InputManager.InputDeviceListener {
    private var editorBar: View? = null
  
    /**
@@ -534,7 +581,7 @@ index 93fc02f..34c1078 100644
     * or leave the game. The game stops while it is open; Resume, a tap outside
     * it or back closes it and the game goes on (showMenuDialog).
     */
-@@ -751,8 +1126,13 @@ class NativeCoreActivity : SDLActivity(), InputManager.InputDeviceListener {
+@@ -751,8 +1172,13 @@ class NativeCoreActivity : SDLActivity(), InputManager.InputDeviceListener {
        items += getString(R.string.overlay_menu_save_state) to { saveStates.showSlots(save = true) }
        items += getString(R.string.overlay_menu_load_state) to { saveStates.showSlots(save = false) }
      }
@@ -550,7 +597,7 @@ index 93fc02f..34c1078 100644
      }
      val exit = if (launchedExternally) R.string.overlay_menu_exit_frontend else R.string.overlay_menu_exit
      items += getString(exit) to ::exitGame
-@@ -861,6 +1241,7 @@ class NativeCoreActivity : SDLActivity(), InputManager.InputDeviceListener {
+@@ -861,6 +1287,7 @@ class NativeCoreActivity : SDLActivity(), InputManager.InputDeviceListener {
     * goes with the game.
     */
    private fun exitGame() {
@@ -558,7 +605,7 @@ index 93fc02f..34c1078 100644
      if (!launchedExternally) {
        startActivity(
          Intent(this, LauncherActivity::class.java)
-@@ -914,6 +1295,7 @@ class NativeCoreActivity : SDLActivity(), InputManager.InputDeviceListener {
+@@ -914,6 +1341,7 @@ class NativeCoreActivity : SDLActivity(), InputManager.InputDeviceListener {
    private fun startRelaunch() {
      if (relaunchStarted) return
      relaunchStarted = true
@@ -566,7 +613,7 @@ index 93fc02f..34c1078 100644
      val uri = discUri?.toString() ?: intent.getStringExtra(EXTRA_DVD_URI)
      startActivity(
        Intent(this, RelaunchActivity::class.java)
-@@ -981,6 +1363,7 @@ class NativeCoreActivity : SDLActivity(), InputManager.InputDeviceListener {
+@@ -981,6 +1409,7 @@ class NativeCoreActivity : SDLActivity(), InputManager.InputDeviceListener {
  
    private fun closeEditor() {
      onScreenController?.editing = false
@@ -574,13 +621,14 @@ index 93fc02f..34c1078 100644
      editorBar?.let { mLayout?.removeView(it) }
      editorBar = null
      updateControllerVisibility()
-@@ -1129,7 +1512,12 @@ class NativeCoreActivity : SDLActivity(), InputManager.InputDeviceListener {
+@@ -1129,7 +1558,13 @@ class NativeCoreActivity : SDLActivity(), InputManager.InputDeviceListener {
      private const val PAD_LTHUMB = 0x40
      private const val PAD_RTHUMB = 0x80
  
 +    private const val PICK_CHEAT_FILE = 0x4348
      private const val FPS_INTERVAL_MS = 500L
 +    private const val RECORD_POLL_MS = 1000L
++    private const val TIMER_MS = 250L
 +    private const val ASK_MICROPHONE = 7301
 +    /** A recording's end takes a second at most; an encoder that hangs isn't waited for longer. */
 +    private const val FINISH_MS = 4000L
@@ -588,10 +636,10 @@ index 93fc02f..34c1078 100644
      private const val LINES_RETRY_MS = 50L
      private const val STATE_POLL_MS = 500L
 diff --git a/android/app/src/main/java/com/rfandango/haku_x/OnScreenController.kt b/android/app/src/main/java/com/rfandango/haku_x/OnScreenController.kt
-index c017abd..6fe2ad1 100644
+index c017abd..b94c84e 100644
 --- a/android/app/src/main/java/com/rfandango/haku_x/OnScreenController.kt
 +++ b/android/app/src/main/java/com/rfandango/haku_x/OnScreenController.kt
-@@ -13,13 +13,13 @@ import android.os.SystemClock
+@@ -13,17 +13,18 @@ import android.os.SystemClock
  import android.util.AttributeSet
  import android.view.MotionEvent
  import android.view.View
@@ -606,7 +654,12 @@ index c017abd..6fe2ad1 100644
  import com.rfandango.haku_x.overlay.OverlayStore
  import kotlin.math.abs
  import kotlin.math.atan2
-@@ -62,8 +62,50 @@ class OnScreenController @JvmOverloads constructor(
+ import kotlin.math.ceil
++import kotlin.math.cos
+ import kotlin.math.floor
+ import kotlin.math.hypot
+ import kotlin.math.max
+@@ -62,8 +63,74 @@ class OnScreenController @JvmOverloads constructor(
      fun onStickReleased(stick: Stick)
    }
  
@@ -624,9 +677,32 @@ index c017abd..6fe2ad1 100644
 +    set(value) {
 +      if (field != value) {
 +        field = value
++        beat()
 +        invalidate()
 +      }
 +    }
++  /** The record or live button beats while it runs: 0 to 1, some steps of it. */
++  private var pulse = 0f
++  private val beating = Runnable { beat() }
++
++  private fun beat() {
++    removeCallbacks(beating)
++    if (!recording && !streaming) {
++      pulse = 0f
++      return
++    }
++    val t = SystemClock.uptimeMillis() % BEAT_MS / BEAT_MS.toFloat()
++    val now = ((0.5 - 0.5 * cos(2 * Math.PI * t)) * 8).roundToInt() / 8f
++    if (now != pulse) {
++      pulse = now
++      if (place(ControlId.RECORD) != null || place(ControlId.LIVE) != null) redrawWanted()
++    }
++    postDelayed(beating, BEAT_STEP_MS)
++  }
++
++  /** Where a control is, while it shows. */
++  fun place(id: ControlId): ControlSpec? = layout?.controls?.get(id)?.takeIf { !off(it) && !editing }
++
 +  /** The microphone button was tapped. */
 +  var onMicButton: (() -> Unit)? = null
 +  /** The player's voice goes into recordings: its button is lit. */
@@ -644,6 +720,7 @@ index c017abd..6fe2ad1 100644
 +    set(value) {
 +      if (field != value) {
 +        field = value
++        beat()
 +        invalidate()
 +      }
 +    }
@@ -658,7 +735,7 @@ index c017abd..6fe2ad1 100644
    /** Editing: the selected control changed (null: none). */
    var onSelectionChanged: ((ControlId?) -> Unit)? = null
    /** Editing: a size, visibility or the opacity changed. */
-@@ -99,7 +141,7 @@ class OnScreenController @JvmOverloads constructor(
+@@ -99,7 +166,7 @@ class OnScreenController @JvmOverloads constructor(
        }
      }
  
@@ -667,7 +744,7 @@ index c017abd..6fe2ad1 100644
    var jewelHidden = false
      set(value) {
        if (field != value) {
-@@ -109,19 +151,51 @@ class OnScreenController @JvmOverloads constructor(
+@@ -109,19 +176,51 @@ class OnScreenController @JvmOverloads constructor(
      }
  
    /** Not drawn and not touchable while playing. */
@@ -732,7 +809,7 @@ index c017abd..6fe2ad1 100644
  
    // ---------------------------------------------------------------- editing
    /** Editing the layout instead of playing: touches move and size the controls. */
-@@ -129,6 +203,7 @@ class OnScreenController @JvmOverloads constructor(
+@@ -129,6 +228,7 @@ class OnScreenController @JvmOverloads constructor(
      set(value) {
        if (field == value) return
        field = value
@@ -740,7 +817,7 @@ index c017abd..6fe2ad1 100644
        resetAllInputs()
        select(null)
        invalidate()
-@@ -170,7 +245,7 @@ class OnScreenController @JvmOverloads constructor(
+@@ -170,7 +270,7 @@ class OnScreenController @JvmOverloads constructor(
          s.radius *= sy
        }
      }
@@ -749,19 +826,19 @@ index c017abd..6fe2ad1 100644
    }
  
    // =========================================================== drawing
-@@ -239,6 +314,11 @@ class OnScreenController @JvmOverloads constructor(
+@@ -239,6 +339,11 @@ class OnScreenController @JvmOverloads constructor(
      }
      ControlKind.DPAD -> Look(s.cx, s.cy, s.radius, dpadBits != 0, 0f, 0f, dpadBits)
      ControlKind.MENU -> Look(s.cx, s.cy, s.radius, menuPressed, 0f, 0f, 0)
 +    ControlKind.FAST -> Look(s.cx, s.cy, s.radius, fastForward, 0f, 0f, 0)
 +    ControlKind.HIDE -> Look(s.cx, s.cy, s.radius, tucked, 0f, 0f, 0)
-+    ControlKind.RECORD -> Look(s.cx, s.cy, s.radius, recording, 0f, 0f, 0)
++    ControlKind.RECORD -> Look(s.cx, s.cy, s.radius, recording, pulse, 0f, 0)
 +    ControlKind.MIC -> Look(s.cx, s.cy, s.radius, micOn, 0f, 0f, 0)
-+    ControlKind.LIVE -> Look(s.cx, s.cy, s.radius, streaming, 0f, 0f, 0)
++    ControlKind.LIVE -> Look(s.cx, s.cy, s.radius, streaming, pulse, 0f, 0)
      else -> Look(s.cx, s.cy, s.radius, s.id in held, 0f, 0f, 0)
    }
  
-@@ -275,14 +355,20 @@ class OnScreenController @JvmOverloads constructor(
+@@ -275,14 +380,20 @@ class OnScreenController @JvmOverloads constructor(
    }
  
    private fun drawControl(canvas: Canvas, s: ControlSpec) {
@@ -779,14 +856,14 @@ index c017abd..6fe2ad1 100644
 +      ControlKind.MENU -> painter.draw(canvas, s, menuPressed, preset = p)
 +      ControlKind.FAST -> painter.draw(canvas, s, fastForward, preset = p)
 +      ControlKind.HIDE -> painter.draw(canvas, s, tucked, preset = p)
-+      ControlKind.RECORD -> painter.draw(canvas, s, recording, preset = p)
++      ControlKind.RECORD -> painter.draw(canvas, s, recording, pulse, preset = p)
 +      ControlKind.MIC -> painter.draw(canvas, s, micOn, preset = p)
-+      ControlKind.LIVE -> painter.draw(canvas, s, streaming, preset = p)
++      ControlKind.LIVE -> painter.draw(canvas, s, streaming, pulse, preset = p)
 +      else -> painter.draw(canvas, s, s.id in held, preset = p)
      }
    }
  
-@@ -392,9 +478,6 @@ class OnScreenController @JvmOverloads constructor(
+@@ -392,9 +503,6 @@ class OnScreenController @JvmOverloads constructor(
    // ---------------------------------------------------------------- playing
  
    private fun playTouch(event: MotionEvent) {
@@ -796,7 +873,7 @@ index c017abd..6fe2ad1 100644
      val index = event.actionIndex
      val pointer = event.getPointerId(index)
      when (event.actionMasked) {
-@@ -446,10 +529,58 @@ class OnScreenController @JvmOverloads constructor(
+@@ -446,10 +554,58 @@ class OnScreenController @JvmOverloads constructor(
          dpadPointer = pointer
          moveDpad(x, y)
        }
@@ -855,7 +932,7 @@ index c017abd..6fe2ad1 100644
    private fun move(x: Float, y: Float, pointer: Int) {
      val l = layout ?: return
      if (pointer == menuPointer) {
-@@ -468,6 +599,16 @@ class OnScreenController @JvmOverloads constructor(
+@@ -468,6 +624,16 @@ class OnScreenController @JvmOverloads constructor(
        return
      }
      val id = held.entries.firstOrNull { it.value == pointer }?.key ?: return
@@ -872,7 +949,7 @@ index c017abd..6fe2ad1 100644
      val s = l[id]
      if (hypot(x - s.cx, y - s.cy) <= s.radius * ControlPainter.reach(id.kind)) {
        return
-@@ -476,6 +617,8 @@ class OnScreenController @JvmOverloads constructor(
+@@ -476,6 +642,8 @@ class OnScreenController @JvmOverloads constructor(
      release(id)
      val next = hit(x, y) ?: return
      if (next.kind != ControlKind.STICK && next.kind != ControlKind.DPAD && next.kind != ControlKind.MENU &&
@@ -881,7 +958,7 @@ index c017abd..6fe2ad1 100644
        next !in held
      ) {
        press(next, pointer)
-@@ -499,11 +642,11 @@ class OnScreenController @JvmOverloads constructor(
+@@ -499,11 +667,11 @@ class OnScreenController @JvmOverloads constructor(
        dpadPointer = -1
        setDpad(0)
      }
@@ -894,7 +971,7 @@ index c017abd..6fe2ad1 100644
      menuPressed = false
      menuPointer = -1
      for (i in 0..1) {
-@@ -511,6 +654,7 @@ class OnScreenController @JvmOverloads constructor(
+@@ -511,6 +679,7 @@ class OnScreenController @JvmOverloads constructor(
      }
      dpadPointer = -1
      setDpad(0)
@@ -902,7 +979,15 @@ index c017abd..6fe2ad1 100644
      held.keys.toList().forEach(::release)
    }
  
-@@ -799,7 +943,7 @@ class OnScreenController @JvmOverloads constructor(
+@@ -521,6 +690,7 @@ class OnScreenController @JvmOverloads constructor(
+ 
+   override fun onDetachedFromWindow() {
+     removeCallbacks(retryRedraw)
++    removeCallbacks(beating)
+     wantedSince = 0L
+     resetAllInputs()
+     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+@@ -799,7 +969,7 @@ class OnScreenController @JvmOverloads constructor(
    /** The default layout (kept once saved). */
    fun resetLayout() {
      if (width == 0 || height == 0) return
@@ -911,10 +996,13 @@ index c017abd..6fe2ad1 100644
      select(null)
      onLayoutChanged?.invoke()
      invalidate()
-@@ -816,6 +960,12 @@ class OnScreenController @JvmOverloads constructor(
+@@ -816,6 +986,15 @@ class OnScreenController @JvmOverloads constructor(
  
    private companion object {
      const val STICK_DEAD_ZONE = 0.15f
++    /** The record button's beat, and how often it is drawn. */
++    const val BEAT_MS = 1400L
++    const val BEAT_STEP_MS = 80L
 +    /** Longer on the fast-forward button: it was held, not tapped. */
 +    const val FAST_HOLD_MS = 400L
 +    /** Two face buttons at once: the farther one's distance (in radii), and how evenly the finger lies. */
@@ -2847,10 +2935,10 @@ index 3e1a224..85f5a1e 100644
  }
 diff --git a/android/app/src/main/java/com/rfandango/haku_x/overlay/FlatPainter.kt b/android/app/src/main/java/com/rfandango/haku_x/overlay/FlatPainter.kt
 new file mode 100644
-index 0000000..1e2a53d
+index 0000000..274bc84
 --- /dev/null
 +++ b/android/app/src/main/java/com/rfandango/haku_x/overlay/FlatPainter.kt
-@@ -0,0 +1,238 @@
+@@ -0,0 +1,248 @@
 +package com.rfandango.haku_x.overlay
 +
 +import android.graphics.Canvas
@@ -2876,6 +2964,14 @@ index 0000000..1e2a53d
 +  }
 +  private val path = Path()
 +  private val rect = RectF()
++
++  /** A ring that grows out of the button and fades, by how far a beat is. */
++  private fun beat(c: Canvas, s: ControlSpec, at: Float) {
++    p.style = Paint.Style.STROKE
++    p.strokeWidth = s.radius * 0.12f
++    p.color = Color.argb((200 * (1 - at * 0.6f)).toInt(), Color.red(RED), Color.green(RED), Color.blue(RED))
++    c.drawCircle(s.cx, s.cy, s.radius * (1.02f + 0.26f * at), p)
++  }
 +
 +  fun draw(c: Canvas, s: ControlSpec, pressed: Boolean, kx: Float, ky: Float, dpad: Int) {
 +    val r = s.radius
@@ -2907,11 +3003,12 @@ index 0000000..1e2a53d
 +        c.drawLine(s.cx + r * 0.13f, s.cy + r * 0.13f, s.cx + r * 0.46f, s.cy + r * 0.46f, p)
 +      }
 +      ControlKind.RECORD -> {
-+        // a red dot; recording, a white square in red
++        // a red dot; recording, a white square in red, that beats
 +        disc(c, s.cx, s.cy, r, false)
++        if (pressed) beat(c, s, kx)
 +        p.style = Paint.Style.FILL
 +        p.color = RED
-+        c.drawCircle(s.cx, s.cy, if (pressed) r * 0.9f else r * 0.46f, p)
++        c.drawCircle(s.cx, s.cy, if (pressed) r * (0.78f + 0.2f * kx) else r * 0.46f, p)
 +        if (pressed) {
 +          p.color = Color.WHITE
 +          rect.set(s.cx - r * 0.34f, s.cy - r * 0.34f, s.cx + r * 0.34f, s.cy + r * 0.34f)
@@ -2938,12 +3035,13 @@ index 0000000..1e2a53d
 +        if (!pressed) c.drawLine(s.cx - r * 0.48f, s.cy - r * 0.48f, s.cx + r * 0.48f, s.cy + r * 0.48f, p)
 +      }
 +      ControlKind.LIVE -> {
-+        // the word; on the air, on red
++        // the word; on the air, on red, that beats
 +        disc(c, s.cx, s.cy, r, false)
 +        if (pressed) {
++          beat(c, s, kx)
 +          p.style = Paint.Style.FILL
 +          p.color = RED
-+          c.drawCircle(s.cx, s.cy, r * 0.9f, p)
++          c.drawCircle(s.cx, s.cy, r * (0.8f + 0.18f * kx), p)
 +        }
 +        word(c, "LIVE", s.cx, s.cy, r * 0.6f, Color.WHITE)
 +      }
@@ -3376,7 +3474,7 @@ index 2f1ba76..4aad0dd 100644
  }
 diff --git a/android/app/src/main/java/com/rfandango/haku_x/record/GameRecorder.kt b/android/app/src/main/java/com/rfandango/haku_x/record/GameRecorder.kt
 new file mode 100644
-index 0000000..faa8cd9
+index 0000000..e75c904
 --- /dev/null
 +++ b/android/app/src/main/java/com/rfandango/haku_x/record/GameRecorder.kt
 @@ -0,0 +1,525 @@
@@ -3451,7 +3549,7 @@ index 0000000..faa8cd9
 +    if (on == (microphone != null) || stopping) return
 +    microphone?.close()
 +    microphone = null
-+    if (on) microphone = Microphone(context, { options.voiceVolume }, { options.voiceGate }, { options.voiceClean }) { voiceTrouble = it }
++    if (on) microphone = Microphone(context, { options.voiceVolume }, { options.voiceGate }, { options.voiceTune }) { voiceTrouble = it }
 +  }
 +
 +  @Volatile private var stoppedAt = 0L
@@ -3907,10 +4005,10 @@ index 0000000..faa8cd9
 +}
 diff --git a/android/app/src/main/java/com/rfandango/haku_x/record/LiveMenu.kt b/android/app/src/main/java/com/rfandango/haku_x/record/LiveMenu.kt
 new file mode 100644
-index 0000000..acb2aaf
+index 0000000..6d4cfe4
 --- /dev/null
 +++ b/android/app/src/main/java/com/rfandango/haku_x/record/LiveMenu.kt
-@@ -0,0 +1,159 @@
+@@ -0,0 +1,186 @@
 +package com.rfandango.haku_x.record
 +
 +import com.rfandango.haku_x.cheats.MenuPage
@@ -4024,11 +4122,13 @@ index 0000000..acb2aaf
 +    val volumes = RecordOptions.VOICE_VOLUMES
 +    val at = volumes.indexOf(options.voiceVolume).coerceAtLeast(0)
 +    val gates = RecordOptions.GATES
-+    val gate = gates.indexOfFirst { it.first == options.voiceGate }.coerceAtLeast(0)
++    val own = options.voiceGate < 0 && gates.none { it.first == options.voiceGate } // set by hand
++    val gate = if (own) gates.indices.filter { gates[it].first < 0 }.minByOrNull { kotlin.math.abs(gates[it].first - options.voiceGate) } ?: 1
++    else gates.indexOfFirst { it.first == options.voiceGate }.coerceAtLeast(0)
 +    val heard = RecordCore.voiceLevels()
 +    fun flip() = setVoice(!on) { menu.refresh() }
 +    fun clean(i: Int) {
-+      options.voiceClean = i.coerceIn(RecordOptions.CLEAN.indices)
++      options.voiceClean = i.coerceIn(0, if (options.voiceClean == RecordOptions.CUSTOM) RecordOptions.CUSTOM else RecordOptions.CUSTOM - 1)
 +      menu.refresh()
 +    }
 +    fun volume(i: Int) {
@@ -4048,7 +4148,7 @@ index 0000000..acb2aaf
 +          1 -> "Always on: opens while you speak, by itself. The room and the phone's speaker stay out."
 +          else -> "Always on: opens only for a voice at least this loud. A steady hum never opens it."
 +        },
-+        gates[gate].second, step = { gate(gate + it) },
++        if (own) "Custom (${options.voiceGate} dB)" else gates[gate].second, step = { gate(gate + it) },
 +      ) { menu.choose("Noise Gate", gates.map { it.second }, gate, ::gate) },
 +      if (heard == null) MenuRow("Your Level", "How loud your voice is, once you have recorded with the microphone on.")
 +      else MenuRow(
@@ -4059,15 +4159,40 @@ index 0000000..acb2aaf
 +          0 -> "Your microphone as it is."
 +          1 -> "Turns an air conditioner or a fan down a little. The most natural voice."
 +          2 -> "Turns an air conditioner or a fan well down."
-+          3 -> "Takes an air conditioner or a fan out."
-+          else -> "For a loud room. Your voice may sound thin."
++          3 -> "Turns an air conditioner or a fan down as far as sounds natural."
++          4 -> "For a loud room. Your voice may sound thin."
++          else -> "As you set it under Advanced Sound."
 +        },
 +        RecordOptions.CLEAN[options.voiceClean], step = { clean(options.voiceClean + it) },
-+      ) { menu.choose("Noise Reduction", RecordOptions.CLEAN, options.voiceClean, ::clean) },
++      ) { menu.choose("Noise Reduction", RecordOptions.CLEAN.dropLast(if (options.voiceClean == RecordOptions.CUSTOM) 0 else 1), options.voiceClean, ::clean) },
 +      MenuRow("Microphone Volume", "How loud your voice is over the game.", "${volumes[at]}%", step = { volume(at + it) }) {
 +        menu.choose("Microphone Volume", volumes.map { "$it%" }, at, ::volume)
 +      },
++      MenuRow("Advanced Sound", "Smoothing, release, de-esser and the gate's own settings.") { menu.open(MenuPage("Advanced Sound") { advanced(menu) }) },
 +    )
++  }
++
++  private fun advanced(menu: RetroMenu): List<MenuRow> {
++    fun row(title: String, sub: String, values: List<Int>, now: Int, shown: (Int) -> String, set: (Int) -> Unit): MenuRow {
++      val at = values.indices.minByOrNull { kotlin.math.abs(values[it] - now) } ?: 0
++      fun to(i: Int) {
++        set(values[i.coerceIn(values.indices)])
++        menu.refresh()
++      }
++      return MenuRow(title, sub, shown(now), step = { to(at + it) }) { menu.choose(title, values.map(shown), at, ::to) }
++    }
++    val tunes = VoiceTune.entries.map { t -> row(t.title, t.sub, t.values, options.tune(t), t.shown) { options.setTune(t, it) } }
++    val opens = row(
++      "Gate Opens At", "The loudness it takes. Closer to 0 is louder.", listOf(0, 1) + (-60..-6 step 2), options.voiceGate,
++      { if (it == 0) "Off" else if (it == 1) "Automatic" else "$it dB" },
++    ) { options.voiceGate = it }
++    val gate = VoiceTune.HOLD.ordinal
++    return tunes.subList(0, gate) + opens + tunes.subList(gate, tunes.size) +
++      MenuRow("Reset These", "Everything on this page as it was at first.") {
++        options.resetTunes()
++        options.voiceGate = 1
++        menu.refresh()
++      }
 +  }
 +}
 diff --git a/android/app/src/main/java/com/rfandango/haku_x/record/LiveOptions.kt b/android/app/src/main/java/com/rfandango/haku_x/record/LiveOptions.kt
@@ -4421,7 +4546,7 @@ index 0000000..e5bb975
 +}
 diff --git a/android/app/src/main/java/com/rfandango/haku_x/record/Microphone.kt b/android/app/src/main/java/com/rfandango/haku_x/record/Microphone.kt
 new file mode 100644
-index 0000000..9d3a26b
+index 0000000..549100d
 --- /dev/null
 +++ b/android/app/src/main/java/com/rfandango/haku_x/record/Microphone.kt
 @@ -0,0 +1,122 @@
@@ -4443,7 +4568,7 @@ index 0000000..9d3a26b
 +
 +/** The phone's microphone into a recording, from now until close: only then does it listen. */
 +internal class Microphone(
-+  private val context: Context, private val percent: () -> Int, private val gate: () -> Int, private val clean: () -> Int,
++  private val context: Context, private val percent: () -> Int, private val gate: () -> Int, private val tune: () -> FloatArray,
 +  private val lost: (String) -> Unit,
 +) {
 +  @Volatile private var open = true
@@ -4506,7 +4631,7 @@ index 0000000..9d3a26b
 +          aloud = out
 +          RecordCore.voiceWhen(only, aloud)
 +        }
-+        RecordCore.voice(pcm, n, percent(), at, clean())
++        RecordCore.voice(pcm, n, percent(), at, tune())
 +      }
 +    } catch (e: Exception) {
 +      Log.e("hakuX-record", "microphone: ${e.message}", e)
@@ -4549,7 +4674,7 @@ index 0000000..9d3a26b
 +}
 diff --git a/android/app/src/main/java/com/rfandango/haku_x/record/RecordCore.kt b/android/app/src/main/java/com/rfandango/haku_x/record/RecordCore.kt
 new file mode 100644
-index 0000000..c6dbfca
+index 0000000..4674b2c
 --- /dev/null
 +++ b/android/app/src/main/java/com/rfandango/haku_x/record/RecordCore.kt
 @@ -0,0 +1,55 @@
@@ -4587,8 +4712,8 @@ index 0000000..c6dbfca
 +  /** {the room's level, the voice's} in dB lately, null: nothing heard yet. */
 +  @JvmStatic external fun voiceLevels(): FloatArray?
 +
-+  /** The microphone's: n frames, 48 kHz mono, the first heard at that time (System.nanoTime's), so loud; clean: how much of its steady noise goes, 0 to 4. */
-+  @JvmStatic external fun voice(pcm: ShortArray, n: Int, percent: Int, at: Long, clean: Int)
++  /** The microphone's: n frames, 48 kHz mono, the first heard at that time (System.nanoTime's), so loud; tune: RecordOptions.voiceTune's. */
++  @JvmStatic external fun voice(pcm: ShortArray, n: Int, percent: Int, at: Long, tune: FloatArray)
 +
 +  /** Before a microphone's first. */
 +  @JvmStatic external fun voiceNew()
@@ -4698,10 +4823,10 @@ index 0000000..1fcd17b
 +}
 diff --git a/android/app/src/main/java/com/rfandango/haku_x/record/RecordOptions.kt b/android/app/src/main/java/com/rfandango/haku_x/record/RecordOptions.kt
 new file mode 100644
-index 0000000..7d45139
+index 0000000..9addf2d
 --- /dev/null
 +++ b/android/app/src/main/java/com/rfandango/haku_x/record/RecordOptions.kt
-@@ -0,0 +1,182 @@
+@@ -0,0 +1,256 @@
 +package com.rfandango.haku_x.record
 +
 +import android.content.Context
@@ -4851,14 +4976,45 @@ index 0000000..7d45139
 +      prefs.edit().putInt("voice_gate", v).apply()
 +    }
 +
-+  /** How much of its steady noise, a fan's or an air conditioner's, is taken out: one of CLEAN's. */
++  /** How much of its steady noise, a fan's or an air conditioner's, is taken out: one of CLEAN's, the last: as set by hand. */
 +  @Volatile private var clean = prefs.getInt("voice_strength", if (prefs.getBoolean("voice_clean", true)) 3 else 0).coerceIn(CLEAN.indices)
 +  var voiceClean: Int
 +    get() = clean
 +    set(v) {
 +      clean = v
 +      prefs.edit().putInt("voice_strength", v).apply()
++      tuned = null
 +    }
++
++  /** One of the sound's finer settings, as it is now: the preset's, or the player's own. */
++  fun tune(t: VoiceTune): Int = when {
++    t.ofNoise && clean < CUSTOM -> t.presets[clean]
++    else -> prefs.getInt("tune_${t.name}", t.presets[3])
++  }
++
++  /** Changed by hand: the noise reduction's make it the player's own, from what the preset had. */
++  fun setTune(t: VoiceTune, v: Int) {
++    val e = prefs.edit()
++    if (t.ofNoise && clean < CUSTOM) {
++      for (o in VoiceTune.entries) if (o.ofNoise) e.putInt("tune_${o.name}", if (clean == 0 && o != VoiceTune.REDUCE) o.presets[3] else tune(o))
++      clean = CUSTOM
++      e.putInt("voice_strength", CUSTOM)
++    }
++    e.putInt("tune_${t.name}", v).apply()
++    tuned = null
++  }
++
++  /** All of them as they were first, and the noise reduction at High. */
++  fun resetTunes() {
++    prefs.edit().apply { for (t in VoiceTune.entries) remove("tune_${t.name}") }.apply()
++    voiceClean = 3
++  }
++
++  @Volatile private var tuned: FloatArray? = null
++
++  /** For the core (native/app/record_jni.c voice). */
++  val voiceTune: FloatArray
++    get() = tuned ?: FloatArray(VoiceTune.entries.size) { i -> VoiceTune.entries[i].let { tune(it) * it.unit } }.also { tuned = it }
 +
 +  /** How loud, in percent. */
 +  @Volatile private var loud = prefs.getInt("voice_volume", 150)
@@ -4874,7 +5030,8 @@ index 0000000..7d45139
 +      0 to "Off", 1 to "Automatic", -50 to "Very Low (-50 dB)", -42 to "Low (-42 dB)", -35 to "Medium (-35 dB)",
 +      -28 to "High (-28 dB)", -20 to "Very High (-20 dB)", -14 to "Maximum (-14 dB)",
 +    )
-+    val CLEAN = listOf("Off", "Low", "Medium", "High", "Maximum")
++    val CLEAN = listOf("Off", "Low", "Medium", "High", "Maximum", "Custom")
++    const val CUSTOM = 5
 +    val VOICE_VOLUMES = listOf(50, 100, 150, 200, 300, 400)
 +    val HEIGHTS = listOf(0, 480, 720, 1080, 1440)
 +    val MEGABITS = listOf(0, 3, 5, 8, 12, 16, 24, 35, 50)
@@ -4883,6 +5040,48 @@ index 0000000..7d45139
 +    fun automatic(c: VideoCompression, s: VideoSize, fps: Int): Int =
 +      (s.width.toDouble() * s.height * fps * c.bits).toInt().coerceIn(1_500_000, 60_000_000)
 +  }
++}
++
++/**
++ * The microphone's finer settings, in the order the core takes them (native/core/denoise.h, record.h
++ * nc_rec_gate_shape). presets: by the noise reduction's strength, the same as nc_denoise_preset's; unit: a
++ * number's worth to the core.
++ */
++enum class VoiceTune(
++  val title: String, val sub: String, val ofNoise: Boolean, val values: List<Int>, val presets: List<Int>, val unit: Float,
++  val shown: (Int) -> String,
++) {
++  REDUCE(
++    "Reduction Amount", "How far the steady noise goes down. 6 to 12 dB sounds the most natural.", true,
++    listOf(0, 3, 6, 9, 12, 15, 18, 22, 26, 30, 40), listOf(0, 6, 12, 18, 26), 1f, { if (it == 0) "Off" else "$it dB" },
++  ),
++  OVER(
++    "Sensitivity", "How readily something is taken for noise. More removes more of it, and more of a quiet voice.", true,
++    listOf(20, 30, 40, 50, 60, 80, 100, 130, 160, 200, 300), listOf(50, 50, 50, 60, 80), 0.01f, { "$it%" },
++  ),
++  BANDS(
++    "Frequency Smoothing", "More takes away watery and glassy sounds. Less follows the voice more closely.", true,
++    listOf(0, 1, 2, 3, 4, 6, 8, 12), listOf(2, 2, 2, 2, 3), 1f, { if (it == 0) "Off" else "$it bands" },
++  ),
++  RELEASE(
++    "Release", "How gently the noise comes down again after each sound. More is smoother.", true,
++    listOf(0, 20, 40, 60, 100, 150, 250, 400), listOf(40, 40, 40, 40, 40), 1f, { "$it ms" },
++  ),
++  DEESS(
++    "De-Esser", "Softens sharp s, sh and ch sounds.", false, listOf(0, 3, 6, 9, 12), listOf(0, 0, 0, 0, 0), 1f,
++    { mapOf(0 to "Off", 3 to "Light (3 dB)", 6 to "Medium (6 dB)", 9 to "Strong (9 dB)")[it] ?: "Maximum ($it dB)" },
++  ),
++  HOLD(
++    "Gate Hold", "How long the gate stays open after you stop. More if the ends of words are cut off.", false,
++    listOf(100, 200, 300, 400, 600, 800, 1200, 2000), listOf(400, 400, 400, 400, 400), 1f, { "$it ms" },
++  ),
++  FADE(
++    "Gate Fade", "How slowly the gate shuts.", false, listOf(20, 50, 100, 200, 400, 800), listOf(100, 100, 100, 100, 100), 1f, { "$it ms" },
++  ),
++  DOWN(
++    "Gate Depth", "How quiet it is while the gate is shut. A few dB is gentler than silence.", false,
++    listOf(6, 8, 12, 20, 30, 0), listOf(0, 0, 0, 0, 0), 1f, { if (it == 0) "Silent" else "-$it dB" },
++  ),
 +}
 diff --git a/android/app/src/main/java/com/rfandango/haku_x/record/Rtmp.kt b/android/app/src/main/java/com/rfandango/haku_x/record/Rtmp.kt
 new file mode 100644
@@ -6615,10 +6814,10 @@ index dfd48bd..0773175 100644
      hle_present_end(sx, sy, fxaa, upscale, g_dbg.average, key);
 diff --git a/native/app/record_jni.c b/native/app/record_jni.c
 new file mode 100644
-index 0000000..132b0b5
+index 0000000..0928f45
 --- /dev/null
 +++ b/native/app/record_jni.c
-@@ -0,0 +1,143 @@
+@@ -0,0 +1,150 @@
 +/*
 + * hakuX native core, app front end — recording the game to a video
 + * (com.rfandango.haku_x.record.RecordCore): the encoder's surface to the
@@ -6700,15 +6899,22 @@ index 0000000..132b0b5
 +    nc_denoise_reset();
 +}
 +
-+/* What the microphone heard from at on: n frames, mono; clean: how much of its steady noise goes (denoise.h). */
++/* What the microphone heard from at on: n frames, mono; tune: NcDenoise's five (denoise.h), and
++ * nc_rec_gate_shape's three. */
 +FN(void, voice)(JNIEnv *env, jclass cls, jshortArray pcm, jint n, jint percent, jlong at,
-+                jint clean)
++                jfloatArray tune)
 +{
++    jfloat t[8] = {0, 1, 0, 0, 0, 400, 100, 0};
++    if ((*env)->GetArrayLength(env, tune) >= 8) {
++        (*env)->GetFloatArrayRegion(env, tune, 0, 8, t);
++    }
++    const NcDenoise how = {t[0], t[1], t[2], t[3], t[4]};
++    nc_rec_gate_shape((int)t[5], (int)t[6], t[7]);
 +    jshort p[1024];
 +    for (jint i = 0, k; i < n; i += k) {
 +        k = n - i < 1024 ? n - i : 1024;
 +        (*env)->GetShortArrayRegion(env, pcm, i, k, p);
-+        const float heard = nc_denoise(p, (unsigned)k, clean);
++        const float heard = nc_denoise(p, (unsigned)k, &how);
 +        nc_rec_voice(p, (unsigned)k, percent, at + ((jlong)i - NC_DENOISE_LATE) * 1000000000ll / NC_REC_RATE, heard);
 +    }
 +}
@@ -6777,10 +6983,10 @@ index 35877b3..c775eb2 100644
    "${CMAKE_CURRENT_SOURCE_DIR}/app/vklayer.c"
 diff --git a/native/core/denoise.c b/native/core/denoise.c
 new file mode 100644
-index 0000000..0efa223
+index 0000000..cb0d92f
 --- /dev/null
 +++ b/native/core/denoise.c
-@@ -0,0 +1,189 @@
+@@ -0,0 +1,247 @@
 +/*
 + * hakuX native core — steady noise out of the microphone (denoise.h).
 + *
@@ -6808,10 +7014,15 @@ index 0000000..0efa223
 +#define HELD_MOST 10.0f
 +#define START 24u                       /* hops: silent while the first of the noise is learnt (a quarter second) */
 +
-+/* By strength: a noise taken for this much louder than it is, and what is
-+ * left of it: -10, -18, -30 and -44 dB. */
-+static const struct { float over, least; } k_strength[NC_DENOISE_MOST + 1] = {
-+    {1, 1}, {0.8f, 0.32f}, {1.2f, 0.126f}, {1.6f, 0.03f}, {3.0f, 0.006f}};
++#define TALK_RELEASE 0.88f              /* a hop's */
++
++/* Some of the noise is left on purpose: an even rest covers what is uneven. */
++NcDenoise nc_denoise_preset(int strength)
++{
++    static const NcDenoise k[NC_DENOISE_MOST + 1] = {   /* the app has the same (RecordOptions.kt) */
++        {0, 1, 0, 0, 0}, {6, 0.5f, 2, 40, 0}, {12, 0.5f, 2, 40, 0}, {18, 0.6f, 2, 40, 0}, {26, 0.8f, 3, 40, 0}};
++    return k[strength < 0 ? 0 : strength > NC_DENOISE_MOST ? NC_DENOISE_MOST : strength];
++}
 +
 +static struct {
 +    bool ready;
@@ -6822,6 +7033,8 @@ index 0000000..0efa223
 +    float power[BINS], least[PARTS][BINS], prior[BINS], held[BINS];
 +    unsigned hops, part;
 +    float known[BINS], heard[BINS];     /* the level's own noise and prior */
++    float hiss;                         /* the de-esser's dB now */
++    float gain[BINS], talk;             /* as given last; how much of a voice there is, 0 to 1 */
 +    float level[2];                     /* of the frames that make up what goes out */
 +} d;
 +
@@ -6878,11 +7091,40 @@ index 0000000..0efa223
 +    return fmaxf(lowest, prior / (1 + prior));
 +}
 +
-+static void frame(int strength)
++/* The hiss of an s, where it is louder than the voice under it, brought back
++ * toward that: up to most dB. */
++static void soften(float *re, float *im, float most)
 +{
-+    const bool on = strength > 0;
-+    const float over = k_strength[strength].over, lowest = k_strength[strength].least;
-+    static float re[N], im[N];
++    const unsigned lo0 = 1000 * N / 48000, lo1 = 4000 * N / 48000, hi0 = 4500 * N / 48000, hi1 = 11000 * N / 48000;
++    float lo = 1, hi = 1;
++    for (unsigned b = lo0; b < lo1; b++) {
++        lo += re[b] * re[b] + im[b] * im[b];
++    }
++    for (unsigned b = hi0; b < hi1; b++) {
++        hi += re[b] * re[b] + im[b] * im[b];
++    }
++    const float want = 5 * log10f(fmaxf(1, hi / (lo * 0.3f)));  /* half of what it is over */
++    d.hiss = fmaxf(fminf(most, want), d.hiss * 0.7f);
++    if (d.hiss < 0.1f) {
++        return;
++    }
++    const float g = powf(10, -d.hiss / 20);
++    for (unsigned b = hi0; b < hi1; b++) {
++        const float edge = fminf(1, (float)(b - hi0) / 16);
++        const float x = 1 + (g - 1) * edge;
++        re[b] *= x;
++        im[b] *= x;
++        re[N - b] *= x;
++        im[N - b] *= x;
++    }
++}
++
++static void frame(const NcDenoise *how)
++{
++    const bool on = how->reduce > 0;
++    const float over = how->over, lowest = powf(10, -how->reduce / 20);
++    const float release = how->release_ms > 0 ? expf(-1000.0f * HOP / 48000 / how->release_ms) : 0;
++    static float re[N], im[N], raw[BINS], upto[BINS + 1];
 +    for (unsigned i = 0; i < N; i++) {
 +        re[i] = d.in[i] * d.win[i];
 +        im[i] = 0;
@@ -6896,7 +7138,7 @@ index 0000000..0efa223
 +    }
 +    /* at the start only the newer half: a microphone fades in */
 +    const unsigned parts = d.hops / PART / 2 + 1 < PARTS ? d.hops / PART / 2 + 1 : PARTS;
-+    float sum = 0, hum = 0;
++    float sum = 0, hum = 0, over_it = 0, under_it = 0;
 +    for (unsigned b = 0; b < BINS; b++) {
 +        const float now = re[b] * re[b] + im[b] * im[b] + 1.0f;
 +        d.power[b] = d.hops ? SMOOTH * d.power[b] + (1 - SMOOTH) * now : now;
@@ -6912,9 +7154,9 @@ index 0000000..0efa223
 +        /* For the level, the most a noise has been in the last minute: a phone
 +         * that has turned a talker down turns an air conditioner up again once
 +         * they stop, and that is no voice. */
-+        d.known[b] = d.hops <= 6 ? 0 : fmaxf(noise, d.known[b] * KNOWN);
++        d.known[b] = d.hops <= 6 ? 0 : d.hops < PARTS * PART ? noise : fmaxf(noise, d.known[b] * KNOWN);
 +        if (d.hops >= START) {
-+            const float g = gain_of(now, fmaxf(d.known[b], 1) * BIAS * 2.0f, d.heard[b], 0);
++            const float g = gain_of(now, fmaxf(d.known[b], 1) * BIAS * 2.6f, d.heard[b], 0);
 +            d.heard[b] = g * g * now;
 +            hum += (b && b < N / 2 ? 2 : 1) * fmaxf(d.known[b], 1) * BIAS;
 +            sum += b && b < N / 2 ? 2 * d.heard[b] : d.heard[b];
@@ -6923,18 +7165,41 @@ index 0000000..0efa223
 +        noise = fmaxf(d.held[b], 1) * BIAS * over;
 +        const float gain = d.hops < START && on ? 0 : gain_of(now, noise, d.prior[b], lowest);
 +        d.prior[b] = gain * gain * now;
-+        if (on) {
-+            re[b] *= gain;
-+            im[b] *= gain;
-+            if (b && b < N / 2) {
-+                re[N - b] *= gain;
-+                im[N - b] *= gain;
-+            }
++        raw[b] = gain;
++        over_it += (gain - lowest) * (gain - lowest) * now;
++        under_it += fmaxf(d.held[b], 1) * BIAS;
++    }
++    /* A band alone that opens and shuts by itself is what sounds of water and
++     * glass. So a gain is its neighbours' mean (more of them among the high ones), falls slowly, and with nobody
++     * speaking they are all the same: what is left is the same noise, only less. */
++    const float ratio = over_it / under_it;
++    const float talk = fminf(1, fmaxf(0, (ratio - 0.05f) / 0.25f));
++    d.talk = fmaxf(talk, d.talk * TALK_RELEASE);
++    upto[0] = 0;
++    for (unsigned b = 0; b < BINS; b++) {
++        upto[b + 1] = upto[b] + raw[b];
++    }
++    for (unsigned b = 0; b < BINS && on; b++) {
++        const unsigned w = (unsigned)(how->bands * (1 + (float)b / 64)), from = b > w ? b - w : 0, to = b + w < BINS ? b + w + 1 : BINS;
++        const float mean = (upto[to] - upto[from]) / (float)(to - from);
++        /* but one that is far over its noise is a voice's own, not a chance: that keeps what it has */
++        const float sure = fminf(1, fmaxf(0, (raw[b] - 0.7f) * 4));
++        const float mine = raw[b] > mean ? mean + (raw[b] - mean) * sure : mean;
++        const float want = d.hops < START ? 0 : lowest + (mine - lowest) * d.talk;
++        const float gain = d.gain[b] = fmaxf(want, d.gain[b] * release);
++        re[b] *= gain;
++        im[b] *= gain;
++        if (b && b < N / 2) {
++            re[N - b] *= gain;
++            im[N - b] *= gain;
 +        }
++    }
++    if (how->deess > 0) {
++        soften(re, im, how->deess);
 +    }
 +    d.level[0] = d.level[1];
 +    /* well under the hum it is what flutters of the hum itself */
-+    d.level[1] = sum < 0.1f * hum ? 0 : sqrtf(sum / ((float)N * (float)N / 2));
++    d.level[1] = sum < 0.15f * hum ? 0 : sqrtf(sum / ((float)N * (float)N / 2));
 +    d.hops++;
 +    for (unsigned i = 0; i < N; i++) {  /* the inverse, by the same one */
 +        im[i] = -im[i];
@@ -6952,9 +7217,8 @@ index 0000000..0efa223
 +    memmove(d.in, d.in + HOP, HOP * sizeof(float));
 +}
 +
-+float nc_denoise(int16_t *pcm, unsigned n, int strength)
++float nc_denoise(int16_t *pcm, unsigned n, const NcDenoise *how)
 +{
-+    strength = strength < 0 ? 0 : strength > NC_DENOISE_MOST ? NC_DENOISE_MOST : strength;
 +    if (!d.ready) {
 +        nc_denoise_reset();
 +    }
@@ -6964,7 +7228,7 @@ index 0000000..0efa223
 +        pcm[i] = d.give[d.have];
 +        if (++d.have == HOP) {
 +            d.have = 0;
-+            frame(strength);
++            frame(how);
 +            level = fmaxf(level, d.level[1]);
 +        }
 +    }
@@ -6972,10 +7236,10 @@ index 0000000..0efa223
 +}
 diff --git a/native/core/denoise.h b/native/core/denoise.h
 new file mode 100644
-index 0000000..b15722c
+index 0000000..c1e9a98
 --- /dev/null
 +++ b/native/core/denoise.h
-@@ -0,0 +1,23 @@
+@@ -0,0 +1,34 @@
 +/*
 + * hakuX native core — a steady noise (a fan, an air conditioner) taken out of
 + * a microphone's sound: per band, what is there all the time is learnt, and
@@ -6991,12 +7255,23 @@ index 0000000..b15722c
 +
 +/* From here on: nothing known of the noise. */
 +void nc_denoise_reset(void);
-+/* n frames, 48 kHz mono, in place; strength 0: only late, up to
-+ * NC_DENOISE_MOST: more of the noise goes, and more of a voice with it.
-+ * One caller at a time. Returns how loud (32768: the most) what comes out is
-+ * without any steady noise, whatever the strength: a noise gate's to go by. */
++/* reduce: how far the noise goes down, in dB (0: not at all, and then nothing
++ * else is touched but by the de-esser); over: a noise is taken for this much
++ * louder than it is; bands: a band's gain is shared with so many to each side;
++ * release_ms: how slowly it falls; deess: the most the hiss of an s is turned
++ * down, in dB. */
++typedef struct NcDenoise {
++    float reduce, over, bands, release_ms, deess;
++} NcDenoise;
++
++/* 0 (off) to NC_DENOISE_MOST. */
 +#define NC_DENOISE_MOST 4
-+float nc_denoise(int16_t *pcm, unsigned n, int strength);
++NcDenoise nc_denoise_preset(int strength);
++
++/* n frames, 48 kHz mono, in place. One caller at a time. Returns how loud
++ * (32768: the most) what comes out is without any steady noise, whatever is
++ * asked for: a noise gate's to go by. */
++float nc_denoise(int16_t *pcm, unsigned n, const NcDenoise *how);
 +
 +#endif
 diff --git a/native/core/ffwd.c b/native/core/ffwd.c
@@ -7540,10 +7815,10 @@ index 0000000..e4fd2f7
 +#endif
 diff --git a/native/core/record.c b/native/core/record.c
 new file mode 100644
-index 0000000..4851cfb
+index 0000000..5499d02
 --- /dev/null
 +++ b/native/core/record.c
-@@ -0,0 +1,359 @@
+@@ -0,0 +1,368 @@
 +/*
 + * hakuX native core — a recording's clock and sound (record.h).
 + */
@@ -7563,7 +7838,6 @@ index 0000000..4851cfb
 +enum { GAME, VOICE, LANES };
 +
 +#define BEFORE 14u                      /* blocks let in from before a voice is noticed: a word's start */
-+#define AFTER_NS 600000000ll            /* and it is listened to this long after */
 +
 +typedef struct Block {
 +    int64_t at;                         /* monotonic */
@@ -7599,10 +7873,12 @@ index 0000000..4851cfb
 +    bool loudspeaker;                   /* atomic */
 +    bool heard;                         /* atomic: these two are known */
 +    float room_db, voice_db;            /* atomic */
++    int hold_ms, fade_ms;               /* atomic */
++    float shut;                         /* atomic: how much a shut gate lets in */
 +    float noise, back;                  /* the room's level; the game's come back, of its own */
 +    unsigned over;                      /* blocks in a row too loud for either */
 +    int64_t until;
-+} g = {.mu = PTHREAD_MUTEX_INITIALIZER};
++} g = {.mu = PTHREAD_MUTEX_INITIALIZER, .hold_ms = 400, .fade_ms = 100 };
 +
 +void nc_rec_begin(int64_t now_ns, bool paused, bool live)
 +{
@@ -7741,6 +8017,13 @@ index 0000000..4851cfb
 +    __atomic_store(p, &v, __ATOMIC_RELAXED);
 +}
 +
++void nc_rec_gate_shape(int hold_ms, int fade_ms, float down_db)
++{
++    __atomic_store_n(&g.hold_ms, hold_ms, __ATOMIC_RELAXED);
++    __atomic_store_n(&g.fade_ms, fade_ms > 1 ? fade_ms : 1, __ATOMIC_RELAXED);
++    put(&g.shut, down_db > 0 ? powf(10, -down_db / 20) : 0);
++}
++
 +bool nc_rec_voice_levels(float *room, float *voice)
 +{
 +    *room = get(&g.room_db);
@@ -7770,12 +8053,13 @@ index 0000000..4851cfb
 +    if (v >= 1) {                       /* not the silence before it runs */
 +        measure(db, seconds);
 +    }
++    const int64_t hold = __atomic_load_n(&g.hold_ms, __ATOMIC_RELAXED) * 1000000ll;
 +    const int gate = __atomic_load_n(&g.gate, __ATOMIC_RELAXED);
 +    if (gate < 0) {                     /* opened by what is as loud, held by a little less */
 +        const bool loud = db >= (float)gate, holds = at < g.until && db >= (float)gate - 3;
 +        g.over = loud ? g.over + 1 : 0;
 +        if (g.over >= 2 || holds) {
-+            g.until = at + AFTER_NS / 2;
++            g.until = at + hold;
 +        }
 +        return at < g.until;
 +    }
@@ -7796,7 +8080,7 @@ index 0000000..4851cfb
 +    }
 +    g.over = over ? g.over + 1 : 0;
 +    if (g.over >= 3) {
-+        g.until = at + AFTER_NS;
++        g.until = at + hold;
 +    }
 +    return at < g.until;
 +}
@@ -7867,10 +8151,10 @@ index 0000000..4851cfb
 +        }
 +        const unsigned left = b->frames - l->used, k = left < n - at ? left : n - at;
 +        if (l == &g.lane[VOICE]) {      /* let in and out softly, over some hundredths of a second */
-+            const float to = __atomic_load_n(&b->heard, __ATOMIC_RELAXED) ? 1.0f : 0.0f;
-+            const float step = to > g.open ? 1.0f / 480 : -1.0f / 4800;
++            const float to = __atomic_load_n(&b->heard, __ATOMIC_RELAXED) ? 1.0f : get(&g.shut);
++            const float step = to > g.open ? 1.0f / 480 : -1.0f / (float)(__atomic_load_n(&g.fade_ms, __ATOMIC_RELAXED) * (int)(NC_REC_RATE / 1000));
 +            for (unsigned i = 0; i < k; i++) {
-+                g.open = fminf(1, fmaxf(0, g.open + (to == g.open ? 0 : step)));
++                g.open = step > 0 ? fminf(to, g.open + step) : fmaxf(to, g.open + step);
 +                for (unsigned c = 0; c < 2; c++) {
 +                    int16_t *o = &out[(at + i) * 2 + c];
 +                    *o = clip(*o + (int32_t)((float)b->pcm[(l->used + i) * 2 + c] * g.open));
@@ -7905,10 +8189,10 @@ index 0000000..4851cfb
 +}
 diff --git a/native/core/record.h b/native/core/record.h
 new file mode 100644
-index 0000000..f4bae4f
+index 0000000..046b81a
 --- /dev/null
 +++ b/native/core/record.h
-@@ -0,0 +1,61 @@
+@@ -0,0 +1,64 @@
 +/*
 + * hakuX native core — recording the game to a video (the in-game menu's
 + * Record Video): its clock and its sound. The picture is the presenter's
@@ -7953,6 +8237,9 @@ index 0000000..f4bae4f
 + * back); under 0, what is at least that many dB (0 dB: the loudest there is). */
 +enum { NC_REC_GATE_OFF, NC_REC_GATE_AUTO };
 +void nc_rec_voice_when(int gate, bool loudspeaker);
++/* Shut, the gate waits so long, and then takes so long, to be so many dB down
++ * (0: silent). As it is: 400, 100, 0. */
++void nc_rec_gate_shape(int hold_ms, int fade_ms, float down_db);
 +/* How loud the room and the voice have been lately, in dB before the
 + * percent; false: nothing heard yet. */
 +bool nc_rec_voice_levels(float *room, float *voice);
@@ -9007,10 +9294,10 @@ index 0000000..ded3f04
 +}
 diff --git a/tests/hle/test_record.c b/tests/hle/test_record.c
 new file mode 100644
-index 0000000..8e58aac
+index 0000000..781ce02
 --- /dev/null
 +++ b/tests/hle/test_record.c
-@@ -0,0 +1,476 @@
+@@ -0,0 +1,510 @@
 +/*
 + * hakuX native core — a recording's clock and sound (native/core/record.c).
 + */
@@ -9235,6 +9522,12 @@ index 0000000..8e58aac
 +    HT_CHECK(pull(T0 + 5000 * MS, true) == 240000);     /* silence, not nothing */
 +}
 +
++static float clean(int16_t *pcm, int strength)
++{
++    const NcDenoise how = nc_denoise_preset(strength);
++    return nc_denoise(pcm, 480, &how);
++}
++
 +static float noise(void)
 +{
 +    static uint32_t s = 1;
@@ -9354,7 +9647,7 @@ index 0000000..8e58aac
 +                said += (double)v * v;
 +                before += talk ? 0 : (double)hum * hum;
 +            }
-+            const float heard = nc_denoise(mic, 480, k[n].strength);
++            const float heard = clean(mic, k[n].strength);
 +            nc_rec_voice(mic, 480, 100, T0 + i * 10 * MS - NC_DENOISE_LATE * 1000000000ll / 48000, heard);
 +            for (unsigned g; (g = nc_rec_pull(g_out, 480, false, false, T0 + i * 10 * MS)); done += g) {
 +                const unsigned at = (unsigned)(done / 480);
@@ -9372,7 +9665,7 @@ index 0000000..8e58aac
 +        printf("  hum %4.0f, voice %5.0f, gate %d, strength %d: %3.0f%% of the voice, %.1f%% of the hum\n", (double)k[n].hum, (double)k[n].voice,
 +               k[n].gate, k[n].strength, kept * 100, left * 100);
 +        HT_CHECK(kept > 0.75 && kept < (k[n].strength ? 1.1 : 1.4));
-+        HT_CHECK(left < (k[n].gate ? 0.01 : 0.08) || k[n].hum < 100);
++        HT_CHECK(left < (k[n].gate ? 0.01 : 0.2) || k[n].hum < 100);
 +    }
 +    nc_rec_voice_when(NC_REC_GATE_OFF, false);
 +}
@@ -9387,7 +9680,7 @@ index 0000000..8e58aac
 +        for (int j = 0; j < 480; j++) {
 +            p[j] = i % 100 < 10 || (i >= 300 && i < 600) ? (int16_t)(12000 * sinf((float)(i * 480 + j) * 0.39f)) : 0;
 +        }
-+        nc_denoise(p, 480, 3);
++        clean(p, 3);
 +        for (int j = 0; j < 480; j++) {
 +            sum[i / 100] += (double)p[j] * p[j];
 +        }
@@ -9416,7 +9709,7 @@ index 0000000..8e58aac
 +                hum += i >= 300 && i < 500 ? (double)h * h : 0;
 +                voice += (double)v * v;
 +            }
-+            nc_denoise(p, 480, n);
++            clean(p, n);
 +            for (int j = 0; j < 480; j++) {
 +                left += i >= 300 && i < 500 ? (double)p[j] * p[j] : 0;
 +                kept += i > 500 && i % 60 < 28 ? (double)p[j] * p[j] : 0;
@@ -9471,8 +9764,36 @@ index 0000000..8e58aac
 +    nc_rec_voice_when(NC_REC_GATE_OFF, false);
 +}
 +
++/* The de-esser: an s comes down by no more than asked, a vowel not at all. */
++static void test_deess(void)
++{
++    const NcDenoise how = {0, 1, 0, 0, 6};
++    double in[2] = {0}, out[2] = {0};
++    float was = 0;
++    nc_denoise_reset();
++    for (int i = 0; i < 400; i++) {
++        int16_t p[480];
++        const int s = i / 50 % 2;
++        for (int j = 0; j < 480; j++) {
++            const float n = noise(), hiss = (n - was) * 5000, vowel = 8000 * sinf((float)(i * 480 + j) * 0.05f);
++            was = n;
++            p[j] = (int16_t)(s ? hiss : vowel);
++            in[s] += i % 50 >= 10 ? (double)p[j] * p[j] : 0;
++        }
++        nc_denoise(p, 480, &how);
++        for (int j = 0; j < 480; j++) {
++            out[s] += i % 50 >= 10 ? (double)p[j] * p[j] : 0;
++        }
++    }
++    const double vowel = 10 * log10(out[0] / in[0]), hiss = 10 * log10(out[1] / in[1]);
++    printf("  a vowel %.1f dB, an s %.1f dB\n", vowel, hiss);
++    HT_CHECK(vowel > -0.3 && vowel < 0.3);
++    HT_CHECK(hiss < -1.5 && hiss > -6.5);
++}
++
 +int main(void)
 +{
++    HT_RUN(test_deess);
 +    HT_RUN(test_gate);
 +    HT_RUN(test_strengths);
 +    HT_RUN(test_at_once);

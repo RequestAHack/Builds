@@ -9,6 +9,7 @@ import com.rfandango.haku_x.record.LiveService
 import com.rfandango.haku_x.record.RecordOptions
 import com.rfandango.haku_x.record.VideoCompression
 import com.rfandango.haku_x.record.VideoEncoder
+import com.rfandango.haku_x.record.VoiceTune
 
 /** Each compression and profile the emulator has: four seconds, a pause of two and a half, three more. */
 class Main : Activity() {
@@ -47,6 +48,9 @@ class Main : Activity() {
     o.voiceGate = -28
     one("voice_gate", fromMenu = false, stopPaused = false, o)
     o.voiceGate = 0
+    o.setTune(VoiceTune.REDUCE, 12)
+    o.setTune(VoiceTune.DEESS, 6)
+    if (o.voiceClean != RecordOptions.CUSTOM || o.voiceTune.let { it.size != 8 || it[0] != 12f || it[2] != 2f || it[4] != 6f || it[5] != 400f }) say("FAILED: the settings ${o.voiceTune.toList()}")
     one("voice_always", fromMenu = false, stopPaused = false, o)
     o.voice = false
     o.sound = true

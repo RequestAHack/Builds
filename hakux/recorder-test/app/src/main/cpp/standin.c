@@ -322,8 +322,12 @@ FN(void, voiceNew)(JNIEnv *env, jclass cls) { nc_denoise_reset(); }
 FN(void, voiceWhen)(JNIEnv *env, jclass cls, jint gate, jboolean aloud) { nc_rec_voice_when(gate, aloud); }
 
 /* a voice of its own in the microphone's stead: a 3 kHz beep with each flash */
-FN(void, voice)(JNIEnv *env, jclass cls, jshortArray pcm, jint n, jint percent, jlong at, jint clean)
+FN(void, voice)(JNIEnv *env, jclass cls, jshortArray pcm, jint n, jint percent, jlong at, jfloatArray tune)
 {
+    jfloat t[8];
+    (*env)->GetFloatArrayRegion(env, tune, 0, 8, t);
+    const NcDenoise how = {t[0], t[1], t[2], t[3], t[4]};
+    nc_rec_gate_shape((int)t[5], (int)t[6], t[7]);
     int16_t p[1024];
     pthread_mutex_lock(&g_mu);
     const int64_t s0 = game(mono()) - (mono() - at);
@@ -332,7 +336,7 @@ FN(void, voice)(JNIEnv *env, jclass cls, jshortArray pcm, jint n, jint percent, 
         const int64_t s = s0 + i * 1000000000ll / 48000;
         p[i] = s >= 0 && s % 1000000000ll < 100000000ll ? (int16_t)(12000 * sin(2 * M_PI * 3000 * (double)(s % 1000000000ll) / 1e9)) : 0;
     }
-    const float heard = nc_denoise(p, (unsigned)n, clean);
+    const float heard = nc_denoise(p, (unsigned)n, &how);
     nc_rec_voice(p, (unsigned)n, percent, at - NC_DENOISE_LATE * 1000000000ll / 48000, heard);
 }
 
