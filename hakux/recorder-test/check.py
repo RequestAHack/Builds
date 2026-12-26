@@ -70,7 +70,7 @@ for n, f in sorted(files.items()):
         odd = [s for s in steps if s[1] != usual]
         gaps = [round((y - x) * 1000) for x, y in zip(pts, pts[1:])]
         line += f"; pictures not in step {odd}, longest wait {max(gaps)} ms"
-        if any(s < 0 or s > usual + 2 for _, s in odd) or len(odd) > 25:
+        if any(s < 0 or s > (2 if usual == 1 else 5) for _, s in odd) or len(odd) > 25:  # at 30 a second the stand-in is up to a picture behind
             bad.append(f'{n}: its pictures jump')
         if max(gaps) > 60:
             bad.append(f'{n}: it hitches')

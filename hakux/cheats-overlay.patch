@@ -25,7 +25,7 @@ index c3867ea..71c0a47 100644
  
  Xbox Live through Insignia, and game fixes.
 diff --git a/android/app/build.gradle.kts b/android/app/build.gradle.kts
-index 6d3022c..79196c8 100644
+index 6d3022c..d189a2b 100644
 --- a/android/app/build.gradle.kts
 +++ b/android/app/build.gradle.kts
 @@ -74,7 +74,10 @@ android {
@@ -35,7 +35,7 @@ index 6d3022c..79196c8 100644
 -      resValue("string", "app_name", "hakuX")
 +      // an unofficial build: beside hakuX's own app, not in its place
 +      applicationIdSuffix = ".cheats"
-+      versionNameSuffix = "-cheats13"
++      versionNameSuffix = "-cheats14"
 +      resValue("string", "app_name", "hakuX Cheats")
        isMinifyEnabled = true
        proguardFiles(
@@ -5382,7 +5382,7 @@ index 0000000..9addf2d
 +}
 diff --git a/android/app/src/main/java/com/rfandango/haku_x/record/RecordSession.kt b/android/app/src/main/java/com/rfandango/haku_x/record/RecordSession.kt
 new file mode 100644
-index 0000000..ea75886
+index 0000000..96d6148
 --- /dev/null
 +++ b/android/app/src/main/java/com/rfandango/haku_x/record/RecordSession.kt
 @@ -0,0 +1,223 @@
@@ -5526,7 +5526,7 @@ index 0000000..ea75886
 +  private const val BEFORE = 200_000L
 +  private const val AFTER = 1_000_000L
 +  /** A real standstill: left as it is. */
-+  private const val STILL = 300_000L
++  private const val STILL = 450_000L
 +
 +  /** at: every picture's time, in order; joins: which are their piece's first. */
 +  fun out(at: LongArray, joins: List<Int>): LongArray {
@@ -7730,7 +7730,7 @@ index dfd48bd..5a4320a 100644
      hle_present_end(sx, sy, fxaa, upscale, g_dbg.average, key);
 diff --git a/native/app/record_jni.c b/native/app/record_jni.c
 new file mode 100644
-index 0000000..1b99086
+index 0000000..f612512
 --- /dev/null
 +++ b/native/app/record_jni.c
 @@ -0,0 +1,181 @@
@@ -7797,7 +7797,7 @@ index 0000000..1b99086
 +{
 +    for (unsigned i = 0; i < 4 && hle_pbd_waiting(); i++) {
 +        hle_pb_flipped(0);
-+        const struct timespec ts = {0, 40000000};       /* the window's thread takes it */
++        const struct timespec ts = {0, 20000000};       /* the window's thread takes it */
 +        nanosleep(&ts, NULL);
 +    }
 +}
