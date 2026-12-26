@@ -22,6 +22,12 @@ def hum(pcm):
     return r
 
 
+def silent(pcm):
+    """When (s) the hum is gone: 5 ms, two of its waves, without a peak. A mere shift isn't that."""
+    k = 240
+    return [round(i / 48000, 3) for i in range(24000, len(pcm) - 24000, k) if max(map(abs, pcm[i:i + k])) < 750]
+
+
 def starts(times, on):
     r, was = [], True
     for t, x in zip(times, on):
@@ -79,8 +85,8 @@ for n, f in sorted(files.items()):
         if n not in ('mute',) and not n.startswith('voice'):
             h = hum(pcm)
             line += f"; hum not steady at {h}"
-            if n.startswith('rewind') and any(gone > 0.45 for _, gone, _ in h):
-                bad.append(f'{n}: its sound has a hole')
+            if n.startswith('rewind') and silent(pcm):
+                bad.append(f'{n}: its sound has a hole at {silent(pcm)}')
         if n == 'mute':
             if beep:
                 bad.append('mute: not silent')
