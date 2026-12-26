@@ -230,7 +230,7 @@ static void *picture(void *arg)
             int64_t now = game(mono());
             if (g_queue) {
                 const int64_t n = now / FRAME_NS - 2;
-                if (n <= g_after) {
+                if (n <= g_after || n == g_shown) {
                     pthread_mutex_unlock(&g_mu);
                     continue;
                 }

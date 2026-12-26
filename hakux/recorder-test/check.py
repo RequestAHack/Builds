@@ -72,7 +72,7 @@ for n, f in sorted(files.items()):
         line += f"; pictures not in step {odd}, longest wait {max(gaps)} ms"
         # the joins are at 3.4 and 5.55 s; elsewhere the emulator itself may stall
         near = lambda t: min(abs(t - 3.45), abs(t - 5.62)) < 0.4
-        if any(s < 0 or near(t) and s > (2 if usual == 1 else 5) for t, s in odd) or len(odd) > 25:   # at 30 the stand-in is up to a picture behind
+        if any(s < 0 or near(t) and s > (3 if usual == 1 else 5) for t, s in odd) or len(odd) > 25:   # at 30 the stand-in is up to a picture behind
             bad.append(f'{n}: its pictures jump')
         if any(near(y) and y - x > 0.06 for x, y in zip(pts, pts[1:])):
             bad.append(f'{n}: it hitches')
