@@ -84,7 +84,7 @@ script.textContent = "(" + function () {
   // The engine's timer threads sleep the way the game does, on their page's timers: there they
   // are stopped while the gate is shut, each telling where its sleep is kept. The other
   // threads only wait to be woken, which nobody does while the game stands still.
-  const SLOTS = 8, SLEEPING = 0, PARKED = 1, RUNS = 6; // one worker's
+  const SLOTS = 8, SLEEPING = 0, PARKED = 1, DATA = 2, STACK = 3, NEW_DATA = 4, NEW_STACK = 5, RUNS = 6; // one worker's
   const gate = window.crossOriginIsolated ? new Int32Array(new SharedArrayBuffer(4 * SLOTS * 65 + 8)) : null; // 0: shut
   // The engine's clock, for all its threads: a loaded state goes on at the time it was saved at.
   const shift = gate ? new Float64Array(gate.buffer, 4 * SLOTS * 65, 1) : new Float64Array(1);
@@ -95,23 +95,31 @@ script.textContent = "(" + function () {
   const ends = []; // places at the gate that are free again
   if (gate) {
     const Plain = window.Worker, prefix = "(" + function () {
-      let gate, at;
+      let gate, at, sleeps = false; // sleeps: on this side's timers, where it is stopped below
       self.addEventListener("message", e => {
         if (gate && e.data && e.data.start_routine) Atomics.store(gate, at + 6, 1);
         if (!e.data || !e.data.questpadGate) return;
         gate = e.data.questpadGate; at = e.data.at;
         const shift = new Float64Array(gate.buffer, e.data.clock, 1), now = performance.now.bind(performance);
-        performance.now = () => now() + shift[0];
+        performance.now = () => {
+          while (!sleeps && Atomics.load(gate, 0)) Atomics.wait(gate, 0, 1, 1000); // some wake by themselves, and look at the clock then
+          return now() + shift[0];
+        };
         e.stopImmediatePropagation();
       });
       const start = self.setTimeout.bind(self);
       self.setTimeout = (f, ...rest) => {
         if (typeof f !== "function" || !gate) return start(f, ...rest);
+        sleeps = true;
         Atomics.add(gate, at, 1);
         return start((...a) => {
           if (Atomics.load(gate, 0)) {
+            Atomics.store(gate, at + 2, Asyncify.currData || 0);
+            Atomics.store(gate, at + 3, stackSave());
             Atomics.store(gate, at + 1, 1);
             while (Atomics.load(gate, 0)) Atomics.wait(gate, 0, 1, 1000);
+            const data = Atomics.exchange(gate, at + 4, 0), stack = Atomics.exchange(gate, at + 5, 0);
+            if (data) { Asyncify.currData = data; stackRestore(stack); }
             Atomics.store(gate, at + 1, 0);
           }
           Atomics.sub(gate, at, 1);
@@ -145,13 +153,15 @@ script.textContent = "(" + function () {
     Atomics.store(gate, 0, 0);
     Atomics.notify(gate, 0);
   };
-  /** The threads: [record, end of its stack, what it runs, with what]. */
+  /** The threads: [record, end of its stack, where its sleep is kept, stack pointer, what it runs, with what, whether a loaded state began it], the third and fourth 0 for those that wait. */
   async function shutGate() {
     Atomics.store(gate, 0, 1);
     for (let i = 0; i < 200 && workers.some(w => gate[w.questpadAt + SLEEPING] && !gate[w.questpadAt + PARKED]); i++) await sleep(5);
+    await sleep(60); // the others have got to where they wait
     const u32 = new Uint32Array(Module.wasmMemory.buffer);
     return Object.entries(PThread.pthreads).map(([ptr, w]) => {
-      return [+ptr, u32[(+ptr + 48) >> 2], ...(w.questpadRuns || [0, 0])];
+      const at = w.questpadAt, parked = gate[at + PARKED];
+      return [+ptr, u32[(+ptr + 48) >> 2], parked ? gate[at + DATA] : 0, parked ? gate[at + STACK] : 0, ...(w.questpadRuns || [0, 0]), w.questpadAnew ? 1 : 0];
     }).sort((a, b) => a[0] - b[0]);
   }
   /** Paused, and the game itself asleep between two steps. */
@@ -201,22 +211,38 @@ script.textContent = "(" + function () {
     const old = JSEvents.eventHandlers;
     if (old.length !== head.events.length || old.some((h, i) => h.eventTypeString !== head.events[i][0] || h.callbackfunc !== head.events[i][1])) throw new Error("start");
     await readyWorkers(head.threads.length);
-    // Some of the engine's threads wake by themselves: one that is under way must not find its memory
-    // changed beneath it. So all are ended, and begin anew in the state's memory, as they do in every start.
-    const had = Object.keys(PThread.pthreads).length;
-    for (const ptr of Object.keys(PThread.pthreads)) endThread(ptr);
-    await sleep(80); // one told to end may still run for a moment
-    writeState(head, data);
-    writePictures(head.pics, data.subarray(head.pages.length * PAGE), head.canvas);
-    sameEvents(head.events, head.eventData);
-    sameSpeakers(head.speakers);
-    sameFiles(head.files);
-    shift[0] += head.now - clock();
-    for (const t of head.threads) spawnThread({ pthread_ptr: t[0], startRoutine: t[2], arg: t[3], transferList: [] });
-    console.log("questpad: state put back, " + had + " threads ended, " + head.threads.length + " begun");
-    // They get going while the game still stands: it must not wait for one that isn't there yet.
-    const all = Object.values(PThread.pthreads);
-    for (let i = 0; i < 500 && all.some(w => !Atomics.load(gate, w.questpadAt + RUNS)); i++) await sleep(20);
+    const have = await shutGate();
+    try {
+      // In a start that came out like the state's, every thread goes on from where it waits, over the state's
+      // memory. In another they might hold on to what isn't there: all are ended, and begin anew.
+      const alike = have.length === head.threads.length && have.every((h, i) => {
+        const t = head.threads[i];
+        return [0, 1, 4, 5].every(k => h[k] === t[k]) && !h[2] === !t[2] && !h[6] && !t[6];
+      });
+      const stay = alike ? have : [];
+      if (!alike) {
+        for (const [ptr] of have) endThread(ptr);
+        await sleep(80); // one told to end may still run for a moment
+      }
+      writeState(head, data, stay);
+      for (const [ptr, , sleeping, stack] of alike ? head.threads : []) {
+        if (!sleeping) continue;
+        const at = PThread.pthreads[ptr].questpadAt;
+        gate[at + NEW_DATA] = sleeping;
+        gate[at + NEW_STACK] = stack;
+      }
+      writePictures(head.pics, data.subarray(head.pages.length * PAGE), head.canvas);
+      sameEvents(head.events, head.eventData);
+      sameSpeakers(head.speakers);
+      sameFiles(head.files);
+      shift[0] += head.now - clock();
+      if (!alike) for (const t of head.threads) beginThread(t);
+      console.log("questpad: state put back, " + (alike ? "the threads stayed" : "the threads begin anew, " + JSON.stringify([have, head.threads].map(l => l.map(t => [t[0], t[5], t[6]].join("/"))))));
+    } finally { openGate(); }
+    // Those begun anew get going while the game still stands: it must not wait for one that isn't there yet.
+    const anew = Object.values(PThread.pthreads).filter(w => w.questpadAnew);
+    if (!anew.length) return;
+    for (let i = 0; i < 300 && anew.some(w => !Atomics.load(gate, w.questpadAt + RUNS)); i++) await sleep(20);
     await sleep(250);
   }
   /** Threads to come need workers that are there: a new one gets ready only while the game lets the page breathe. */
@@ -231,6 +257,16 @@ script.textContent = "(" + function () {
     if (!ready.length) return;
     await Promise.race([Promise.all(ready.map(w => PThread.loadWasmModuleToWorker(w))), sleep(15000).then(() => { throw new Error("The phone is busy. Try again in a moment."); })]);
     for (const w of ready) if (!PThread.unusedWorkers.includes(w)) PThread.unusedWorkers.push(w);
+  }
+  /** A thread of the state's, from its beginning on. */
+  function beginThread([ptr, , , , run, arg]) {
+    const u32 = new Uint32Array(Module.wasmMemory.buffer), at = p => u32[p >> 2];
+    if (at(arg + 12)) return; // it had come to its end already (SDL_Thread's state)
+    // Allegro's own record of it says that it runs; so it would end at once, taking itself for stopped.
+    const own = at(arg + 48); // ALLEGRO_THREAD: ..., itself, mutex, cond, state (1: to start, 2: started)
+    if (at(own + 12) === own && at(own + 24) === 2) u32[own + 24 >> 2] = 1;
+    spawnThread({ pthread_ptr: ptr, startRoutine: run, arg, transferList: [] });
+    PThread.pthreads[ptr].questpadAnew = true;
   }
   function endThread(ptr) {
     const w = PThread.pthreads[ptr];
@@ -411,12 +447,20 @@ script.textContent = "(" + function () {
     gl.blendFuncSeparate(...head.mix);
     gl.blendEquationSeparate(...head.mixBy);
   }
-  function writeState(head, data) {
+  function writeState(head, data, have) {
     if (Module.wasmMemory.buffer.byteLength < head.size) Module.wasmMemory.grow((head.size - Module.wasmMemory.buffer.byteLength) / PAGE);
-    const mem = new Uint8Array(Module.wasmMemory.buffer);
-    const kept = new Set(head.pages), words = new BigUint64Array(mem.buffer);
-    for (let p = 0; p < mem.length / PAGE; p++) if (!kept.has(p) && words.subarray(p * PAGE / 8, (p + 1) * PAGE / 8).some(w => w !== 0n)) mem.fill(0, p * PAGE, (p + 1) * PAGE);
-    head.pages.forEach((p, i) => mem.set(data.subarray(i * PAGE, (i + 1) * PAGE), p * PAGE));
+    const mem = new Uint8Array(Module.wasmMemory.buffer), where = new Map(head.pages.map((p, i) => [p, i]));
+    // a waiting thread's own record and stack stay as they are, in use
+    let from = 0;
+    for (const [low, high] of [...have.filter(t => !t[2]), [mem.length, mem.length]]) {
+      for (let at = from; at < low;) {
+        const p = Math.floor(at / PAGE), end = Math.min(low, (p + 1) * PAGE), i = where.get(p);
+        if (i === undefined) mem.fill(0, at, end);
+        else mem.set(data.subarray(i * PAGE + at - p * PAGE, i * PAGE + end - p * PAGE), at);
+        at = end;
+      }
+      from = high;
+    }
     stackRestore(head.sp);
     Asyncify.currData = head.sleep;
   }

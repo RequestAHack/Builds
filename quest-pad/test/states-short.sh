@@ -40,3 +40,5 @@ walk -34 0 600; sleep 1; menu "Save State"; shot empty; find_tap "Slot 1"; sleep
 again; shot new-start; menu "Load State"; shot kept; find_tap "Slot 1"; sleep 5; states; shot loaded; walk 34 0 700; sleep 1; shot walks; for q in 1 2 3; do menu "Load State"; find_tap "Slot 2"; sleep 4; states 1; walk -34 0 900; sleep 1; shot again-$q; menu "Load State"; find_tap "Slot 1"; sleep 4; states 1; walk 34 0 900; sleep 1; shot once-more-$q; done; again; menu "Load State"; find_tap "Slot 2"; sleep 5; states; walk -34 0 900; shot third-start; echo "JSERRORS $(adb logcat -d | grep -c "JavaScript Error: .TypeError")"
 echo ERRORS; adb logcat -d | grep -E "GeckoConsole|JavaScript|questpad:|Isolated Web Content|QuestPad" | grep -vE "Out of buffers|key |expires" | tail -70 | cut -c1-420
 menu "Load State"; find_tap "Slot 2"; sleep 5; states; shot loaded-2; walk 0 -34 700; sleep 1; shot walks-2
+pad RECORD 80; sleep 6; pad RECORD 80; sleep 4; latest third.mp4; echo "CHECK sound after a load: $(ffmpeg -hide_banner -i third.mp4 -af volumedetect -vn -f null - 2>&1 | grep mean_volume)"
+adb logcat -d | grep -E "state put back|JavaScript Error" | cut -c1-300 | tail -20
