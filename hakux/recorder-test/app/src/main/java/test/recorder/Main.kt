@@ -31,6 +31,9 @@ class Main : Activity() {
     val h264 = VideoEncoder.all.first { it.compression == VideoCompression.H264 }
     one("menu_720_60", fromMenu = true, stopPaused = true, o.apply { encoder = h264; profile = null; height = 720; fps = 60; megabits = 5 })
     one("mute", fromMenu = false, stopPaused = false, o.apply { height = 480; fps = 30; sound = false })
+    // the microphone alone, whose beeps are 3 kHz
+    one("voice", fromMenu = false, stopPaused = false, o.apply { voice = true; voiceVolume = 100 })
+    o.voice = false
     // started in the menu and stopped there: nothing to save, no harm
     pauseGame(true)
     val none = GameRecorder.start(this, o, "none")
@@ -56,7 +59,7 @@ class Main : Activity() {
       if (stopPaused) pauseGame(true)
       val t = System.nanoTime()
       val end = r.stop()
-      say("$name: saved ${end.saved} in ${(System.nanoTime() - t) / 1_000_000} ms: ${end.text}; trouble ${r.trouble}")
+      say("$name: saved ${end.saved} in ${(System.nanoTime() - t) / 1_000_000} ms: ${end.text}; trouble ${r.trouble} ${r.voiceTrouble}")
     } catch (e: Throwable) {
       Log.e("RECTEST", "$name: FAILED ${e.message}", e)
     }

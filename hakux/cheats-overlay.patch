@@ -1,5 +1,5 @@
 diff --git a/CHANGELOG.md b/CHANGELOG.md
-index c3867ea..49c8cc1 100644
+index c3867ea..b48132b 100644
 --- a/CHANGELOG.md
 +++ b/CHANGELOG.md
 @@ -1,5 +1,18 @@
@@ -14,7 +14,7 @@ index c3867ea..49c8cc1 100644
 +- **duke-custom** — a third overlay preset, the Duke with a player's own arrangement
 +- **Controls** — every preset's layout saved to a file, and loaded from one
 +- **Memory editor** — the console's memory in hexadecimal, changed in place
-+- **Record video** — the game's own picture and sound as an MP4, without the on-screen controls and the menus: H.264, H.265 or AV1, its profile, the resolution, frame rate and bitrate; from the in-game menu, or the overlay's record button
++- **Record video** — the game's own picture and sound as an MP4, without the on-screen controls and the menus: H.264, H.265 or AV1, its profile, the resolution, frame rate and bitrate; from the in-game menu, or the overlay's record button; and the player's voice over it, from the microphone, turned on and off by the overlay's button
 +- **On-screen overlay** — the retropad-fast-forward preset, after RetroArch's, beside the Duke's; menu → On-Screen Overlay
 +- **Fast-forward** — the overlay's button (tap or hold), 1.5x to 4x
 +
@@ -37,19 +37,34 @@ index 6d3022c..33ef0db 100644
        isMinifyEnabled = true
        proguardFiles(
          getDefaultProguardFile("proguard-android-optimize.txt"),
+diff --git a/android/app/src/main/AndroidManifest.xml b/android/app/src/main/AndroidManifest.xml
+index ecef0f7..6248640 100644
+--- a/android/app/src/main/AndroidManifest.xml
++++ b/android/app/src/main/AndroidManifest.xml
+@@ -2,6 +2,9 @@
+ 
+   <!-- The games' rumble, on the controllers (and a handheld's body). -->
+   <uses-permission android:name="android.permission.VIBRATE" />
++  <!-- The player's voice over a recording (record/Microphone.kt), only once the microphone button is used. -->
++  <uses-permission android:name="android.permission.RECORD_AUDIO" />
++  <uses-feature android:name="android.hardware.microphone" android:required="false" />
+   <!-- hakuX's releases on GitHub: the check for a newer one and its APK
+        (data/Updates.kt), installed by the system installer, which asks. -->
+   <uses-permission android:name="android.permission.INTERNET" />
 diff --git a/android/app/src/main/java/com/rfandango/haku_x/NativeCoreActivity.kt b/android/app/src/main/java/com/rfandango/haku_x/NativeCoreActivity.kt
-index 93fc02f..18a3545 100644
+index 93fc02f..8184288 100644
 --- a/android/app/src/main/java/com/rfandango/haku_x/NativeCoreActivity.kt
 +++ b/android/app/src/main/java/com/rfandango/haku_x/NativeCoreActivity.kt
-@@ -1,6 +1,7 @@
+@@ -1,6 +1,8 @@
  package com.rfandango.haku_x
  
++import android.Manifest
  import android.app.AlertDialog
 +import android.content.ActivityNotFoundException
  import android.content.Context
  import android.content.Intent
  import android.graphics.Bitmap
-@@ -31,6 +32,12 @@ import android.widget.TextView
+@@ -31,6 +33,12 @@ import android.widget.TextView
  import android.widget.Toast
  import android.window.OnBackInvokedDispatcher
  import androidx.documentfile.provider.DocumentFile
@@ -62,19 +77,20 @@ index 93fc02f..18a3545 100644
  import com.rfandango.haku_x.data.AppPrefs
  import com.rfandango.haku_x.data.CheatInfo
  import com.rfandango.haku_x.data.Controllers
-@@ -47,6 +54,11 @@ import com.rfandango.haku_x.data.XboxDisc
+@@ -47,6 +55,12 @@ import com.rfandango.haku_x.data.XboxDisc
  import com.rfandango.haku_x.data.hdd.Dashboard
  import com.rfandango.haku_x.input.PadRouter
  import com.rfandango.haku_x.overlay.OverlayEditorBar
 +import com.rfandango.haku_x.overlay.OverlayPreset
 +import com.rfandango.haku_x.overlay.OverlayStore
 +import com.rfandango.haku_x.record.GameRecorder
++import com.rfandango.haku_x.record.Microphone
 +import com.rfandango.haku_x.record.RecordMenu
 +import com.rfandango.haku_x.record.RecordOptions
  import com.rfandango.haku_x.ui.theme.AppTheme
  import java.io.File
  import java.util.TimeZone
-@@ -200,6 +212,7 @@ class NativeCoreActivity : SDLActivity(), InputManager.InputDeviceListener {
+@@ -200,6 +214,7 @@ class NativeCoreActivity : SDLActivity(), InputManager.InputDeviceListener {
    private fun restartGame() {
      if (relaunchStarted) return
      relaunchStarted = true
@@ -82,7 +98,7 @@ index 93fc02f..18a3545 100644
      RelaunchActivity.heldFrame(this).delete()
      startActivity(
        Intent(this, RelaunchActivity::class.java)
-@@ -285,6 +298,8 @@ class NativeCoreActivity : SDLActivity(), InputManager.InputDeviceListener {
+@@ -285,6 +300,8 @@ class NativeCoreActivity : SDLActivity(), InputManager.InputDeviceListener {
      /* The game's mods (their files and XBE patches) and cheats (mods/):
       * the manifest the core reads as the disc opens. */
      modsArg()?.let { args += it }
@@ -91,7 +107,7 @@ index 93fc02f..18a3545 100644
      /* The players with a controller plugged in at boot: player 1 and those a
       * connected controller plays as (later ones: syncPads). */
      plugged = Controllers.load(this).padMask(Controllers.connected())
-@@ -363,6 +378,232 @@ class NativeCoreActivity : SDLActivity(), InputManager.InputDeviceListener {
+@@ -363,6 +380,271 @@ class NativeCoreActivity : SDLActivity(), InputManager.InputDeviceListener {
      return b.show()
    }
  
@@ -214,7 +230,8 @@ index 93fc02f..18a3545 100644
 +  private var recorderBusy = false
 +  private val recordOptions by lazy { RecordOptions(this) }
 +  private val recordMenu by lazy {
-+    RecordMenu(recordOptions, { recorder }, start = { m -> startRecording { m.dismiss() } }, stop = { m -> stopRecording { m.dismiss() } })
++    RecordMenu(recordOptions, { recorder }, start = { m -> startRecording { m.dismiss() } }, stop = { m -> stopRecording { m.dismiss() } },
++      voice = ::voiceOn, setVoice = ::setVoice)
 +  }
 +
 +  private fun showRecordMenu() = showRetroMenu(recordMenu::root)
@@ -264,6 +281,38 @@ index 93fc02f..18a3545 100644
 +    done()
 +  }
 +
++  private fun voiceOn() = recordOptions.voice && Microphone.allowed(this)
++
++  /** What waits for the player's answer to Android's question about the microphone. */
++  private var voiceAsked: (() -> Unit)? = null
++
++  /** The player's voice in recordings, the one that runs too; Android asks the player first, once. */
++  private fun setVoice(on: Boolean, done: () -> Unit = {}) {
++    if (on && !Microphone.allowed(this)) {
++      voiceAsked = done
++      requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), ASK_MICROPHONE)
++      return
++    }
++    recordOptions.voice = on
++    recorder?.setVoice(on)
++    onScreenController?.micOn = on
++    done()
++  }
++
++  override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<String>, grantResults: IntArray) {
++    if (requestCode != ASK_MICROPHONE) {
++      super.onRequestPermissionsResult(requestCode, permissions, grantResults)
++      return
++    }
++    val done = voiceAsked ?: {}
++    voiceAsked = null
++    if (Microphone.allowed(this)) {
++      setVoice(true, done)
++    } else {
++      Toast.makeText(this, "Without the microphone permission your voice can't be recorded. It is in Android's settings for this app.", Toast.LENGTH_LONG).show()
++    }
++  }
++
 +  private fun recordOver() {
 +    onScreenController?.recording = false
 +    fpsHandler.removeCallbacks(recordRunnable)
@@ -281,7 +330,13 @@ index 93fc02f..18a3545 100644
 +  /** A recording that can't go on (no space left, no encoder any more) ends, with what it has. */
 +  private val recordRunnable = object : Runnable {
 +    override fun run() {
-+      if (recorder?.trouble != null) stopRecording() else if (recorder != null) fpsHandler.postDelayed(this, RECORD_POLL_MS)
++      val r = recorder ?: return
++      r.voiceTrouble?.let {
++        r.voiceTrouble = null
++        setVoice(false)
++        Toast.makeText(this@NativeCoreActivity, it, Toast.LENGTH_LONG).show()
++      }
++      if (r.trouble != null) stopRecording() else fpsHandler.postDelayed(this, RECORD_POLL_MS)
 +    }
 +  }
 +
@@ -324,7 +379,7 @@ index 93fc02f..18a3545 100644
    /** Savestates (push-buffer mode): the menu's Save state and Load state. */
    private val saveStates by lazy {
      SaveStates(
-@@ -409,6 +650,7 @@ class NativeCoreActivity : SDLActivity(), InputManager.InputDeviceListener {
+@@ -409,6 +691,7 @@ class NativeCoreActivity : SDLActivity(), InputManager.InputDeviceListener {
    fun restartInto(path: String) {
      if (relaunchStarted) return
      relaunchStarted = true
@@ -332,7 +387,7 @@ index 93fc02f..18a3545 100644
      Log.i(TAG, "savestate: starting the core again into $path")
      val uri = discUri?.toString() ?: intent.getStringExtra(EXTRA_DVD_URI)
      startActivity(
-@@ -430,6 +672,7 @@ class NativeCoreActivity : SDLActivity(), InputManager.InputDeviceListener {
+@@ -430,6 +713,7 @@ class NativeCoreActivity : SDLActivity(), InputManager.InputDeviceListener {
    override fun onResume() {
      super.onResume()
      activityPaused = false
@@ -340,7 +395,7 @@ index 93fc02f..18a3545 100644
      syncPause() /* where it stopped (onPause), unless the menu is open */
      hideSystemBars()
      val prefs = getSharedPreferences("x1box_prefs", Context.MODE_PRIVATE)
-@@ -489,6 +732,13 @@ class NativeCoreActivity : SDLActivity(), InputManager.InputDeviceListener {
+@@ -489,6 +773,13 @@ class NativeCoreActivity : SDLActivity(), InputManager.InputDeviceListener {
      super.onPause()
    }
  
@@ -354,7 +409,7 @@ index 93fc02f..18a3545 100644
    override fun onDestroy() {
      fpsHandler.removeCallbacks(fpsRunnable)
      fpsHandler.removeCallbacks(fatalRunnable)
-@@ -573,6 +823,7 @@ class NativeCoreActivity : SDLActivity(), InputManager.InputDeviceListener {
+@@ -573,6 +864,7 @@ class NativeCoreActivity : SDLActivity(), InputManager.InputDeviceListener {
      }
      mLayout?.addView(fps, params)
      fpsView = fps
@@ -362,17 +417,19 @@ index 93fc02f..18a3545 100644
  
      if (!BuildConfig.DEBUG) {
        return
-@@ -694,6 +945,9 @@ class NativeCoreActivity : SDLActivity(), InputManager.InputDeviceListener {
+@@ -694,6 +986,11 @@ class NativeCoreActivity : SDLActivity(), InputManager.InputDeviceListener {
      }
      overlay.setControllerListener(OverlayBridge())
      overlay.onMenuButtonTapped = { showMenu() }
 +    overlay.onFastForward = ::setFastForward
 +    overlay.onCheatsButton = ::resumeCheatMenu
 +    overlay.onRecordButton = ::toggleRecording
++    overlay.onMicButton = { setVoice(!voiceOn()) { Toast.makeText(this, if (voiceOn()) "Microphone on." else "Microphone off.", Toast.LENGTH_SHORT).show() } }
++    overlay.micOn = voiceOn()
      overlay.drawGate = overlayPacer::mayDraw
      mLayout?.addView(overlay)
      overlayPacer.attach(overlay)
-@@ -712,6 +966,17 @@ class NativeCoreActivity : SDLActivity(), InputManager.InputDeviceListener {
+@@ -712,6 +1009,17 @@ class NativeCoreActivity : SDLActivity(), InputManager.InputDeviceListener {
      val shown = controlsShown ?: !hasPad
      onScreenController?.minimal = !shown
      onScreenController?.jewelHidden = hasPad && !shown
@@ -384,13 +441,13 @@ index 93fc02f..18a3545 100644
 +    val overlay = onScreenController ?: return
 +    val beside = !overlay.minimal && overlay.preset == OverlayPreset.RETROPAD
 +    val height = minOf(resources.displayMetrics.heightPixels, resources.displayMetrics.widthPixels)
-+    val x = if (beside) height * 0.36f else 0f
++    val x = if (beside) height * 0.48f else 0f
 +    fpsView?.translationX = x
 +    hitchView?.translationX = x
    }
  
    private fun hasGamepad() = Controllers.connected().isNotEmpty()
-@@ -751,9 +1016,9 @@ class NativeCoreActivity : SDLActivity(), InputManager.InputDeviceListener {
+@@ -751,9 +1059,9 @@ class NativeCoreActivity : SDLActivity(), InputManager.InputDeviceListener {
        items += getString(R.string.overlay_menu_save_state) to { saveStates.showSlots(save = true) }
        items += getString(R.string.overlay_menu_load_state) to { saveStates.showSlots(save = false) }
      }
@@ -403,7 +460,7 @@ index 93fc02f..18a3545 100644
      val exit = if (launchedExternally) R.string.overlay_menu_exit_frontend else R.string.overlay_menu_exit
      items += getString(exit) to ::exitGame
      showMenuDialog(
-@@ -861,6 +1126,7 @@ class NativeCoreActivity : SDLActivity(), InputManager.InputDeviceListener {
+@@ -861,6 +1169,7 @@ class NativeCoreActivity : SDLActivity(), InputManager.InputDeviceListener {
     * goes with the game.
     */
    private fun exitGame() {
@@ -411,7 +468,7 @@ index 93fc02f..18a3545 100644
      if (!launchedExternally) {
        startActivity(
          Intent(this, LauncherActivity::class.java)
-@@ -914,6 +1180,7 @@ class NativeCoreActivity : SDLActivity(), InputManager.InputDeviceListener {
+@@ -914,6 +1223,7 @@ class NativeCoreActivity : SDLActivity(), InputManager.InputDeviceListener {
    private fun startRelaunch() {
      if (relaunchStarted) return
      relaunchStarted = true
@@ -419,7 +476,7 @@ index 93fc02f..18a3545 100644
      val uri = discUri?.toString() ?: intent.getStringExtra(EXTRA_DVD_URI)
      startActivity(
        Intent(this, RelaunchActivity::class.java)
-@@ -981,6 +1248,7 @@ class NativeCoreActivity : SDLActivity(), InputManager.InputDeviceListener {
+@@ -981,6 +1291,7 @@ class NativeCoreActivity : SDLActivity(), InputManager.InputDeviceListener {
  
    private fun closeEditor() {
      onScreenController?.editing = false
@@ -427,20 +484,21 @@ index 93fc02f..18a3545 100644
      editorBar?.let { mLayout?.removeView(it) }
      editorBar = null
      updateControllerVisibility()
-@@ -1129,7 +1397,11 @@ class NativeCoreActivity : SDLActivity(), InputManager.InputDeviceListener {
+@@ -1129,7 +1440,12 @@ class NativeCoreActivity : SDLActivity(), InputManager.InputDeviceListener {
      private const val PAD_LTHUMB = 0x40
      private const val PAD_RTHUMB = 0x80
  
 +    private const val PICK_CHEAT_FILE = 0x4348
      private const val FPS_INTERVAL_MS = 500L
 +    private const val RECORD_POLL_MS = 1000L
++    private const val ASK_MICROPHONE = 7301
 +    /** A recording's end takes a second at most; an encoder that hangs isn't waited for longer. */
 +    private const val FINISH_MS = 4000L
      /** The FPS and stutter lines' update held back (OverlayPacer): tried again this soon. */
      private const val LINES_RETRY_MS = 50L
      private const val STATE_POLL_MS = 500L
 diff --git a/android/app/src/main/java/com/rfandango/haku_x/OnScreenController.kt b/android/app/src/main/java/com/rfandango/haku_x/OnScreenController.kt
-index c017abd..3c9356b 100644
+index c017abd..5be5b68 100644
 --- a/android/app/src/main/java/com/rfandango/haku_x/OnScreenController.kt
 +++ b/android/app/src/main/java/com/rfandango/haku_x/OnScreenController.kt
 @@ -20,6 +20,7 @@ import com.rfandango.haku_x.overlay.ControlKind
@@ -451,7 +509,7 @@ index c017abd..3c9356b 100644
  import com.rfandango.haku_x.overlay.OverlayStore
  import kotlin.math.abs
  import kotlin.math.atan2
-@@ -64,6 +65,28 @@ class OnScreenController @JvmOverloads constructor(
+@@ -64,6 +65,38 @@ class OnScreenController @JvmOverloads constructor(
  
    /** The jewel was tapped, or the swipe up from the lower screen. */
    var onMenuButtonTapped: (() -> Unit)? = null
@@ -469,6 +527,16 @@ index c017abd..3c9356b 100644
 +        invalidate()
 +      }
 +    }
++  /** The microphone button was tapped. */
++  var onMicButton: (() -> Unit)? = null
++  /** The player's voice goes into recordings: its button is lit. */
++  var micOn = false
++    set(value) {
++      if (field != value) {
++        field = value
++        invalidate()
++      }
++    }
 +  /** Fast-forward is on: its button is lit. */
 +  var fastForward = false
 +    set(value) {
@@ -480,7 +548,7 @@ index c017abd..3c9356b 100644
    /** Editing: the selected control changed (null: none). */
    var onSelectionChanged: ((ControlId?) -> Unit)? = null
    /** Editing: a size, visibility or the opacity changed. */
-@@ -109,7 +132,50 @@ class OnScreenController @JvmOverloads constructor(
+@@ -109,7 +142,50 @@ class OnScreenController @JvmOverloads constructor(
      }
  
    /** Not drawn and not touchable while playing. */
@@ -532,7 +600,7 @@ index c017abd..3c9356b 100644
  
    private val touchSlop = ViewConfiguration.get(context).scaledTouchSlop.toFloat()
    private val swipeUp = SwipeUpGestureRecognizer(
-@@ -129,6 +195,7 @@ class OnScreenController @JvmOverloads constructor(
+@@ -129,6 +205,7 @@ class OnScreenController @JvmOverloads constructor(
      set(value) {
        if (field == value) return
        field = value
@@ -540,7 +608,7 @@ index c017abd..3c9356b 100644
        resetAllInputs()
        select(null)
        invalidate()
-@@ -170,7 +237,7 @@ class OnScreenController @JvmOverloads constructor(
+@@ -170,7 +247,7 @@ class OnScreenController @JvmOverloads constructor(
          s.radius *= sy
        }
      }
@@ -549,17 +617,18 @@ index c017abd..3c9356b 100644
    }
  
    // =========================================================== drawing
-@@ -239,6 +306,9 @@ class OnScreenController @JvmOverloads constructor(
+@@ -239,6 +316,10 @@ class OnScreenController @JvmOverloads constructor(
      }
      ControlKind.DPAD -> Look(s.cx, s.cy, s.radius, dpadBits != 0, 0f, 0f, dpadBits)
      ControlKind.MENU -> Look(s.cx, s.cy, s.radius, menuPressed, 0f, 0f, 0)
 +    ControlKind.FAST -> Look(s.cx, s.cy, s.radius, fastForward, 0f, 0f, 0)
 +    ControlKind.HIDE -> Look(s.cx, s.cy, s.radius, tucked, 0f, 0f, 0)
 +    ControlKind.RECORD -> Look(s.cx, s.cy, s.radius, recording, 0f, 0f, 0)
++    ControlKind.MIC -> Look(s.cx, s.cy, s.radius, micOn, 0f, 0f, 0)
      else -> Look(s.cx, s.cy, s.radius, s.id in held, 0f, 0f, 0)
    }
  
-@@ -275,14 +345,18 @@ class OnScreenController @JvmOverloads constructor(
+@@ -275,14 +356,19 @@ class OnScreenController @JvmOverloads constructor(
    }
  
    private fun drawControl(canvas: Canvas, s: ControlSpec) {
@@ -578,11 +647,12 @@ index c017abd..3c9356b 100644
 +      ControlKind.FAST -> painter.draw(canvas, s, fastForward, preset = p)
 +      ControlKind.HIDE -> painter.draw(canvas, s, tucked, preset = p)
 +      ControlKind.RECORD -> painter.draw(canvas, s, recording, preset = p)
++      ControlKind.MIC -> painter.draw(canvas, s, micOn, preset = p)
 +      else -> painter.draw(canvas, s, s.id in held, preset = p)
      }
    }
  
-@@ -446,10 +520,56 @@ class OnScreenController @JvmOverloads constructor(
+@@ -446,10 +532,57 @@ class OnScreenController @JvmOverloads constructor(
          dpadPointer = pointer
          moveDpad(x, y)
        }
@@ -595,6 +665,7 @@ index c017abd..3c9356b 100644
 +      ControlKind.HIDE -> tuck()
 +      ControlKind.CHEATS -> post { onCheatsButton?.invoke() }
 +      ControlKind.RECORD -> post { onRecordButton?.invoke() }
++      ControlKind.MIC -> post { onMicButton?.invoke() }
 +      ControlKind.FACE -> pressFaces(pointer, facesAt(x, y).ifEmpty { listOf(id) })
        else -> if (id !in held) press(id, pointer)
      }
@@ -639,7 +710,7 @@ index c017abd..3c9356b 100644
    private fun move(x: Float, y: Float, pointer: Int) {
      val l = layout ?: return
      if (pointer == menuPointer) {
-@@ -468,6 +588,16 @@ class OnScreenController @JvmOverloads constructor(
+@@ -468,6 +601,16 @@ class OnScreenController @JvmOverloads constructor(
        return
      }
      val id = held.entries.firstOrNull { it.value == pointer }?.key ?: return
@@ -656,17 +727,17 @@ index c017abd..3c9356b 100644
      val s = l[id]
      if (hypot(x - s.cx, y - s.cy) <= s.radius * ControlPainter.reach(id.kind)) {
        return
-@@ -476,7 +606,8 @@ class OnScreenController @JvmOverloads constructor(
+@@ -476,7 +619,8 @@ class OnScreenController @JvmOverloads constructor(
      release(id)
      val next = hit(x, y) ?: return
      if (next.kind != ControlKind.STICK && next.kind != ControlKind.DPAD && next.kind != ControlKind.MENU &&
 -      next !in held
 +      next.kind != ControlKind.FAST && next.kind != ControlKind.HIDE && next.kind != ControlKind.CHEATS &&
-+      next.kind != ControlKind.RECORD && next !in held
++      next.kind != ControlKind.RECORD && next.kind != ControlKind.MIC && next !in held
      ) {
        press(next, pointer)
      }
-@@ -499,6 +630,7 @@ class OnScreenController @JvmOverloads constructor(
+@@ -499,6 +643,7 @@ class OnScreenController @JvmOverloads constructor(
        dpadPointer = -1
        setDpad(0)
      }
@@ -674,7 +745,7 @@ index c017abd..3c9356b 100644
      held.entries.filter { it.value == pointer }.map { it.key }.forEach(::release)
    }
  
-@@ -511,6 +643,7 @@ class OnScreenController @JvmOverloads constructor(
+@@ -511,6 +656,7 @@ class OnScreenController @JvmOverloads constructor(
      }
      dpadPointer = -1
      setDpad(0)
@@ -682,7 +753,7 @@ index c017abd..3c9356b 100644
      held.keys.toList().forEach(::release)
    }
  
-@@ -799,7 +932,7 @@ class OnScreenController @JvmOverloads constructor(
+@@ -799,7 +945,7 @@ class OnScreenController @JvmOverloads constructor(
    /** The default layout (kept once saved). */
    fun resetLayout() {
      if (width == 0 || height == 0) return
@@ -691,7 +762,7 @@ index c017abd..3c9356b 100644
      select(null)
      onLayoutChanged?.invoke()
      invalidate()
-@@ -816,6 +949,12 @@ class OnScreenController @JvmOverloads constructor(
+@@ -816,6 +962,12 @@ class OnScreenController @JvmOverloads constructor(
  
    private companion object {
      const val STICK_DEAD_ZONE = 0.15f
@@ -2461,7 +2532,7 @@ index 0000000..5f05ebd
 +  }
 +}
 diff --git a/android/app/src/main/java/com/rfandango/haku_x/overlay/ControlPainter.kt b/android/app/src/main/java/com/rfandango/haku_x/overlay/ControlPainter.kt
-index 3e1a224..3e2c69b 100644
+index 3e1a224..cf0c193 100644
 --- a/android/app/src/main/java/com/rfandango/haku_x/overlay/ControlPainter.kt
 +++ b/android/app/src/main/java/com/rfandango/haku_x/overlay/ControlPainter.kt
 @@ -24,6 +24,7 @@ class ControlPainter {
@@ -2492,7 +2563,7 @@ index 3e1a224..3e2c69b 100644
        ControlKind.TRIGGER -> trigger(c, s, pressed)
        ControlKind.CLICK -> click(c, s, pressed)
        ControlKind.MENU -> menu(c, s, pressed)
-+      ControlKind.FAST, ControlKind.HIDE, ControlKind.CHEATS, ControlKind.RECORD -> {}
++      ControlKind.FAST, ControlKind.HIDE, ControlKind.CHEATS, ControlKind.RECORD, ControlKind.MIC -> {}
      }
    }
  
@@ -2501,7 +2572,7 @@ index 3e1a224..3e2c69b 100644
  
    companion object {
 +    /** Not on the console's controller: drawn flat in every preset. */
-+    private val FLAT_KINDS = setOf(ControlKind.FAST, ControlKind.HIDE, ControlKind.CHEATS, ControlKind.RECORD)
++    private val FLAT_KINDS = setOf(ControlKind.FAST, ControlKind.HIDE, ControlKind.CHEATS, ControlKind.RECORD, ControlKind.MIC)
      /** The tint inside the sticks' and the D-pad's outer circle (alpha). */
      private const val WELL_FILL = 45
  
@@ -2509,16 +2580,16 @@ index 3e1a224..3e2c69b 100644
        ControlKind.TRIGGER -> 1.3f
        ControlKind.CLICK -> 1.3f
        ControlKind.MENU -> 1.2f
-+      ControlKind.FAST, ControlKind.HIDE, ControlKind.CHEATS, ControlKind.RECORD -> 1.3f
++      ControlKind.FAST, ControlKind.HIDE, ControlKind.CHEATS, ControlKind.RECORD, ControlKind.MIC -> 1.3f
      }
    }
  }
 diff --git a/android/app/src/main/java/com/rfandango/haku_x/overlay/FlatPainter.kt b/android/app/src/main/java/com/rfandango/haku_x/overlay/FlatPainter.kt
 new file mode 100644
-index 0000000..a918405
+index 0000000..1982687
 --- /dev/null
 +++ b/android/app/src/main/java/com/rfandango/haku_x/overlay/FlatPainter.kt
-@@ -0,0 +1,209 @@
+@@ -0,0 +1,228 @@
 +package com.rfandango.haku_x.overlay
 +
 +import android.graphics.Canvas
@@ -2585,6 +2656,25 @@ index 0000000..a918405
 +          rect.set(s.cx - r * 0.34f, s.cy - r * 0.34f, s.cx + r * 0.34f, s.cy + r * 0.34f)
 +          c.drawRoundRect(rect, r * 0.08f, r * 0.08f, p)
 +        }
++      }
++      ControlKind.MIC -> {
++        // a microphone, green while it is on; off, struck through
++        disc(c, s.cx, s.cy, r, false)
++        if (pressed) {
++          p.style = Paint.Style.FILL
++          p.color = LIT
++          c.drawCircle(s.cx, s.cy, r * 0.9f, p)
++        }
++        p.style = Paint.Style.FILL
++        p.color = Color.WHITE
++        rect.set(s.cx - r * 0.17f, s.cy - r * 0.56f, s.cx + r * 0.17f, s.cy + r * 0.12f)
++        c.drawRoundRect(rect, r * 0.17f, r * 0.17f, p)
++        line(r * 0.1f)
++        rect.set(s.cx - r * 0.33f, s.cy - r * 0.36f, s.cx + r * 0.33f, s.cy + r * 0.3f)
++        c.drawArc(rect, 0f, 180f, false, p)
++        c.drawLine(s.cx, s.cy + r * 0.3f, s.cx, s.cy + r * 0.54f, p)
++        c.drawLine(s.cx - r * 0.2f, s.cy + r * 0.54f, s.cx + r * 0.2f, s.cy + r * 0.54f, p)
++        if (!pressed) c.drawLine(s.cx - r * 0.48f, s.cy - r * 0.48f, s.cx + r * 0.48f, s.cy + r * 0.48f, p)
 +      }
 +      ControlKind.HIDE -> {
 +        disc(c, s.cx, s.cy, r, false)
@@ -2760,7 +2850,7 @@ index 4564a48..e3834ad 100644
      // Size and opacity: the selected control's, or with none selected all of them.
      val scale = controller.scalePercent()
 diff --git a/android/app/src/main/java/com/rfandango/haku_x/overlay/OverlayLayout.kt b/android/app/src/main/java/com/rfandango/haku_x/overlay/OverlayLayout.kt
-index 2f1ba76..41b3972 100644
+index 2f1ba76..5ec1505 100644
 --- a/android/app/src/main/java/com/rfandango/haku_x/overlay/OverlayLayout.kt
 +++ b/android/app/src/main/java/com/rfandango/haku_x/overlay/OverlayLayout.kt
 @@ -5,7 +5,19 @@ import org.json.JSONObject
@@ -2768,7 +2858,7 @@ index 2f1ba76..41b3972 100644
  
  /** How a control is drawn and how it takes touches. */
 -enum class ControlKind { FACE, GEM, PILL, STICK, DPAD, TRIGGER, CLICK, MENU }
-+enum class ControlKind { FACE, GEM, PILL, STICK, DPAD, TRIGGER, CLICK, MENU, FAST, HIDE, CHEATS, RECORD }
++enum class ControlKind { FACE, GEM, PILL, STICK, DPAD, TRIGGER, CLICK, MENU, FAST, HIDE, CHEATS, RECORD, MIC }
 +
 +/**
 + * The overlay's looks and arrangements, each with a layout of its own:
@@ -2784,7 +2874,7 @@ index 2f1ba76..41b3972 100644
  
  /** The on-screen controller's controls, laid out like the original Xbox controller (the "Duke"). */
  enum class ControlId(val kind: ControlKind, val label: String, val title: String) {
-@@ -25,6 +37,13 @@ enum class ControlId(val kind: ControlKind, val label: String, val title: String
+@@ -25,6 +37,15 @@ enum class ControlId(val kind: ControlKind, val label: String, val title: String
    RIGHT_STICK_CLICK(ControlKind.CLICK, "RS", "Right stick click"),
    DPAD(ControlKind.DPAD, "", "D-pad"),
    MENU(ControlKind.MENU, "", "Menu"),
@@ -2795,10 +2885,12 @@ index 2f1ba76..41b3972 100644
 +  CHEATS(ControlKind.CHEATS, "", "Cheats shortcut"),
 +  /** Starts and stops a recording (record/GameRecorder.kt). */
 +  RECORD(ControlKind.RECORD, "", "Record video"),
++  /** The player's voice in the recording, or not. */
++  MIC(ControlKind.MIC, "", "Microphone"),
  }
  
  /**
-@@ -42,10 +61,10 @@ class ControlSpec(
+@@ -42,10 +63,10 @@ class ControlSpec(
    fun copy() = ControlSpec(id, cx, cy, radius, visible, opacity)
  }
  
@@ -2812,7 +2904,7 @@ index 2f1ba76..41b3972 100644
  }
  
  /**
-@@ -55,13 +74,23 @@ class OverlayLayout(val controls: MutableMap<ControlId, ControlSpec>) {
+@@ -55,13 +76,23 @@ class OverlayLayout(val controls: MutableMap<ControlId, ControlSpec>) {
   * fractions of its height. Missing: the defaults for the screen at hand.
   */
  object OverlayStore {
@@ -2840,7 +2932,7 @@ index 2f1ba76..41b3972 100644
      if (!file.isFile) {
        return layout
      }
-@@ -70,15 +99,15 @@ object OverlayStore {
+@@ -70,15 +101,15 @@ object OverlayStore {
        val controls = root.optJSONObject("controls") ?: return layout
        for (id in ControlId.entries) {
          val c = controls.optJSONObject(id.name) ?: continue
@@ -2859,7 +2951,7 @@ index 2f1ba76..41b3972 100644
      }
      return layout
    }
-@@ -98,21 +127,114 @@ object OverlayStore {
+@@ -98,21 +129,115 @@ object OverlayStore {
        put("version", 2)
        put("controls", controls)
      }
@@ -2971,6 +3063,7 @@ index 2f1ba76..41b3972 100644
 +    put(ControlId.FAST_FORWARD, 0.03f, 0.055f, small)
 +    put(ControlId.CHEATS, 0.095f, 0.055f, small)
 +    put(ControlId.RECORD, 0.16f, 0.055f, small)
++    put(ControlId.MIC, 0.225f, 0.055f, small)
 +    put(ControlId.MENU, 0.9f, 0.055f, small)
 +    put(ControlId.HIDE, 0.97f, 0.055f, small)
 +    return OverlayLayout(c, OverlayPreset.RETROPAD)
@@ -2979,7 +3072,7 @@ index 2f1ba76..41b3972 100644
    /**
     * The Duke's arrangement on a landscape screen: left stick up and left with
     * the D-pad below and inside it; the face buttons in two offset columns
-@@ -120,7 +242,7 @@ object OverlayStore {
+@@ -120,7 +245,7 @@ object OverlayStore {
     * black above them; the right stick below and inside them; back, the jewel
     * (the menu) and start at the bottom centre; the triggers in the top corners.
     */
@@ -2988,7 +3081,7 @@ index 2f1ba76..41b3972 100644
      val c = LinkedHashMap<ControlId, ControlSpec>()
      fun put(id: ControlId, x: Float, y: Float, r: Float) {
        c[id] = ControlSpec(id, x, y, r)
-@@ -151,6 +273,13 @@ object OverlayStore {
+@@ -151,6 +276,15 @@ object OverlayStore {
  
      put(ControlId.LEFT_TRIGGER, h * 0.12f, h * 0.12f, h * 0.075f)
      put(ControlId.RIGHT_TRIGGER, w - h * 0.12f, h * 0.12f, h * 0.075f)
@@ -3000,15 +3093,17 @@ index 2f1ba76..41b3972 100644
 +    c.getValue(ControlId.CHEATS).visible = false
 +    put(ControlId.RECORD, w * 0.5f, h * 0.06f, h * 0.045f)
 +    c.getValue(ControlId.RECORD).visible = false
++    put(ControlId.MIC, w * 0.44f, h * 0.06f, h * 0.045f)
++    c.getValue(ControlId.MIC).visible = false
 +    return OverlayLayout(c, OverlayPreset.DUKE)
    }
  }
 diff --git a/android/app/src/main/java/com/rfandango/haku_x/record/GameRecorder.kt b/android/app/src/main/java/com/rfandango/haku_x/record/GameRecorder.kt
 new file mode 100644
-index 0000000..56fd64d
+index 0000000..213dc88
 --- /dev/null
 +++ b/android/app/src/main/java/com/rfandango/haku_x/record/GameRecorder.kt
-@@ -0,0 +1,422 @@
+@@ -0,0 +1,444 @@
 +package com.rfandango.haku_x.record
 +
 +import android.content.ContentValues
@@ -3042,6 +3137,7 @@ index 0000000..56fd64d
 +class GameRecorder private constructor(
 +  private val context: Context, private val video: MediaCodec, private val surface: Surface,
 +  private val sound: MediaCodec?, private val out: Output, val size: VideoSize, private val description: String,
++  private val options: RecordOptions,
 +) {
 +  /** What became of it: a line for the player. */
 +  class Result(val saved: Boolean, val text: String)
@@ -3063,6 +3159,21 @@ index 0000000..56fd64d
 +  /** The video's length so far, in ms. */
 +  val length: Long get() = RecordCore.time(System.nanoTime()) / 1_000_000
 +
++  private var microphone: Microphone? = null
++  /** Why the voice isn't in it any more, for the player to be told once. */
++  @Volatile var voiceTrouble: String? = null
++
++  /** The player's voice in the video from now on, or not. */
++  @Synchronized
++  fun setVoice(on: Boolean) {
++    if (on == (microphone != null) || stopping) return
++    microphone?.close()
++    microphone = null
++    if (on) microphone = Microphone(context, { options.voiceVolume }) { voiceTrouble = it }
++  }
++
++  private val gameSound = options.sound
++  @Volatile private var stoppedAt = 0L
 +  private lateinit var videoThread: Thread
 +  private var soundThread: Thread? = null
 +  private var result: Result? = null
@@ -3166,7 +3277,7 @@ index 0000000..56fd64d
 +    while (!abandoned) {
 +      val last = stopping // before the pull: all there was goes in
 +      if (have == 0 && !ended) {
-+        have = RecordCore.sound(pcm, PCM_FRAMES)
++        have = RecordCore.sound(pcm, PCM_FRAMES, gameSound, last, if (last) stoppedAt else System.nanoTime())
 +        from = 0
 +      }
 +      if (have > 0 || (last && !ended)) {
@@ -3218,7 +3329,10 @@ index 0000000..56fd64d
 +  @Synchronized
 +  fun stop(): Result {
 +    result?.let { return it }
-+    val ms = length
++    microphone?.close()
++    microphone = null
++    stoppedAt = System.nanoTime()
++    val ms = RecordCore.time(stoppedAt) / 1_000_000
 +    val stats = RecordCore.stats()
 +    RecordCore.endPicture()
 +    runCatching { video.signalEndOfInputStream() }
@@ -3344,11 +3458,14 @@ index 0000000..56fd64d
 +      try {
 +        surface = video.createInputSurface()
 +        video.start()
-+        if (o.sound) sound = runCatching { openSound() }.onFailure { Log.w(TAG, "no sound: ${it.message}") }.getOrNull()
++        sound = runCatching { openSound() }.onFailure { Log.w(TAG, "no sound: ${it.message}") }.getOrNull()
 +        val stamp = SimpleDateFormat("yyyy-MM-dd HH.mm.ss", Locale.US).format(Date())
 +        out = Output.open(context.applicationContext, fileName(game, stamp))
 +        val line = "${size.width}×${size.height}, ${e.compression.title}" + if (kept) "" else " (the profile wasn't taken)"
-+        return GameRecorder(context.applicationContext, video, surface, sound, out, size, line).also { it.start(o.fps) }
++        return GameRecorder(context.applicationContext, video, surface, sound, out, size, line, o).also {
++          it.start(o.fps)
++          it.setVoice(o.voice && Microphone.allowed(context))
++        }
 +      } catch (x: Exception) {
 +        RecordCore.endPicture()
 +        RecordCore.endSound()
@@ -3431,12 +3548,109 @@ index 0000000..56fd64d
 +    }
 +  }
 +}
+diff --git a/android/app/src/main/java/com/rfandango/haku_x/record/Microphone.kt b/android/app/src/main/java/com/rfandango/haku_x/record/Microphone.kt
+new file mode 100644
+index 0000000..8a634f8
+--- /dev/null
++++ b/android/app/src/main/java/com/rfandango/haku_x/record/Microphone.kt
+@@ -0,0 +1,91 @@
++package com.rfandango.haku_x.record
++
++import android.Manifest
++import android.annotation.SuppressLint
++import android.content.Context
++import android.content.pm.PackageManager
++import android.media.AudioDeviceInfo
++import android.media.AudioFormat
++import android.media.AudioManager
++import android.media.AudioRecord
++import android.media.AudioTimestamp
++import android.media.MediaRecorder
++import android.media.audiofx.AcousticEchoCanceler
++import android.util.Log
++import kotlin.concurrent.thread
++
++/** The phone's microphone into a recording, from now until close: only then does it listen. */
++internal class Microphone(context: Context, private val percent: () -> Int, private val lost: (String) -> Unit) {
++  @Volatile private var open = true
++  private val aloud = !headphones(context)
++  private val worker = thread(name = "record.voice") { listen() }
++
++  fun close() {
++    open = false
++    worker.join(1000)
++  }
++
++  @SuppressLint("MissingPermission") // asked for before one is made (allowed)
++  private fun listen() {
++    var mic: AudioRecord? = null
++    var echo: AcousticEchoCanceler? = null
++    try {
++      val least = AudioRecord.getMinBufferSize(RATE, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT)
++      if (least <= 0) error("no 48 kHz from it")
++      val m = AudioRecord(
++        MediaRecorder.AudioSource.MIC, RATE, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT, maxOf(least, BLOCK * 2) * 4,
++      )
++      mic = m
++      if (m.state != AudioRecord.STATE_INITIALIZED) error("it didn't open")
++      if (aloud && AcousticEchoCanceler.isAvailable()) { // the game from the loudspeaker, as far as the phone can
++        echo = runCatching { AcousticEchoCanceler.create(m.audioSessionId)?.apply { enabled = true } }.getOrNull()
++      }
++      m.startRecording()
++      if (m.recordingState != AudioRecord.RECORDSTATE_RECORDING) error("another app has it")
++      val pcm = ShortArray(BLOCK)
++      val stamp = AudioTimestamp()
++      var frames = 0L
++      while (open) {
++        val n = m.read(pcm, 0, pcm.size)
++        if (n < 0) error("reading it: $n")
++        if (n == 0) continue
++        // when the first of them was heard: as the device says, or just before now
++        val now = System.nanoTime()
++        var at = now - n * 1_000_000_000L / RATE
++        if (m.getTimestamp(stamp, AudioTimestamp.TIMEBASE_MONOTONIC) == AudioRecord.SUCCESS) {
++          val said = stamp.nanoTime + (frames - stamp.framePosition) * 1_000_000_000L / RATE
++          if (said in now - 500_000_000L..at) at = said
++        }
++        frames += n
++        RecordCore.voice(pcm, n, percent(), at)
++      }
++    } catch (e: Exception) {
++      Log.e("hakuX-record", "microphone: ${e.message}", e)
++      if (open) lost("The microphone can't be used now: another app may have it.")
++    } finally {
++      runCatching { echo?.release() }
++      runCatching { mic?.stop() }
++      runCatching { mic?.release() }
++    }
++  }
++
++  companion object {
++    private const val RATE = 48_000
++    private const val BLOCK = 480
++
++    fun allowed(context: Context) =
++      context.checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
++
++    /** Whether the game is heard in headphones, where the microphone doesn't pick it up. */
++    private fun headphones(context: Context): Boolean {
++      val audio = context.getSystemService(Context.AUDIO_SERVICE) as AudioManager
++      return audio.getDevices(AudioManager.GET_DEVICES_OUTPUTS).any {
++        it.type == AudioDeviceInfo.TYPE_WIRED_HEADPHONES || it.type == AudioDeviceInfo.TYPE_WIRED_HEADSET ||
++          it.type == AudioDeviceInfo.TYPE_BLUETOOTH_A2DP || it.type == AudioDeviceInfo.TYPE_USB_HEADSET || it.type == TYPE_BLE_HEADSET
++      }
++    }
++
++    /** AudioDeviceInfo.TYPE_BLE_HEADSET, of Android 12. */
++    private const val TYPE_BLE_HEADSET = 26
++  }
++}
 diff --git a/android/app/src/main/java/com/rfandango/haku_x/record/RecordCore.kt b/android/app/src/main/java/com/rfandango/haku_x/record/RecordCore.kt
 new file mode 100644
-index 0000000..62e948d
+index 0000000..17524e8
 --- /dev/null
 +++ b/android/app/src/main/java/com/rfandango/haku_x/record/RecordCore.kt
-@@ -0,0 +1,34 @@
+@@ -0,0 +1,40 @@
 +package com.rfandango.haku_x.record
 +
 +import android.view.Surface
@@ -3462,8 +3676,14 @@ index 0000000..62e948d
 +  /** The encoder is done with the frame drawn at that time (System.nanoTime's). */
 +  @JvmStatic external fun encoded(mono: Long)
 +
-+  /** 48 kHz stereo into a direct buffer: how many frames, up to max. */
-+  @JvmStatic external fun sound(buffer: ByteBuffer, max: Int): Int
++  /** The microphone's: n frames, 48 kHz mono, the first heard at that time (System.nanoTime's), so loud. */
++  @JvmStatic external fun voice(pcm: ShortArray, n: Int, percent: Int, at: Long)
++
++  /**
++   * The video's sound as far as it is at mono, 48 kHz stereo into a direct buffer: how many frames, up to max.
++   * game: the game's in it; last: right up to mono, nothing more is waited for.
++   */
++  @JvmStatic external fun sound(buffer: ByteBuffer, max: Int, game: Boolean, last: Boolean, mono: Long): Int
 +
 +  /** {frames drawn, frames left out, 1: the picture failed}. */
 +  @JvmStatic external fun stats(): IntArray
@@ -3473,10 +3693,10 @@ index 0000000..62e948d
 +}
 diff --git a/android/app/src/main/java/com/rfandango/haku_x/record/RecordMenu.kt b/android/app/src/main/java/com/rfandango/haku_x/record/RecordMenu.kt
 new file mode 100644
-index 0000000..1ce6621
+index 0000000..dd9f852
 --- /dev/null
 +++ b/android/app/src/main/java/com/rfandango/haku_x/record/RecordMenu.kt
-@@ -0,0 +1,81 @@
+@@ -0,0 +1,101 @@
 +package com.rfandango.haku_x.record
 +
 +import com.rfandango.haku_x.cheats.MenuPage
@@ -3487,8 +3707,29 @@ index 0000000..1ce6621
 +class RecordMenu(
 +  private val options: RecordOptions, private val running: () -> GameRecorder?,
 +  private val start: (RetroMenu) -> Unit, private val stop: (RetroMenu) -> Unit,
++  private val voice: () -> Boolean, private val setVoice: (Boolean, () -> Unit) -> Unit,
 +) {
 +  fun root(menu: RetroMenu) = MenuPage("Record Video") { rows(menu) }
++
++  private fun voiceRows(menu: RetroMenu): List<MenuRow> {
++    val on = voice()
++    val volumes = RecordOptions.VOICE_VOLUMES
++    val at = volumes.indexOf(options.voiceVolume).coerceAtLeast(0)
++    fun flip() = setVoice(!on) { menu.refresh() }
++    fun volume(i: Int) {
++      options.voiceVolume = volumes[i.coerceIn(volumes.indices)]
++      menu.refresh()
++    }
++    return listOf(
++      MenuRow(
++        "Microphone", "Your voice over the game. Best with headphones: it also hears the game from the speaker.",
++        if (on) "ON" else "OFF", step = { flip() },
++      ) { flip() },
++      MenuRow("Microphone Volume", "How loud your voice is over the game.", "${volumes[at]}%", step = { volume(at + it) }) {
++        menu.choose("Microphone Volume", volumes.map { "$it%" }, at, ::volume)
++      },
++    )
++  }
 +
 +  private fun rows(menu: RetroMenu): List<MenuRow> {
 +    val on = running()
@@ -3496,8 +3737,7 @@ index 0000000..1ce6621
 +      return listOf(
 +        MenuRow("Stop Recording", "Finishes the video and saves it.", GameRecorder.clock(on.length)) { stop(menu) },
 +        MenuRow("Continue Recording", "Back to the game. This menu isn't in the video.") { menu.dismiss() },
-+        MenuRow("Recording at ${on.size}", "The settings can be changed once it has stopped."),
-+      )
++      ) + voiceRows(menu) + MenuRow("Recording at ${on.size}", "The other settings can be changed once it has stopped.")
 +    }
 +    val encoders = VideoEncoder.all
 +    val e = options.encoder ?: return listOf(MenuRow("This phone has no video encoder an app can use."))
@@ -3554,16 +3794,16 @@ index 0000000..1ce6621
 +        if (m > 0) "$m Mbps" else if (auto == null) "Automatic" else "Automatic (%.1f Mbps)".format(auto)
 +      },
 +    ) { options.megabits = it }
-+    choice("Game Sound", "The game's own sound, not the microphone.", listOf(true, false), options.sound, { if (it) "ON" else "OFF" }) { options.sound = it }
-+    return rows
++    choice("Game Sound", "The game's own sound in the video.", listOf(true, false), options.sound, { if (it) "ON" else "OFF" }) { options.sound = it }
++    return rows + voiceRows(menu)
 +  }
 +}
 diff --git a/android/app/src/main/java/com/rfandango/haku_x/record/RecordOptions.kt b/android/app/src/main/java/com/rfandango/haku_x/record/RecordOptions.kt
 new file mode 100644
-index 0000000..34701db
+index 0000000..568bfc6
 --- /dev/null
 +++ b/android/app/src/main/java/com/rfandango/haku_x/record/RecordOptions.kt
-@@ -0,0 +1,144 @@
+@@ -0,0 +1,159 @@
 +package com.rfandango.haku_x.record
 +
 +import android.content.Context
@@ -3699,7 +3939,22 @@ index 0000000..34701db
 +    get() = prefs.getBoolean("sound", true)
 +    set(v) = prefs.edit().putBoolean("sound", v).apply()
 +
++  /** The player's voice over the game. */
++  var voice: Boolean
++    get() = prefs.getBoolean("voice", false)
++    set(v) = prefs.edit().putBoolean("voice", v).apply()
++
++  /** How loud, in percent. */
++  @Volatile private var loud = prefs.getInt("voice_volume", 150)
++  var voiceVolume: Int
++    get() = loud
++    set(v) {
++      loud = v
++      prefs.edit().putInt("voice_volume", v).apply()
++    }
++
 +  companion object {
++    val VOICE_VOLUMES = listOf(50, 100, 150, 200, 300, 400)
 +    val HEIGHTS = listOf(0, 480, 720, 1080, 1440)
 +    val MEGABITS = listOf(0, 3, 5, 8, 12, 16, 24, 35, 50)
 +
@@ -4896,10 +5151,10 @@ index dfd48bd..0773175 100644
      hle_present_end(sx, sy, fxaa, upscale, g_dbg.average, key);
 diff --git a/native/app/record_jni.c b/native/app/record_jni.c
 new file mode 100644
-index 0000000..70ea380
+index 0000000..7bb066b
 --- /dev/null
 +++ b/native/app/record_jni.c
-@@ -0,0 +1,97 @@
+@@ -0,0 +1,109 @@
 +/*
 + * hakuX native core, app front end — recording the game to a video
 + * (com.rfandango.haku_x.record.RecordCore): the encoder's surface to the
@@ -4957,15 +5212,27 @@ index 0000000..70ea380
 +    hle_record_encoded(mono);
 +}
 +
-+/* Sound into a direct buffer: how many frames, up to max. */
-+FN(jint, sound)(JNIEnv *env, jclass cls, jobject buffer, jint max)
++/* What the microphone heard from at on: n frames, mono. */
++FN(void, voice)(JNIEnv *env, jclass cls, jshortArray pcm, jint n, jint percent, jlong at)
++{
++    jshort p[1024];
++    for (jint i = 0, k; i < n; i += k) {
++        k = n - i < 1024 ? n - i : 1024;
++        (*env)->GetShortArrayRegion(env, pcm, i, k, p);
++        nc_rec_voice(p, (unsigned)k, percent, at + (jlong)i * 1000000000ll / NC_REC_RATE);
++    }
++}
++
++/* The recording's sound as far as it is at mono, into a direct buffer: how
++ * many frames, up to max; last: all of it (record.h). */
++FN(jint, sound)(JNIEnv *env, jclass cls, jobject buffer, jint max, jboolean game, jboolean last, jlong mono)
 +{
 +    int16_t *p = (*env)->GetDirectBufferAddress(env, buffer);
 +    const jlong room = (*env)->GetDirectBufferCapacity(env, buffer) / 4;
 +    if (!p || max <= 0) {
 +        return 0;
 +    }
-+    return (jint)nc_rec_pull(p, (unsigned)(max < room ? max : room));
++    return (jint)nc_rec_pull(p, (unsigned)(max < room ? max : room), game, last, mono);
 +}
 +
 +/* {frames in the video, frames left out, 1: its picture failed} */
@@ -5551,10 +5818,10 @@ index 0000000..e4fd2f7
 +#endif
 diff --git a/native/core/record.c b/native/core/record.c
 new file mode 100644
-index 0000000..3046b3f
+index 0000000..42a45f6
 --- /dev/null
 +++ b/native/core/record.c
-@@ -0,0 +1,184 @@
+@@ -0,0 +1,225 @@
 +/*
 + * hakuX native core — a recording's clock and sound (record.h).
 + */
@@ -5568,6 +5835,9 @@ index 0000000..3046b3f
 +#define PAUSES 512u
 +#define LATE_NS 50000000ll              /* the sound is put right past this much on average */
 +#define GAP_NS 150000000ll              /* and at once past this */
++#define WAIT_NS 300000000ll             /* a block has come by this long after it was heard */
++
++enum { GAME, VOICE, LANES };
 +
 +typedef struct Block {
 +    int64_t at;                         /* monotonic */
@@ -5575,21 +5845,25 @@ index 0000000..3046b3f
 +    int16_t pcm[BLOCK * 2];
 +} Block;
 +
++/* The game's sound or the voice: one producer, one consumer. */
++typedef struct Lane {
++    Block ring[BLOCKS];
++    uint32_t head, tail;                /* atomic */
++    /* the consumer's */
++    uint32_t used;                      /* of the block at tail */
++    bool placed;                        /* the block at tail was laid on the clock */
++    uint64_t silence;                   /* to give before the block */
++    int64_t late;                       /* the blocks behind the frames given, smoothed */
++} Lane;
++
 +static struct {
 +    pthread_mutex_t mu;                 /* the clock's */
 +    int64_t start;
 +    int64_t from[PAUSES], to[PAUSES];   /* the pauses; the last's to: INT64_MAX while in it */
 +    unsigned n;
 +    bool on;                            /* atomic */
-+    /* the sound: one producer, one consumer */
-+    Block ring[BLOCKS];
-+    uint32_t head, tail;                /* atomic */
-+    /* the consumer's */
-+    uint32_t used;                      /* of the block at tail */
-+    bool placed;                        /* the block at tail was laid on the clock */
-+    uint64_t out;                       /* frames given */
-+    uint64_t silence;                   /* to give before the block */
-+    int64_t late;                       /* the blocks behind the frames given, smoothed */
++    uint64_t out;                       /* frames given; the consumer's */
++    Lane lane[LANES];
 +} g = {.mu = PTHREAD_MUTEX_INITIALIZER};
 +
 +void nc_rec_begin(int64_t now_ns, bool paused)
@@ -5604,11 +5878,15 @@ index 0000000..3046b3f
 +    }
 +    pthread_mutex_unlock(&g.mu);
 +    /* what a callback still running from the last recording put in goes too */
-+    __atomic_store_n(&g.tail, __atomic_load_n(&g.head, __ATOMIC_ACQUIRE), __ATOMIC_RELEASE);
-+    g.used = 0;
-+    g.placed = false;
-+    g.out = g.silence = 0;
-+    g.late = 0;
++    for (unsigned i = 0; i < LANES; i++) {
++        Lane *l = &g.lane[i];
++        __atomic_store_n(&l->tail, __atomic_load_n(&l->head, __ATOMIC_ACQUIRE), __ATOMIC_RELEASE);
++        l->used = 0;
++        l->placed = false;
++        l->silence = 0;
++        l->late = 0;
++    }
++    g.out = 0;
 +    __atomic_store_n(&g.on, true, __ATOMIC_RELEASE);
 +}
 +
@@ -5661,90 +5939,120 @@ index 0000000..3046b3f
 +    return t > off ? t - off : 0;
 +}
 +
++/* The next free block; NULL: nobody takes them, the gap becomes silence. */
++static Block *next(Lane *l)
++{
++    return l->head - __atomic_load_n(&l->tail, __ATOMIC_ACQUIRE) == BLOCKS ? NULL : &l->ring[l->head % BLOCKS];
++}
++
 +void nc_rec_sound(const int16_t *pcm, unsigned frames, int64_t now_ns)
 +{
-+    if (!nc_rec_on()) {
-+        return;
-+    }
-+    for (unsigned at = 0; at < frames;) {
-+        const uint32_t head = g.head;
-+        if (head - __atomic_load_n(&g.tail, __ATOMIC_ACQUIRE) == BLOCKS) {
-+            return;                     /* nobody takes it: the gap becomes silence */
-+        }
-+        Block *b = &g.ring[head % BLOCKS];
++    Lane *l = &g.lane[GAME];
++    Block *b;
++    for (unsigned at = 0; at < frames && nc_rec_on() && (b = next(l)); at += b->frames) {
 +        b->frames = frames - at < BLOCK ? frames - at : BLOCK;
 +        b->at = now_ns + (int64_t)at * 1000000000ll / NC_REC_RATE;
 +        memcpy(b->pcm, pcm + (size_t)at * 2, (size_t)b->frames * 4);
-+        at += b->frames;
-+        __atomic_store_n(&g.head, head + 1, __ATOMIC_RELEASE);
++        __atomic_store_n(&l->head, l->head + 1, __ATOMIC_RELEASE);
 +    }
 +}
 +
-+/* Where the block at tail goes; false: nowhere. */
-+static bool place(const Block *b)
++static int16_t clip(int32_t v)
++{
++    return (int16_t)(v > 32767 ? 32767 : v < -32768 ? -32768 : v);
++}
++
++void nc_rec_voice(const int16_t *pcm, unsigned frames, int percent, int64_t at_ns)
++{
++    Lane *l = &g.lane[VOICE];
++    Block *b;
++    for (unsigned at = 0; at < frames && nc_rec_on() && (b = next(l)); at += b->frames) {
++        b->frames = frames - at < BLOCK ? frames - at : BLOCK;
++        b->at = at_ns + (int64_t)at * 1000000000ll / NC_REC_RATE;
++        for (unsigned i = 0; i < b->frames; i++) {
++            b->pcm[i * 2] = b->pcm[i * 2 + 1] = clip(pcm[at + i] * percent / 100);
++        }
++        __atomic_store_n(&l->head, l->head + 1, __ATOMIC_RELEASE);
++    }
++}
++
++/* Where the block at tail goes, with done frames given; false: nowhere. */
++static bool place(Lane *l, const Block *b, uint64_t done)
 +{
 +    bool in;
 +    const int64_t want = nc_rec_time(b->at, &in);
 +    if (in) {
 +        return false;
 +    }
-+    const int64_t have = (int64_t)(g.out * 1000000ull / (NC_REC_RATE / 1000));
++    const int64_t have = (int64_t)(done * 1000000ull / (NC_REC_RATE / 1000));
 +    const int64_t late = want - have;   /* over 0: frames are missing before it */
-+    g.late += (late - g.late) / 16;
-+    if (late > GAP_NS || (g.late > LATE_NS && late > 0)) {
-+        g.silence = (uint64_t)late * (NC_REC_RATE / 1000) / 1000000ull;
-+        g.late = 0;
-+    } else if (late < -GAP_NS || (g.late < -LATE_NS && late < 0)) {
-+        g.late += (int64_t)b->frames * 1000000ll / (NC_REC_RATE / 1000);
++    l->late += (late - l->late) / 16;
++    if (late > GAP_NS || (l->late > LATE_NS && late > 0)) {
++        l->silence = (uint64_t)late * (NC_REC_RATE / 1000) / 1000000ull;
++        l->late = 0;
++    } else if (late < -GAP_NS || (l->late < -LATE_NS && late < 0)) {
++        l->late += (int64_t)b->frames * 1000000ll / (NC_REC_RATE / 1000);
 +        return false;
 +    }
 +    return true;
 +}
 +
-+unsigned nc_rec_pull(int16_t *out, unsigned max)
++/* n frames of a lane added to out; what isn't there is silent. */
++static void add(Lane *l, int16_t *out, unsigned n, bool heard)
 +{
-+    unsigned n = 0;
-+    while (n < max) {
-+        if (g.silence) {
-+            const unsigned k = g.silence < max - n ? (unsigned)g.silence : max - n;
-+            memset(out + (size_t)n * 2, 0, (size_t)k * 4);
-+            g.silence -= k;
-+            g.out += k;
-+            n += k;
++    for (unsigned at = 0; at < n;) {
++        if (l->silence) {
++            const unsigned k = l->silence < n - at ? (unsigned)l->silence : n - at;
++            l->silence -= k;
++            at += k;
 +            continue;
 +        }
-+        const uint32_t tail = g.tail;
-+        if (tail == __atomic_load_n(&g.head, __ATOMIC_ACQUIRE)) {
-+            break;
++        const uint32_t tail = l->tail;
++        if (tail == __atomic_load_n(&l->head, __ATOMIC_ACQUIRE)) {
++            return;
 +        }
-+        const Block *b = &g.ring[tail % BLOCKS];
-+        if (!g.placed) {
-+            g.used = 0;
-+            if (!place(b)) {
-+                __atomic_store_n(&g.tail, tail + 1, __ATOMIC_RELEASE);
-+                continue;
++        const Block *b = &l->ring[tail % BLOCKS];
++        if (!l->placed) {
++            l->used = 0;
++            l->placed = place(l, b, g.out + at);
++            if (!l->placed) {
++                __atomic_store_n(&l->tail, tail + 1, __ATOMIC_RELEASE);
 +            }
-+            g.placed = true;
 +            continue;                   /* its silence first */
 +        }
-+        const unsigned left = b->frames - g.used, k = left < max - n ? left : max - n;
-+        memcpy(out + (size_t)n * 2, b->pcm + (size_t)g.used * 2, (size_t)k * 4);
-+        g.used += k;
-+        g.out += k;
-+        n += k;
-+        if (g.used == b->frames) {
-+            g.placed = false;
-+            __atomic_store_n(&g.tail, tail + 1, __ATOMIC_RELEASE);
++        const unsigned left = b->frames - l->used, k = left < n - at ? left : n - at;
++        for (unsigned i = 0; heard && i < k * 2; i++) {
++            out[at * 2 + i] = clip(out[at * 2 + i] + b->pcm[l->used * 2 + i]);
++        }
++        l->used += k;
++        at += k;
++        if (l->used == b->frames) {
++            l->placed = false;
++            __atomic_store_n(&l->tail, tail + 1, __ATOMIC_RELEASE);
 +        }
 +    }
++}
++
++unsigned nc_rec_pull(int16_t *out, unsigned max, bool game, bool last, int64_t now_ns)
++{
++    const int64_t t = nc_rec_time(now_ns, NULL) - (last ? 0 : WAIT_NS);
++    const uint64_t to = t > 0 ? (uint64_t)t * (NC_REC_RATE / 1000) / 1000000ull : 0;
++    if (to <= g.out) {
++        return 0;
++    }
++    const unsigned n = to - g.out < max ? (unsigned)(to - g.out) : max;
++    memset(out, 0, (size_t)n * 4);
++    add(&g.lane[GAME], out, n, game);
++    add(&g.lane[VOICE], out, n, true);
++    g.out += n;
 +    return n;
 +}
 diff --git a/native/core/record.h b/native/core/record.h
 new file mode 100644
-index 0000000..7b593be
+index 0000000..2484997
 --- /dev/null
 +++ b/native/core/record.h
-@@ -0,0 +1,45 @@
+@@ -0,0 +1,50 @@
 +/*
 + * hakuX native core — recording the game to a video (the in-game menu's
 + * Record Video): its clock and its sound. The picture is the presenter's
@@ -5753,10 +6061,10 @@ index 0000000..7b593be
 + *
 + * The recording's time is the monotonic clock's without the pauses: with a
 + * menu open the game stands still, and nothing of it is in the video. The
-+ * sound is what the device plays, block by block with the time it was played
-+ * at; pulled, it is laid on the recording's time (silence for what is
-+ * missing, a block left out when it runs ahead), so it can't drift from the
-+ * picture. Pure C (tests/hle/test_record.c).
++ * sound is what the device plays, and the player's voice from the microphone,
++ * each block by block with the time it was heard at; pulled, both are laid on
++ * the recording's time (silence for what is missing, a block left out when it
++ * runs ahead), so they can't drift from the picture, and mixed. Pure C (tests/hle/test_record.c).
 + */
 +#ifndef NATIVE_CORE_RECORD_H
 +#define NATIVE_CORE_RECORD_H
@@ -5782,8 +6090,13 @@ index 0000000..7b593be
 +
 +/* 48 kHz stereo played at now_ns: the audio callback's, never waits. */
 +void nc_rec_sound(const int16_t *pcm, unsigned frames, int64_t now_ns);
-+/* Up to max frames of it, in order: how many. One caller at a time. */
-+unsigned nc_rec_pull(int16_t *out, unsigned max);
++/* 48 kHz mono whose first frame the microphone heard at at_ns, this many
++ * percent as loud. One caller at a time. */
++void nc_rec_voice(const int16_t *pcm, unsigned frames, int percent, int64_t at_ns);
++/* The recording's next frames, stereo, up to max and as far as its time is
++ * at now_ns, less the while blocks take to come (last: all of it): how many.
++ * game: the game's sound in it. One caller at a time. */
++unsigned nc_rec_pull(int16_t *out, unsigned max, bool game, bool last, int64_t now_ns);
 +
 +#ifdef __cplusplus
 +}
@@ -6826,10 +7139,10 @@ index 0000000..ded3f04
 +}
 diff --git a/tests/hle/test_record.c b/tests/hle/test_record.c
 new file mode 100644
-index 0000000..5bff461
+index 0000000..eaa3fca
 --- /dev/null
 +++ b/tests/hle/test_record.c
-@@ -0,0 +1,137 @@
+@@ -0,0 +1,210 @@
 +/*
 + * hakuX native core — a recording's clock and sound (native/core/record.c).
 + */
@@ -6840,7 +7153,7 @@ index 0000000..5bff461
 +#define MS 1000000ll
 +#define T0 (5000 * MS)
 +
-+static int16_t g_in[4096 * 2], g_out[48000 * 2];
++static int16_t g_in[4096 * 2], g_out[49000 * 2];
 +
 +static void test_clock(void)
 +{
@@ -6875,16 +7188,49 @@ index 0000000..5bff461
 +    HT_CHECK(nc_rec_time(t + MS, NULL) == 2000 * 10 * MS + MS);
 +}
 +
-+/* n blocks of 480 frames (10 ms), each played 10 ms + slip after the last; what comes out */
-+static uint64_t play(int64_t *t, int n, int64_t slip)
++static uint64_t g_n;            /* frames pulled */
++
++static uint64_t pull(int64_t t, bool last)
 +{
-+    uint64_t got = 0;
-+    for (int i = 0; i < n; i++) {
-+        nc_rec_sound(g_in, 480, *t);
-+        *t += 10 * MS + slip;
-+        got += nc_rec_pull(g_out, 48000);
++    uint64_t n = 0;
++    for (unsigned k; (k = nc_rec_pull(g_out, 48000, true, last, t)); n += k) {
 +    }
-+    return got;
++    return n;
++}
++
++/* A sound of the game's (0) or the voice (1): silent, but for a mark every
++ * tenth of a second of its own time. */
++static void block(int lane, int64_t t, int64_t own)
++{
++    static int16_t pcm[480 * 2];
++    memset(pcm, 0, sizeof(pcm));
++    if (own % (100 * MS) == 0) {
++        pcm[0] = lane ? 100 : 1000;
++        pcm[1] = lane ? 0 : 1000;
++    }
++    if (lane) {
++        nc_rec_voice(pcm, 480, 200, t);
++    } else {
++        nc_rec_sound(pcm, 480, t);
++    }
++}
++
++/* Marks of a value in what is pulled, against where they belong. */
++static int64_t g_worst;
++static unsigned g_marks;
++
++static void look(int64_t t, bool last, int value, int64_t first, int64_t step)
++{
++    for (unsigned k; (k = nc_rec_pull(g_out, 4096, true, last, t)); g_n += k) {
++        for (unsigned i = 0; i < k; i++) {
++            if (g_out[i * 2] == value || g_out[i * 2] == 1200) {
++                const int64_t at = (int64_t)((g_n + i) * 1000000 / 48) - first;
++                const int64_t near = (at + step / 2) / step * step, off = at - near;
++                g_worst = off > g_worst ? off : -off > g_worst ? -off : g_worst;
++                g_marks++;
++            }
++        }
++    }
 +}
 +
 +static void test_sound(void)
@@ -6894,68 +7240,107 @@ index 0000000..5bff461
 +    }
 +    nc_rec_begin(T0, false);
 +    nc_rec_sound(g_in, 1500, T0);       /* over a block: in order, all of it */
-+    HT_EQ_U32(nc_rec_pull(g_out, 100), 100);
-+    HT_EQ_U32(nc_rec_pull(g_out + 200, 48000), 1400);
++    HT_EQ_U32(nc_rec_pull(g_out, 48000, true, false, T0 + 40 * MS), 0);     /* more may still come */
++    HT_EQ_U32(nc_rec_pull(g_out, 100, true, false, T0 + 1000 * MS), 100);
++    HT_EQ_U32(nc_rec_pull(g_out + 200, 1400, true, false, T0 + 1000 * MS), 1400);
 +    HT_CHECK(!memcmp(g_out, g_in, 1500 * 4));
-+    HT_EQ_U32(nc_rec_pull(g_out, 48000), 0);
++    HT_CHECK(1500 + pull(T0 + 1000 * MS, true) == 48000);  /* and silence as far as its time goes */
++    HT_CHECK(g_out[0] == 0);
 +
 +    /* a pause: nothing played in it, no silence for it */
 +    nc_rec_begin(T0, false);
-+    int64_t t = T0;
-+    uint64_t n = play(&t, 50, 0);
-+    nc_rec_pause(true, t);
-+    nc_rec_sound(g_in, 480, t + MS);
-+    t += 60000 * MS;
-+    nc_rec_pause(false, t);
-+    n += play(&t, 50, 0);
-+    HT_CHECK(n == 48000);
++    nc_rec_pause(true, T0 + 500 * MS);
++    nc_rec_pause(false, T0 + 60500 * MS);
++    HT_CHECK(pull(T0 + 61000 * MS, true) == 48000);
 +
-+    /* sound missing for a second: a second of silence, then the sound */
++    /* turned off, the game isn't heard, the voice is */
 +    nc_rec_begin(T0, false);
-+    t = T0;
-+    n = play(&t, 10, 0);
-+    t += 1000 * MS;
-+    nc_rec_sound(g_in, 480, t);
-+    HT_EQ_U32(nc_rec_pull(g_out, 48000), 48000);
-+    HT_CHECK(g_out[0] == 0 && g_out[95998] == 0);
-+    HT_EQ_U32(nc_rec_pull(g_out, 48000), 480);
-+    HT_CHECK(g_out[0] == 1);
++    nc_rec_sound(g_in, 480, T0);
++    nc_rec_voice(g_in, 480, 100, T0);
++    HT_EQ_U32(nc_rec_pull(g_out, 480, false, true, T0 + 10 * MS), 480);
++    HT_CHECK(g_out[0] == 1 && g_out[1] == 1 && g_out[2] == 2);
++
++    /* louder than there is room for */
++    nc_rec_begin(T0, false);
++    int16_t loud[2] = {30000, -30000};
++    nc_rec_sound(loud, 1, T0);
++    nc_rec_voice(loud, 1, 300, T0);
++    HT_EQ_U32(nc_rec_pull(g_out, 1, true, true, T0 + 10 * MS), 1);
++    HT_CHECK(g_out[0] == 32767 && g_out[1] == 2767);
 +}
 +
-+/* A device whose clock runs a little off for an hour: never far from the time. */
-+static void test_drift(void)
++/* An hour of both, each clock a little off, the voice coming late, turned
++ * off now and then, and pauses: each stays where it was heard. */
++static void test_together(void)
 +{
-+    for (int way = -1; way <= 1; way += 2) {
-+        nc_rec_begin(T0, false);
-+        int64_t t = T0;
-+        uint64_t n = 0;
-+        for (int i = 0; i < 360; i++) {
-+            n += play(&t, 1000, way * 10000);   /* one part in a thousand */
-+            const int64_t off = (int64_t)(n * 1000000 / 48) - (t - T0);
-+            HT_CHECK(off < 80 * MS && off > -80 * MS);
++    for (int lane = 0; lane < 2; lane++) {
++        for (int way = -1; way <= 1; way++) {
++            nc_rec_begin(T0, false);
++            int64_t t = T0, own = 0, off = 0;
++            g_n = g_worst = g_marks = 0;
++            for (int i = 0; i < 360000; i++) {
++                block(lane, t, own);
++                own += 10 * MS;
++                t += 10 * MS + way * 1000;          /* one part in ten thousand */
++                if (i % 3000 == 2999) {             /* a pause, a whole number of blocks from the last */
++                    nc_rec_pause(true, t);
++                    nc_rec_pause(false, t + 7000 * MS);
++                    off += 7000 * MS;
++                    t += 7000 * MS;
++                }
++                if (i % 7 == 0) {
++                    look(t, false, lane ? 200 : 1000, 0, 100 * MS + way * 10000);
++                }
++            }
++            look(t, true, lane ? 200 : 1000, 0, 100 * MS + way * 10000);
++            HT_CHECK(g_marks > 35900);
++            HT_CHECK(g_worst < 80 * MS);
++            HT_CHECK((int64_t)(g_n * 1000000 / 48) - (t - T0 - off) < MS);
++            HT_CHECK((t - T0 - off) - (int64_t)(g_n * 1000000 / 48) < MS);
 +        }
 +    }
++}
++
++/* The voice comes on in the middle. */
++static void test_voice_later(void)
++{
++    nc_rec_begin(T0, false);
++    g_n = g_worst = g_marks = 0;
++    for (int i = 0; i < 1000; i++) {
++        const int64_t t = T0 + i * 10 * MS;
++        block(0, t, 10 * MS);                       /* the game, no marks */
++        if (i >= 537) {
++            block(1, t - 80 * MS, t - 80 * MS - T0);  /* heard a while before it comes */
++        }
++        look(t, false, 200, 0, 100 * MS);
++    }
++    look(T0 + 10000 * MS, true, 200, 0, 100 * MS);
++    HT_CHECK(g_marks >= 44 && g_marks <= 47);
++    HT_CHECK(g_worst < 5 * MS);
++    HT_CHECK(g_n == 480000);
 +}
 +
 +/* Nobody pulls for a while: no harm, and it lines up again. */
 +static void test_full(void)
 +{
 +    nc_rec_begin(T0, false);
-+    int64_t t = T0;
 +    for (int i = 0; i < 2000; i++) {
-+        nc_rec_sound(g_in, 480, t);
-+        t += 10 * MS;
++        block(0, T0 + i * 10 * MS, 10 * MS);
 +    }
-+    uint64_t n = 0;
-+    for (unsigned k; (k = nc_rec_pull(g_out, 48000)); n += k) {
++    HT_CHECK(pull(T0 + 20000 * MS, true) == 960000);
++    g_n = 960000;
++    g_marks = 0;
++    g_worst = 0;
++    for (int i = 2000; i < 2100; i++) {
++        block(0, T0 + i * 10 * MS, i * 10 * MS);
 +    }
-+    n += play(&t, 1, 0);
-+    for (unsigned k; (k = nc_rec_pull(g_out, 48000)); n += k) {
-+    }
-+    HT_CHECK(n == 2001 * 480);
++    look(T0 + 21000 * MS, true, 1000, 0, 100 * MS);
++    HT_CHECK(g_marks == 10 && g_worst < 5 * MS);
 +    nc_rec_end();
-+    nc_rec_sound(g_in, 480, t);
-+    HT_EQ_U32(nc_rec_pull(g_out, 48000), 0);
++    block(0, T0 + 21000 * MS, 0);
++    g_marks = 0;
++    look(T0 + 22000 * MS, true, 1000, 0, 100 * MS);
++    HT_EQ_U32(g_marks, 0);
 +}
 +
 +int main(void)
@@ -6963,7 +7348,8 @@ index 0000000..5bff461
 +    HT_RUN(test_clock);
 +    HT_RUN(test_many_pauses);
 +    HT_RUN(test_sound);
-+    HT_RUN(test_drift);
++    HT_RUN(test_together);
++    HT_RUN(test_voice_later);
 +    HT_RUN(test_full);
 +    HT_DONE();
 +}

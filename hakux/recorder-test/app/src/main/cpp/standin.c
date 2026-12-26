@@ -134,9 +134,23 @@ FN(void, endSound)(JNIEnv *env, jclass cls) { nc_rec_end(); }
 FN(jlong, time)(JNIEnv *env, jclass cls, jlong t) { return nc_rec_time(t, NULL); }
 FN(void, encoded)(JNIEnv *env, jclass cls, jlong t) {}
 
-FN(jint, sound)(JNIEnv *env, jclass cls, jobject buffer, jint max)
+/* a voice of its own in the microphone's stead: a 3 kHz beep with each flash */
+FN(void, voice)(JNIEnv *env, jclass cls, jshortArray pcm, jint n, jint percent, jlong at)
 {
-    return (jint)nc_rec_pull((*env)->GetDirectBufferAddress(env, buffer), (unsigned)max);
+    int16_t p[1024];
+    pthread_mutex_lock(&g_mu);
+    const int64_t s0 = game(mono()) - (mono() - at);
+    pthread_mutex_unlock(&g_mu);
+    for (int i = 0; i < n && i < 1024; i++) {
+        const int64_t s = s0 + i * 1000000000ll / 48000;
+        p[i] = s >= 0 && s % 1000000000ll < 100000000ll ? (int16_t)(12000 * sin(2 * M_PI * 3000 * (double)(s % 1000000000ll) / 1e9)) : 0;
+    }
+    nc_rec_voice(p, (unsigned)n, percent, at);
+}
+
+FN(jint, sound)(JNIEnv *env, jclass cls, jobject buffer, jint max, jboolean game_on, jboolean last, jlong t)
+{
+    return (jint)nc_rec_pull((*env)->GetDirectBufferAddress(env, buffer), (unsigned)max, game_on, last, t);
 }
 
 FN(jintArray, stats)(JNIEnv *env, jclass cls)

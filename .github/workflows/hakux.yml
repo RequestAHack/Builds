@@ -80,11 +80,14 @@ jobs:
       - name: The recordings
         run: |
           export PATH="$ANDROID_HOME/platform-tools:$ANDROID_HOME/emulator:$PATH"
+          export ANDROID_AVD_HOME="$HOME/avd"; mkdir -p "$ANDROID_AVD_HOME"
           echo no | "$ANDROID_HOME/cmdline-tools/latest/bin/avdmanager" create avd -n t -k "system-images;android-34;google_apis;x86_64" -d pixel_5
           emulator -avd t -no-window -no-audio -no-snapshot -no-boot-anim -gpu swiftshader_indirect -memory 3072 > emulator.txt 2>&1 &
-          timeout 600 adb wait-for-device shell 'while [ -z "$(getprop sys.boot_completed)" ]; do sleep 2; done'
+          for i in $(seq 150); do sleep 2; [ "$(timeout 5 adb shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" = 1 ] && break; done
+          tail -25 emulator.txt; adb devices; timeout 10 adb shell getprop sys.boot_completed
           sleep 20
           adb install builds/hakux/recorder-test/app/build/outputs/apk/debug/app-debug.apk
+          adb shell pm grant test.recorder android.permission.RECORD_AUDIO
           adb logcat -c; adb shell am start -n test.recorder/.Main
           for i in $(seq 90); do sleep 3; adb logcat -d -s RECTEST:V | grep -q DONE && break; done
           adb logcat -d -s RECTEST:V hakuX-record:V AndroidRuntime:E | tee log.txt

@@ -24,7 +24,7 @@ files = {re.sub(r' \d{4}-.*', '', os.path.basename(f)): f for f in glob.glob(fol
 print('recorded:', names)
 if 'FAILED' in log or 'DONE' not in log or 'none: saved false' not in log:
     bad.append('the run itself')
-if len(names) < 6 or set(names) - set(files):
+if len(names) < 7 or set(names) - set(files):
     bad.append(f'videos missing: {set(names) - set(files)}')
 for n, f in sorted(files.items()):
     info = json.loads(out('ffprobe', '-v', 'error', '-count_frames', '-show_streams', '-show_format', '-of', 'json', f))
@@ -47,9 +47,12 @@ for n, f in sorted(files.items()):
         beep = starts([at + i / 48000 for i in range(0, len(pcm), k)], [max(map(abs, pcm[i:i + k])) > 3000 for i in range(0, len(pcm), k)])
         off = [min((b - x for b in beep), key=abs) for x in flash] if beep else []
         line += f"; beeps after flashes by {[round(x * 1000) for x in off]} ms"
-        if len(off) < 5 or max(map(abs, off)) > 0.09:
+        if n == 'mute':
+            if beep:
+                bad.append('mute: not silent')
+        elif len(off) < 5 or max(map(abs, off)) > 0.09:
             bad.append(f'{n}: picture and sound apart')
-    elif n != 'mute':
+    else:
         bad.append(f'{n}: no sound')
     print(line)
 print('\n'.join('BAD ' + b for b in bad) or 'all good')
