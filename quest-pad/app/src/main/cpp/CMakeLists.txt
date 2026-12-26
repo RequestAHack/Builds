@@ -1,0 +1,7 @@
+cmake_minimum_required(VERSION 3.22)
+project(questrecord C)
+set(CMAKE_C_STANDARD 11)
+add_library(questrecord SHARED record_jni.c native/core/record.c native/core/denoise.c)
+target_include_directories(questrecord PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+target_compile_options(questrecord PRIVATE -O2 -Wall)
+target_link_libraries(questrecord m)

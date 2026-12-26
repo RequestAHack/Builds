@@ -64,7 +64,7 @@ class ControlPainter {
       ControlKind.TRIGGER -> trigger(c, s, pressed)
       ControlKind.CLICK -> click(c, s, pressed)
       ControlKind.MENU -> menu(c, s, pressed)
-      ControlKind.FAST, ControlKind.HIDE, ControlKind.CHEATS, ControlKind.MODE -> {}
+      ControlKind.FAST, ControlKind.HIDE, ControlKind.CHEATS, ControlKind.MODE, ControlKind.RECORD, ControlKind.MIC, ControlKind.LIVE -> {}
     }
   }
 
@@ -377,7 +377,7 @@ class ControlPainter {
 
   companion object {
     /** Not on the console's controller: drawn flat in every preset. */
-    private val FLAT_KINDS = setOf(ControlKind.FAST, ControlKind.HIDE, ControlKind.CHEATS, ControlKind.MODE)
+    private val FLAT_KINDS = setOf(ControlKind.FAST, ControlKind.HIDE, ControlKind.CHEATS, ControlKind.MODE, ControlKind.RECORD, ControlKind.MIC, ControlKind.LIVE)
     /** The tint inside the sticks' and the D-pad's outer circle (alpha). */
     private const val WELL_FILL = 45
 
@@ -404,7 +404,7 @@ class ControlPainter {
       ControlKind.TRIGGER -> 1.3f
       ControlKind.CLICK -> 1.3f
       ControlKind.MENU -> 1.2f
-      ControlKind.FAST, ControlKind.HIDE, ControlKind.CHEATS, ControlKind.MODE -> 1.3f
+      ControlKind.FAST, ControlKind.HIDE, ControlKind.CHEATS, ControlKind.MODE, ControlKind.RECORD, ControlKind.MIC, ControlKind.LIVE -> 1.3f
     }
   }
 }

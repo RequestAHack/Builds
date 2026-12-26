@@ -6,13 +6,16 @@ import android.app.AlertDialog
 import android.content.ActivityNotFoundException
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.graphics.Color
 import android.graphics.Rect
+import android.graphics.Typeface
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.os.SystemClock
 import android.util.Base64
 import android.util.Log
+import android.util.TypedValue
 import android.view.Gravity
 import android.view.InputDevice
 import android.view.MotionEvent
@@ -23,22 +26,31 @@ import android.view.WindowInsets
 import android.view.WindowInsetsController
 import android.view.WindowManager
 import android.widget.FrameLayout
+import android.widget.TextView
 import android.widget.Toast
 import com.requestahack.questpad.OnScreenController.Button
 import com.requestahack.questpad.OnScreenController.Stick
-import com.requestahack.questpad.capture.Capture
-import com.requestahack.questpad.capture.CaptureSettings
-import com.requestahack.questpad.capture.FileSink
-import com.requestahack.questpad.capture.RecordBar
 import com.requestahack.questpad.cheats.CheatCore
 import com.requestahack.questpad.cheats.CheatMenu
 import com.requestahack.questpad.cheats.CheatSession
 import com.requestahack.questpad.cheats.MenuPage
 import com.requestahack.questpad.cheats.MenuRow
 import com.requestahack.questpad.cheats.RetroMenu
+import com.requestahack.questpad.overlay.ControlId
 import com.requestahack.questpad.overlay.OverlayEditorBar
 import com.requestahack.questpad.overlay.OverlayPreset
 import com.requestahack.questpad.overlay.OverlayStore
+import com.requestahack.questpad.record.GamePicture
+import com.requestahack.questpad.record.GameRecorder
+import com.requestahack.questpad.record.LiveMenu
+import com.requestahack.questpad.record.LiveOptions
+import com.requestahack.questpad.record.LiveStream
+import com.requestahack.questpad.record.Microphone
+import com.requestahack.questpad.record.PageClock
+import com.requestahack.questpad.record.RecordCore
+import com.requestahack.questpad.record.RecordMenu
+import com.requestahack.questpad.record.RecordOptions
+import com.requestahack.questpad.record.VoiceRows
 import java.io.File
 import java.io.IOException
 import kotlin.math.hypot
@@ -84,6 +96,10 @@ class GameActivity : Activity(), OnScreenController.ControllerListener {
     pad.onMenuButtonTapped = ::showMenu
     pad.onCheatsButton = { showCheats(cheatScreens) }
     pad.onFastForward = ::setFast
+    pad.onRecordButton = ::toggleRecording
+    pad.onLiveButton = ::toggleLive
+    pad.onMicButton = { setVoice(!voiceOn()) { Toast.makeText(this, if (voiceOn()) "Microphone on." else "Microphone off.", Toast.LENGTH_SHORT).show() } }
+    pad.micOn = voiceOn()
     frame = object : FrameLayout(this) {
       override fun onMeasure(w: Int, h: Int) {
         // Upright, the game has the top of the screen and the pad the rest.
@@ -124,7 +140,11 @@ class GameActivity : Activity(), OnScreenController.ControllerListener {
       it.close()
     }
     port = null
-    stopRecording()
+    finishRecording()
+    GamePicture.place = Rect()
+    pageClock.reset()
+    asked = 0
+    answered = 0
     states.clear()
     questWays = 0
     setWays()
@@ -230,15 +250,25 @@ class GameActivity : Activity(), OnScreenController.ControllerListener {
         setWays()
       }
       "state" -> stateDone(m)
-      "pcm" -> capture?.sound(m.optInt("rate"), Base64.decode(m.optString("data"), Base64.DEFAULT))
+      "pcm" -> {
+        val at = pageClock.nanos(m.optDouble("sent"), m.optDouble("at"))
+        RecordCore.gameSound(Base64.decode(m.optString("data"), Base64.DEFAULT), m.optInt("rate"), at)
+      }
+      "paused" -> {
+        answered++
+        RecordCore.gamePaused(m.optBoolean("on"), pageClock.nanos(m.optDouble("sent"), m.optDouble("at")))
+      }
       "rect" -> {
         // where the game's picture is on its surface
-        gameRect = Rect(m.optInt("x"), m.optInt("y"), (m.optDouble("x") + m.optDouble("w")).toInt(), (m.optDouble("y") + m.optDouble("h")).toInt())
-        capture?.source = gameRect
+        GamePicture.view = surface(view)
+        GamePicture.place = Rect(
+          m.optInt("x"), m.optInt("y"), (m.optDouble("x") + m.optDouble("w")).toInt(), (m.optDouble("y") + m.optDouble("h")).toInt(),
+        )
       }
       // the game's memory is there, and which build of the engine it is
       "engine" -> {
         CheatCore.send = { port?.postMessage(it) }
+        flashes()
         Log.i(TAG, "engine ${m.optString("id")}")
         pad.postDelayed(::wakeSound, 1500)
         if (cheats.start(title, m.optString("id"))) {
@@ -377,9 +407,11 @@ class GameActivity : Activity(), OnScreenController.ControllerListener {
   /** The game stops while a menu is open or the app isn't in front. */
   private fun syncPause() {
     // the page keeps running while a menu is open: the cheats' answers come through it
-    session?.setActive(!paused)
-    send("t" to "pause", "on" to (menus > 0))
-    syncRecording()
+    val stop = paused || menus > 0
+    if (paused) RecordCore.gamePaused(true, System.nanoTime()) // the page may not get round to answering
+    if (!paused) session?.setActive(true)
+    askPause(stop)
+    if (paused) session?.setActive(false)
   }
 
   private fun opened() {
@@ -422,13 +454,18 @@ class GameActivity : Activity(), OnScreenController.ControllerListener {
   private fun showMenu() {
     if (menus > 0 || isFinishing) return
     opened()
+    val video = mutableListOf<Pair<String, () -> Unit>>()
+    if (recorder?.live == null) {
+      video += (if (recorder == null) "Record Video" else "Recording: Stop or Continue") to { pad.postDelayed(::showRecordMenu, 150) }
+    }
+    if (recorder == null || recorder?.live != null) {
+      video += (if (recorder == null) "Go Live" else "Live: End or Continue") to { pad.postDelayed(::showLiveMenu, 150) }
+    }
     val items = listOf<Pair<String, () -> Unit>>(
       "Resume" to {},
       "Save State" to { pad.postDelayed({ showStates(true) }, 150) },
       "Load State" to { pad.postDelayed({ showStates(false) }, 150) },
-      (if (capture == null) "Record Video" else "Stop Recording") to {
-        if (capture == null) pad.postDelayed(::showRecording, 150) else stopRecording()
-      },
+      *video.toTypedArray(),
       "Cheats" to { pad.postDelayed({ showCheats(emptyList()) }, 150) },
       "Move and Resize Buttons" to { pad.postDelayed(::editControls, 150) },
       "On-Screen Overlay" to { pad.postDelayed(::showOverlayMenu, 150) },
@@ -503,17 +540,20 @@ class GameActivity : Activity(), OnScreenController.ControllerListener {
     if (wrong.isEmpty()) stateMenu?.dismiss()
   }
 
-  // ------------------------------------------------------------ recording
+  // ------------------------------------------------------------ recording and streaming: hakuX's
 
-  private val captureSettings by lazy { CaptureSettings(this) }
-  private var capture: Capture? = null
-  private var gameRect = Rect()
-  private var recordBar: RecordBar? = null
-  private var recorded: FileSink? = null
+  /** What the page and the recorder have to know of each other. */
+  private val pageClock = PageClock()
+  /** Pauses and their ends asked for, and those the page has answered. */
+  private var asked = 0
+  private var answered = 0
 
-  /** The recording rests while a menu is open or the app isn't in front. */
-  private fun syncRecording() {
-    capture?.pause(paused || menus > 0)
+  /** The page says when it really stopped or went on; should it never answer, the time it was asked. */
+  private fun askPause(on: Boolean) {
+    val at = System.nanoTime()
+    val n = ++asked
+    send("t" to "pause", "on" to on)
+    if (on) pad.postDelayed({ if (answered < n && asked == n) RecordCore.gamePaused(true, at) }, PAUSE_ANSWER_MS)
   }
 
   private fun surface(v: View): SurfaceView? = when (v) {
@@ -522,144 +562,235 @@ class GameActivity : Activity(), OnScreenController.ControllerListener {
     else -> null
   }
 
-  private fun showRecording() = showRetroMenu({ menu ->
-    MenuPage("Record Video") {
-      val c = captureSettings
-      fun <T> pick(label: String, sub: String, all: List<T>, now: T, name: (T) -> String, set: (T) -> Unit): MenuRow {
-        val at = all.indexOf(now)
-        return MenuRow(label, sub, name(now), step = {
-          set(all[Math.floorMod(at + it, all.size)])
-          menu.refresh()
-        }) {
-          menu.choose(label, all.map(name), at) {
-            set(all[it])
-            menu.refresh()
-          }
-        }
-      }
-      val onOff = listOf(false, true)
-      val word = { v: Boolean -> if (v) "ON" else "OFF" }
-      listOf(
-        MenuRow("Start Recording", "Only the game: no buttons, no menus. It rests while a menu is open.") {
-          menu.dismiss()
-          pad.postDelayed({ startRecording() }, 200)
-        },
-        pick("Microphone", "Your voice over the game. You can also turn it on and off while recording.", onOff, c.mic, word) { on ->
-          if (on) withMic { c.mic = it; menu.refresh() } else c.mic = false
-        },
-        pick("Game Sound", "The game's own music and sounds.", onOff, c.gameSound, word) { c.gameSound = it },
-        pick("Resolution", "The height of the picture, in lines.", c.heights, c.height, { "${it}p (${if (c.wide) (it * 16 / 9 + 7) / 8 * 8 else it * 4 / 3}×$it)" }) { c.height = it },
-        pick("Shape", "The game is 4:3. 16:9 adds black sides, for video sites.", onOff, c.wide, { if (it) "16:9" else "4:3" }) { c.wide = it },
-        pick("Compression", "H.264 plays everywhere. The others make smaller files.", c.formatNames, c.format, { it }) { c.format = it },
-        pick("Profile", "High packs best. Baseline is for very old players.", c.profiles, c.profile, { it.profileName }) { c.profile = it },
-        pick("Quality", "How many bits it may use.", CaptureSettings.QUALITIES.indices.toList(), c.quality,
-          { "${CaptureSettings.QUALITIES[it]} (${c.bitrate / 100_000 / 10f} Mbit/s)".takeIf { _ -> it == c.quality } ?: CaptureSettings.QUALITIES[it] }) { c.quality = it },
-        pick("Pictures per Second", "The game runs at 60.", listOf(30, 60), c.fps, { "$it" }) { c.fps = it },
-      )
-    }
-  })
-
-  private var micAnswer: ((Boolean) -> Unit)? = null
-
-  private fun withMic(then: (Boolean) -> Unit) {
-    if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
-      then(true)
-      return
-    }
-    micAnswer = then
-    requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), PICK + 1)
+  /** The virtual phone's build only: the picture flashes and the sound beeps, to see how a recording keeps them together. */
+  private fun flashes() {
+    if (!File(getExternalFilesDir(null), "flash").exists()) return
+    val code = runCatching { assets.open("test/flash.js").bufferedReader().readText() }.getOrNull() ?: return
+    send("t" to "test", "code" to code)
   }
 
-  override fun onRequestPermissionsResult(request: Int, what: Array<out String>, results: IntArray) {
-    if (request != PICK + 1) return
-    val yes = results.firstOrNull() == PackageManager.PERMISSION_GRANTED
-    if (!yes) Toast.makeText(this, "Without the microphone permission your voice can't be recorded.", Toast.LENGTH_LONG).show()
-    micAnswer?.invoke(yes)
-    micAnswer = null
-  }
+  private fun gameName() = (quest ?: "Quest Pad").removeSuffix(".qst")
 
-  private fun startRecording(plain: Boolean = false) {
-    val s = surface(view)
-    if (capture != null || s == null || port == null) return
-    if (captureSettings.mic && checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) captureSettings.mic = false
-    try {
-      val sink = FileSink(this, "Quest Pad " + java.text.SimpleDateFormat("yyyy-MM-dd HH.mm.ss", java.util.Locale.US).format(java.util.Date()))
-      val c = Capture(s, captureSettings, sink, plain) { why -> runOnUiThread { recordingFailed(why, plain) } }
-      c.failedMic = {
-        runOnUiThread {
-          recordBar?.mic = false
-          Toast.makeText(this, "The microphone isn't free.", Toast.LENGTH_LONG).show()
-        }
-      }
-      c.source = gameRect
-      recorded = sink
-      capture = c
-      c.start()
-    } catch (e: Exception) {
-      Log.e(TAG, "recording", e)
-      recordingFailed("${e.javaClass.simpleName} ${e.message.orEmpty()}", plain)
+  /** The recording or the live stream that runs (record/GameRecorder.kt); it is set and cleared on the UI thread. */
+  private var recorder: GameRecorder? = null
+  /** Not to be seen: a recording that has only just started ends at once. */
+  private var outOfSight = false
+  /** The one being finished. */
+  private var finishing: Thread? = null
+  /** One is being started or finished. */
+  private var recorderBusy = false
+  private val recordOptions by lazy { RecordOptions(this) }
+  private val recordMenu by lazy {
+    RecordMenu(recordOptions, { recorder }, start = { m -> startRecording { m.dismiss() } }, stop = { m -> stopRecording { m.dismiss() } },
+      voiceRows)
+  }
+  private val voiceRows by lazy { VoiceRows(recordOptions, ::voiceOn, ::setVoice) }
+  private val liveOptions by lazy { LiveOptions(this) }
+  private val liveMenu by lazy {
+    LiveMenu(liveOptions, { recorder }, start = { m -> goLive { m.dismiss() } }, stop = { m -> stopRecording { m.dismiss() } }, voiceRows)
+  }
+  /** The stream's state the player was last told. */
+  private var liveTold = LiveStream.State.CONNECTING
+
+  private fun showLiveMenu() = showRetroMenu(liveMenu::root)
+
+  /** The overlay's button: asks before it goes on the air, and before it leaves it. */
+  private fun toggleLive() {
+    if (menus > 0 || recorderBusy) return
+    val r = recorder
+    if (r != null && r.live == null || r == null && (liveOptions.key.isEmpty() || liveOptions.server.isEmpty())) {
+      showLiveMenu()
       return
     }
+    val b = AlertDialog.Builder(this).setNegativeButton(android.R.string.cancel, null)
+    val where = liveOptions.service.title
+    if (r != null) {
+      b.setMessage("End the stream?").setPositiveButton("End Stream") { _, _ -> stopRecording() }
+    } else {
+      val mic = if (voiceOn()) "Your microphone is on." else "Your microphone is off."
+      b.setMessage(if (liveOptions.test) "Start a test stream on $where? Nobody sees it. $mic" else "Go live on $where? $mic")
+        .setPositiveButton(if (liveOptions.test) "Start Test" else "Go Live") { _, _ -> goLive() }
+    }
+    opened()
+    b.setOnDismissListener { closed() }.show()
+  }
+
+  private fun goLive(done: () -> Unit = {}) {
+    val agent = "QuestPad/" + packageManager.getPackageInfo(packageName, 0).versionName
+    liveTold = LiveStream.State.CONNECTING
+    startRecorder(done, { GameRecorder.goLive(this@GameActivity, liveOptions, recordOptions, gameName(), agent) }) { "Connecting to ${liveOptions.service.title}…" }
+  }
+
+  /** What became of the stream since: said once. */
+  private fun tellLive(live: LiveStream) {
+    val now = live.state
+    if (now == liveTold) return
+    when (now) {
+      LiveStream.State.LIVE -> when {
+        liveTold == LiveStream.State.AGAIN -> "Back on the air."
+        liveOptions.test -> "The test stream runs."
+        else -> "You're live on ${liveOptions.service.title}."
+      }
+      LiveStream.State.AGAIN -> "The connection was lost. Trying again…"
+      else -> null
+    }?.let { Toast.makeText(this, it, Toast.LENGTH_SHORT).show() }
+    liveTold = now
+  }
+
+  private fun showRecordMenu() = showRetroMenu(recordMenu::root)
+
+  /** The overlay's button: starts one as last set, or ends the one that runs; the game goes on. */
+  private fun toggleRecording() {
+    if (menus > 0) return
+    when {
+      recorder == null -> startRecording()
+      recorder?.live != null -> Toast.makeText(this, "A live stream runs. Go Live can save it as a video too.", Toast.LENGTH_SHORT).show()
+      else -> stopRecording()
+    }
+  }
+
+  private fun startRecording(done: () -> Unit = {}) {
+    val game = gameName()
+    startRecorder(done, { GameRecorder.start(this@GameActivity, recordOptions, game) }) { "Recording at ${it.size}." }
+  }
+
+  private fun startRecorder(done: () -> Unit, start: () -> GameRecorder, said: (GameRecorder) -> String) {
+    if (recorderBusy || recorder != null) return
+    recorderBusy = true
     send("t" to "listen", "on" to true)
-    syncRecording()
-    val b = RecordBar(this, ::flipMic) { stopRecording() }
-    b.mic = captureSettings.mic
-    frame.addView(b, FrameLayout.LayoutParams(-2, -2, Gravity.TOP or Gravity.CENTER_HORIZONTAL))
-    recordBar = b
-    fun tick() {
-      if (recordBar !== b) return
-      // upright it hangs just under the game
-      b.translationY = if (frame.height > frame.width) view.height + 4 * resources.displayMetrics.density else 4 * resources.displayMetrics.density
-      val c = capture
-      b.time = (c?.time() ?: 0) / 1000
-      if (c != null && c.encoded == 0 && c.time() > 4_000_000) {
-        recordingFailed("no picture: ${c.frames} drawn, ${c.encoded} encoded ${c.trouble}", plain)
-        return
-      }
-      b.postDelayed(::tick, 200)
-    }
-    tick()
-  }
-
-  /** Once more the plainest way; then say why, exactly. */
-  private fun recordingFailed(why: String, plain: Boolean) {
-    Log.w(TAG, "recording failed (plain $plain): $why")
-    stopRecording(quiet = true)
-    if (!plain) {
-      pad.postDelayed({ startRecording(true) }, 1500)
-      return
-    }
-    if (!isFinishing) AlertDialog.Builder(this).setTitle("The recording didn't work")
-      .setMessage("Try another resolution or compression. If it stays like this, a screenshot of this helps to fix it:\n\n[$why]\n${Build.MODEL}, Android ${Build.VERSION.RELEASE}, ${captureSettings.format} ${captureSettings.profile.profileName} ${captureSettings.height}p ${captureSettings.fps}")
-      .setPositiveButton("OK", null).show()
-  }
-
-  private fun flipMic() {
-    val c = capture ?: return
-    if (c.micOn) {
-      c.micOn = false
-      recordBar?.mic = false
-      return
-    }
-    withMic {
-      c.micOn = it
-      recordBar?.mic = it
-    }
-  }
-
-  private fun stopRecording(quiet: Boolean = false) {
-    val c = capture ?: return
-    capture = null
-    recordBar?.let(frame::removeView)
-    recordBar = null
-    send("t" to "listen", "on" to false)
-    val made = recorded
     Thread {
-      c.stop()
+      val r = runCatching(start)
       runOnUiThread {
-        if (!quiet && c.encoded > 0) Toast.makeText(applicationContext, "Saved in Movies/Quest Pad: ${made?.name}", Toast.LENGTH_LONG).show()
+        recorderBusy = false
+        r.onSuccess {
+          recorder = it
+          pad.recording = it.live == null
+          pad.streaming = it.live != null
+          pad.postDelayed(recordRunnable, RECORD_POLL_MS)
+          pad.post(timerRunnable)
+          Toast.makeText(this, said(it), Toast.LENGTH_SHORT).show()
+          done()
+          if (outOfSight) finishRecording()
+        }.onFailure {
+          send("t" to "listen", "on" to false)
+          Log.e(TAG, "record: ${it.message}", it)
+          Toast.makeText(this, it.message ?: "It didn't start.", Toast.LENGTH_LONG).show()
+        }
       }
     }.start()
+  }
+
+  private fun stopRecording(done: () -> Unit = {}) {
+    val r = recorder ?: return
+    recorder = null
+    recorderBusy = true
+    recordOver()
+    finishing = Thread {
+      val result = r.stop()
+      runOnUiThread {
+        recorderBusy = false
+        finishing = null
+        Toast.makeText(applicationContext, result.text, Toast.LENGTH_LONG).show()
+      }
+    }.also { it.start() }
+    done()
+  }
+
+  private fun voiceOn() = recordOptions.voice && Microphone.allowed(this)
+
+  /** What waits for the player's answer to Android's question about the microphone. */
+  private var voiceAsked: (() -> Unit)? = null
+
+  /** The player's voice in recordings, the one that runs too; Android asks the player first, once. */
+  private fun setVoice(on: Boolean, done: () -> Unit = {}) {
+    if (on && !Microphone.allowed(this)) {
+      voiceAsked = done
+      requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), ASK_MICROPHONE)
+      return
+    }
+    recordOptions.voice = on
+    recorder?.setVoice(on)
+    pad.micOn = on
+    done()
+  }
+
+  override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
+    if (requestCode != ASK_MICROPHONE) {
+      super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+      return
+    }
+    val done = voiceAsked ?: {}
+    voiceAsked = null
+    if (Microphone.allowed(this)) {
+      setVoice(true, done)
+    } else {
+      Toast.makeText(this, "Without the microphone permission your voice can't be recorded. It is in Android's settings for this app.", Toast.LENGTH_LONG).show()
+    }
+  }
+
+  /** How long the recording or the stream is so far, under its button (at the top with the button away). */
+  private var timerView: TextView? = null
+  private val timerRunnable = object : Runnable {
+    override fun run() {
+      val r = recorder ?: return
+      val v = timerView ?: timerLine().also { timerView = it }
+      val text = (if (r.live != null) "LIVE " else "REC ") + GameRecorder.clock(r.length)
+      val at = pad.place(if (r.live != null) ControlId.LIVE else ControlId.RECORD)
+      val w = v.paint.measureText(text) + v.paddingLeft + v.paddingRight
+      val x = if (at != null) maxOf(0f, at.cx - w / 2) else ((frame.width) - w) / 2
+      val y = if (at != null) at.cy + at.radius * 1.4f else 0f
+      if (v.text.toString() != text || v.translationX != x || v.translationY != y || v.visibility != View.VISIBLE) {
+        v.text = text
+        v.translationX = x
+        v.translationY = y
+        v.visibility = View.VISIBLE
+      }
+      pad.postDelayed(this, TIMER_MS)
+    }
+  }
+
+  private fun timerLine() = TextView(this).apply {
+    setTextColor(Color.WHITE)
+    setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+    typeface = Typeface.MONOSPACE
+    setShadowLayer(2f, 1f, 1f, Color.BLACK)
+    setPadding(14, 4, 14, 4)
+    setBackgroundColor(Color.argb(150, 150, 20, 20))
+    maxLines = 1
+    visibility = View.GONE
+    frame.addView(this, FrameLayout.LayoutParams(-2, -2))
+  }
+
+  private fun recordOver() {
+    send("t" to "listen", "on" to false)
+    pad.removeCallbacks(timerRunnable)
+    timerView?.visibility = View.GONE
+    pad.recording = false
+    pad.streaming = false
+    pad.removeCallbacks(recordRunnable)
+  }
+
+  /** The recording's end, waited for: this process is about to go, or may. */
+  private fun finishRecording(): GameRecorder.Result? {
+    finishing?.join(FINISH_MS)
+    val r = recorder ?: return null
+    recorder = null
+    recordOver()
+    return r.stop()
+  }
+
+  /** A recording that can't go on (no space left, no encoder any more) ends, with what it has. */
+  private val recordRunnable = object : Runnable {
+    override fun run() {
+      val r = recorder ?: return
+      r.voiceTrouble?.let {
+        r.voiceTrouble = null
+        setVoice(false)
+        Toast.makeText(this@GameActivity, it, Toast.LENGTH_LONG).show()
+      }
+      r.live?.let(::tellLive)
+      if (r.trouble != null) stopRecording() else pad.postDelayed(this, RECORD_POLL_MS)
+    }
   }
 
   private fun quit() {
@@ -766,6 +897,7 @@ class GameActivity : Activity(), OnScreenController.ControllerListener {
 
   private fun died() {
     if (isFinishing) return
+    stopRecording()
     CheatCore.reset()
     CheatCore.send = null
     AlertDialog.Builder(this).setMessage("The game stopped, most likely out of memory.")
@@ -800,6 +932,18 @@ class GameActivity : Activity(), OnScreenController.ControllerListener {
     if (has) immersive() else pad.resetAllInputs()
   }
 
+  override fun onStart() {
+    super.onStart()
+    outOfSight = false
+  }
+
+  /** Out of sight, the app may be ended at any time, and an unfinished video can't be played: it is saved now. */
+  override fun onStop() {
+    outOfSight = true
+    finishRecording()?.let { Toast.makeText(applicationContext, it.text, Toast.LENGTH_LONG).show() }
+    super.onStop()
+  }
+
   override fun onResume() {
     super.onResume()
     paused = false
@@ -814,7 +958,8 @@ class GameActivity : Activity(), OnScreenController.ControllerListener {
   }
 
   override fun onDestroy() {
-    stopRecording()
+    finishRecording()
+    GamePicture.view = null
     CheatCore.reset()
     CheatCore.send = null
     session?.close()
@@ -827,6 +972,12 @@ class GameActivity : Activity(), OnScreenController.ControllerListener {
     const val CHUNK = 393216
     const val PICK = 7
     const val STATE_SLOTS = 5
+    const val RECORD_POLL_MS = 1000L
+    const val TIMER_MS = 250L
+    const val ASK_MICROPHONE = 7301
+    /** A recording's end takes a second at most; an encoder that hangs isn't waited for longer. */
+    const val FINISH_MS = 4000L
+    const val PAUSE_ANSWER_MS = 500L
     /** Time for the quest to be in memory before a cheat writes there. */
     const val AUTO_APPLY_MS = 20_000L
     private var shared: GeckoRuntime? = null

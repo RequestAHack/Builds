@@ -7,7 +7,11 @@ itself for offline play after that. The game engine is
 the ZQuest Classic team's and is loaded from their site; this app is not made or
 supported by them.
 
-The pad, its layout editor and the cheat menus are from hakuX Cheats, which is
+It records the game to a video and streams it live (Twitch, Kick or any RTMP
+server), with your voice over it: only the game, never the controls or menus, and
+without the pauses. A stream key stays in the app's private storage on the phone.
+
+The pad, its layout editor, the cheat menus and the recorder are from hakuX Cheats, which is
 based on [hakuX](https://github.com/rfandango/hakuX), changed for this app. The
 cheat engine (`app/src/main/assets/ext/engine.js`) follows hakuX Cheats' own.
 Licence: GPL-3.0-or-later (`LICENSE`).

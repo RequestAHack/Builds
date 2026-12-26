@@ -75,6 +75,49 @@ internal class FlatPainter {
           c.drawCircle(s.cx, s.cy, r * 0.24f, p)
         }
       }
+      ControlKind.RECORD -> {
+        // a red dot; recording, a white square in red, that beats
+        disc(c, s.cx, s.cy, r, false)
+        if (pressed) beat(c, s, kx)
+        p.style = Paint.Style.FILL
+        p.color = RED
+        c.drawCircle(s.cx, s.cy, if (pressed) r * (0.78f + 0.2f * kx) else r * 0.46f, p)
+        if (pressed) {
+          p.color = Color.WHITE
+          rect.set(s.cx - r * 0.34f, s.cy - r * 0.34f, s.cx + r * 0.34f, s.cy + r * 0.34f)
+          c.drawRoundRect(rect, r * 0.08f, r * 0.08f, p)
+        }
+      }
+      ControlKind.MIC -> {
+        // a microphone, green while it is on; off, struck through
+        disc(c, s.cx, s.cy, r, false)
+        if (pressed) {
+          p.style = Paint.Style.FILL
+          p.color = LIT
+          c.drawCircle(s.cx, s.cy, r * 0.9f, p)
+        }
+        p.style = Paint.Style.FILL
+        p.color = Color.WHITE
+        rect.set(s.cx - r * 0.17f, s.cy - r * 0.56f, s.cx + r * 0.17f, s.cy + r * 0.12f)
+        c.drawRoundRect(rect, r * 0.17f, r * 0.17f, p)
+        line(r * 0.1f)
+        rect.set(s.cx - r * 0.33f, s.cy - r * 0.36f, s.cx + r * 0.33f, s.cy + r * 0.3f)
+        c.drawArc(rect, 0f, 180f, false, p)
+        c.drawLine(s.cx, s.cy + r * 0.3f, s.cx, s.cy + r * 0.54f, p)
+        c.drawLine(s.cx - r * 0.2f, s.cy + r * 0.54f, s.cx + r * 0.2f, s.cy + r * 0.54f, p)
+        if (!pressed) c.drawLine(s.cx - r * 0.48f, s.cy - r * 0.48f, s.cx + r * 0.48f, s.cy + r * 0.48f, p)
+      }
+      ControlKind.LIVE -> {
+        // the word; on the air, on red, that beats
+        disc(c, s.cx, s.cy, r, false)
+        if (pressed) {
+          beat(c, s, kx)
+          p.style = Paint.Style.FILL
+          p.color = RED
+          c.drawCircle(s.cx, s.cy, r * (0.8f + 0.18f * kx), p)
+        }
+        word(c, "LIVE", s.cx, s.cy, r * 0.6f, Color.WHITE)
+      }
       ControlKind.HIDE -> {
         disc(c, s.cx, s.cy, r, false)
         // a chevron: down, the controls go; up, they come back
@@ -87,6 +130,14 @@ internal class FlatPainter {
         c.drawPath(path, p)
       }
     }
+  }
+
+  /** A ring that grows out of the button and fades, by how far a beat is. */
+  private fun beat(c: Canvas, s: ControlSpec, at: Float) {
+    p.style = Paint.Style.STROKE
+    p.strokeWidth = s.radius * 0.12f
+    p.color = Color.argb((200 * (1 - at * 0.6f)).toInt(), Color.red(RED), Color.green(RED), Color.blue(RED))
+    c.drawCircle(s.cx, s.cy, s.radius * (1.02f + 0.26f * at), p)
   }
 
   private fun fill(pressed: Boolean) {
@@ -205,6 +256,7 @@ internal class FlatPainter {
 
   private companion object {
     val LIT = 0xFF5FA82E.toInt()
+    val RED = 0xFFE5352B.toInt()
     val FACES = mapOf(
       ControlId.A to 0xFF7BD35F.toInt(),
       ControlId.B to 0xFFFF6B5E.toInt(),

@@ -17,15 +17,20 @@ jobs:
         with: { gradle-version: '8.14.3' }
       - name: Test the cheat engine
         run: node quest-pad/test/engine.test.js
+      - name: Test the recorder's core
+        run: |
+          cd quest-pad
+          gcc -std=gnu11 -g -fsanitize=address,undefined -Wall -Itest/record -Iapp/src/main/cpp app/src/main/cpp/native/core/*.c test/record/test_record.c -lm -lpthread -o /tmp/record-test
+          /tmp/record-test
       - name: Build
         run: |
-          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-36" >/dev/null || true
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-36" "ndk;29.0.14206865" "cmake;3.22.1" >/dev/null || true
           GV=$(cat quest-pad/geckoview-version 2>/dev/null || true)
           if [ -z "$GV" ]; then
             GV=$(curl -fsSL https://maven.mozilla.org/maven2/org/mozilla/geckoview/geckoview-arm64-v8a/maven-metadata.xml | grep -oP '(?<=<release>)[^<]+')
           fi
           echo "GECKOVIEW $GV"
-          cd quest-pad && gradle --no-daemon -q -Pgeckoview="$GV" assembleRelease
+          cd quest-pad && gradle --no-daemon -q -Pgeckoview="$GV" testArm64ReleaseUnitTest assembleRelease
           bt=$(ls -d "$ANDROID_HOME"/build-tools/3[4-9]*[0-9] | sort -V | tail -1)
           for f in arm64 x64; do
             "$bt/zipalign" -f 4 app/build/outputs/apk/$f/release/app-$f-release-unsigned.apk /tmp/$f.apk

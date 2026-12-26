@@ -27,6 +27,7 @@ import com.requestahack.questpad.overlay.OverlayStore
 import kotlin.math.abs
 import kotlin.math.atan2
 import kotlin.math.ceil
+import kotlin.math.cos
 import kotlin.math.floor
 import kotlin.math.hypot
 import kotlin.math.max
@@ -98,6 +99,60 @@ class OnScreenController @JvmOverloads constructor(
         resetAllInputs()
       }
     }
+
+  /** The record button was tapped. */
+  var onRecordButton: (() -> Unit)? = null
+  /** A recording runs: its button shows it. */
+  var recording = false
+    set(value) {
+      if (field != value) {
+        field = value
+        beat()
+        invalidate()
+      }
+    }
+  /** The microphone button was tapped. */
+  var onMicButton: (() -> Unit)? = null
+  /** The player's voice goes into recordings: its button is lit. */
+  var micOn = false
+    set(value) {
+      if (field != value) {
+        field = value
+        invalidate()
+      }
+    }
+  /** The live button was tapped. */
+  var onLiveButton: (() -> Unit)? = null
+  /** On the air: its button shows it. */
+  var streaming = false
+    set(value) {
+      if (field != value) {
+        field = value
+        beat()
+        invalidate()
+      }
+    }
+  /** The record or live button beats while it runs: 0 to 1, some steps of it. */
+  private var pulse = 0f
+  private val beating = Runnable { beat() }
+
+  private fun beat() {
+    removeCallbacks(beating)
+    if (!recording && !streaming) {
+      pulse = 0f
+      return
+    }
+    val t = SystemClock.uptimeMillis() % BEAT_MS / BEAT_MS.toFloat()
+    val now = ((0.5 - 0.5 * cos(2 * Math.PI * t)) * 8).roundToInt() / 8f
+    if (now != pulse) {
+      pulse = now
+      if (place(ControlId.RECORD) != null || place(ControlId.LIVE) != null) redrawWanted()
+    }
+    postDelayed(beating, BEAT_STEP_MS)
+  }
+
+  /** Where a control is, while it shows. */
+  fun place(id: ControlId): ControlSpec? = layout?.controls?.get(id)?.takeIf { !off(it) && !editing }
 
   /** Touches that land on no control go to what is below. */
   var passTouches = false
@@ -342,6 +397,9 @@ class OnScreenController @JvmOverloads constructor(
     ControlKind.MENU -> Look(s.cx, s.cy, s.radius, menuPressed, 0f, 0f, 0)
     ControlKind.FAST -> Look(s.cx, s.cy, s.radius, fastForward, 0f, 0f, 0)
     ControlKind.MODE -> Look(s.cx, s.cy, s.radius, analog, 0f, 0f, 0)
+    ControlKind.RECORD -> Look(s.cx, s.cy, s.radius, recording, pulse, 0f, 0)
+    ControlKind.MIC -> Look(s.cx, s.cy, s.radius, micOn, 0f, 0f, 0)
+    ControlKind.LIVE -> Look(s.cx, s.cy, s.radius, streaming, pulse, 0f, 0)
     ControlKind.HIDE -> Look(s.cx, s.cy, s.radius, tucked, 0f, 0f, 0)
     else -> Look(s.cx, s.cy, s.radius, s.id in held, 0f, 0f, 0)
   }
@@ -389,6 +447,9 @@ class OnScreenController @JvmOverloads constructor(
       ControlKind.MENU -> painter.draw(canvas, s, menuPressed, preset = p)
       ControlKind.FAST -> painter.draw(canvas, s, fastForward, preset = p)
       ControlKind.MODE -> painter.draw(canvas, s, analog, preset = p)
+      ControlKind.RECORD -> painter.draw(canvas, s, recording, pulse, preset = p)
+      ControlKind.MIC -> painter.draw(canvas, s, micOn, preset = p)
+      ControlKind.LIVE -> painter.draw(canvas, s, streaming, pulse, preset = p)
       ControlKind.HIDE -> painter.draw(canvas, s, tucked, preset = p)
       else -> painter.draw(canvas, s, s.id in held, preset = p)
     }
@@ -565,6 +626,9 @@ class OnScreenController @JvmOverloads constructor(
       ControlKind.MODE -> analog = !analog
       ControlKind.HIDE -> tuck()
       ControlKind.CHEATS -> post { onCheatsButton?.invoke() }
+      ControlKind.RECORD -> post { onRecordButton?.invoke() }
+      ControlKind.MIC -> post { onMicButton?.invoke() }
+      ControlKind.LIVE -> post { onLiveButton?.invoke() }
       ControlKind.FACE -> pressFaces(pointer, facesAt(x, y).ifEmpty { listOf(id) })
       else -> if (id !in held) press(id, pointer)
     }
@@ -642,7 +706,8 @@ class OnScreenController @JvmOverloads constructor(
     release(id)
     val next = hit(x, y) ?: return
     if (next.kind != ControlKind.STICK && next.kind != ControlKind.DPAD && next.kind != ControlKind.MENU &&
-      next.kind != ControlKind.FAST && next.kind != ControlKind.HIDE && next.kind != ControlKind.CHEATS && next.kind != ControlKind.MODE && next !in held
+      next.kind != ControlKind.FAST && next.kind != ControlKind.HIDE && next.kind != ControlKind.CHEATS && next.kind != ControlKind.MODE &&
+      next.kind != ControlKind.RECORD && next.kind != ControlKind.MIC && next.kind != ControlKind.LIVE && next !in held
     ) {
       press(next, pointer)
     }
@@ -687,6 +752,7 @@ class OnScreenController @JvmOverloads constructor(
   }
 
   override fun onDetachedFromWindow() {
+    removeCallbacks(beating)
     removeCallbacks(retryRedraw)
     wantedSince = 0L
     resetAllInputs()
@@ -1024,6 +1090,9 @@ class OnScreenController @JvmOverloads constructor(
     /** How far the thumb goes for a full push, and where the rim begins, in the stick's radii. */
     const val STICK_THROW = 0.5f
     const val STICK_RIM = 0.7f
+    /** The record button's beat, and how often it is drawn. */
+    const val BEAT_MS = 1400L
+    const val BEAT_STEP_MS = 80L
     /** Longer on the fast-forward button: it was held, not tapped. */
     const val FAST_HOLD_MS = 400L
     /** Two face buttons at once: the farther one's distance (in radii), and how evenly the finger lies. */

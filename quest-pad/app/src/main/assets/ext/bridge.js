@@ -15,7 +15,7 @@ script.textContent = "(" + function () {
   const chunks = [];
   const tell = m => document.dispatchEvent(new CustomEvent("questpad-app", { detail: JSON.stringify(m) }));
   // The game runs on this page's timers and frames: held back, it stands still.
-  let paused = false, held = [];
+  let paused = false, held = [], stoodAt = 0, stood = 0;
   const nativeTimeout = window.setTimeout.bind(window);
   const later = (start, stop, startName, stopName) => {
     window[startName] = (f, ...rest) => {
@@ -41,19 +41,33 @@ script.textContent = "(" + function () {
     get() { return this.questpadMakes || null; },
     set(f) {
       this.questpadMakes = f;
-      making.set.call(this, f && function (e) { if (!paused) return f.call(this, e); });
+      making.set.call(this, f && function (e) { 
+        if (paused) return;
+        const at = performance.now();
+        f.call(this, e);
+        if (testSound) testSound(e);
+        if (listening) heard(e, at);
+      });
     },
   });
   const sounds = [];
+  let testSound = null; // the virtual phone's test puts a beep in here
   for (const name of ["AudioContext", "webkitAudioContext"]) {
     if (!window[name]) continue;
     window[name] = class extends window[name] {
       constructor(...a) { super(...a); sounds.push(this); }
     };
   }
+  /** Always answered with the time from which it holds: the recording's clock goes by that. */
   function pause(on) {
-    if (on === paused) return;
+    const at = performance.now();
+    if (on !== paused) stand(on);
+    tell({ t: "paused", on, at, sent: performance.now() });
+  }
+  function stand(on) {
     paused = on;
+    if (on) stoodAt = performance.now();
+    else stood += performance.now() - stoodAt;
     for (const s of sounds) (on ? s.suspend() : s.resume()).catch(() => {});
     if (on) return;
     const go = held;
@@ -197,55 +211,30 @@ script.textContent = "(" + function () {
     }
   }
 
-  // ---- for a recording: the picture's place, and the sound as it goes out
-  const outs = []; // [context, node] that go to the speaker
-  const connect = AudioNode.prototype.connect;
-  AudioNode.prototype.connect = function (to, ...rest) {
-    if (to instanceof AudioDestinationNode) {
-      outs.push([this.context, this]);
-      for (const t of taps) if (t.ctx === this.context) connect.call(this, t.node);
+  // ---- for a recording: the game's sound as the game makes it, and the picture's place
+  let listening = false;
+  /** One buffer of it, made from "at" on: nothing is made while the game is paused, so nothing of a pause is in it. */
+  function heard(e, at) {
+    const b = e.outputBuffer, l = b.getChannelData(0), r = b.numberOfChannels > 1 ? b.getChannelData(1) : l;
+    const pcm = new Int16Array(l.length * 2);
+    for (let i = 0; i < l.length; i++) {
+      pcm[i * 2] = Math.max(-1, Math.min(1, l[i])) * 32767;
+      pcm[i * 2 + 1] = Math.max(-1, Math.min(1, r[i])) * 32767;
     }
-    return connect.call(this, to, ...rest);
-  };
-  let taps = [];
-  const TAP = `registerProcessor("questpad-tap", class extends AudioWorkletProcessor {
-    constructor() { super(); this.b = new Int16Array(4096); this.n = 0; }
-    process([input]) {
-      const l = input[0], r = input[1] || l, n = l ? l.length : 128;
-      for (let i = 0; i < n; i++) {
-        this.b[this.n++] = l ? Math.max(-1, Math.min(1, l[i])) * 32767 : 0;
-        this.b[this.n++] = l ? Math.max(-1, Math.min(1, r[i])) * 32767 : 0;
-        if (this.n === 4096) { this.port.postMessage(this.b.slice()); this.n = 0; }
-      }
-      return true;
-    }
-  });`;
-  async function listen(on) {
-    for (const t of taps) { t.node.port.onmessage = null; t.node.disconnect(); }
-    taps = [];
-    if (!on) return;
-    sendRect();
-    const url = URL.createObjectURL(new Blob([TAP], { type: "text/javascript" }));
-    for (const ctx of new Set(outs.map(o => o[0]))) {
-      if (ctx.state === "closed") continue;
-      await ctx.audioWorklet.addModule(url);
-      const node = new AudioWorkletNode(ctx, "questpad-tap", { outputChannelCount: [2] });
-      node.port.onmessage = e => {
-        const b = new Uint8Array(e.data.buffer);
-        let t = "";
-        for (let i = 0; i < b.length; i += 4096) t += String.fromCharCode.apply(null, b.subarray(i, i + 4096));
-        tell({ t: "pcm", rate: ctx.sampleRate, data: btoa(t) });
-      };
-      connect.call(node, ctx.destination); // it puts out nothing, but so it is kept going
-      for (const [c, n] of outs) if (c === ctx) connect.call(n, node);
-      taps.push({ ctx, node });
-    }
-    console.log("questpad: listening to " + taps.length);
+    const bytes = new Uint8Array(pcm.buffer);
+    let t = "";
+    for (let i = 0; i < bytes.length; i += 4096) t += String.fromCharCode.apply(null, bytes.subarray(i, i + 4096));
+    tell({ t: "pcm", rate: b.sampleRate, at, sent: performance.now(), data: btoa(t) });
   }
+  let rectSaid = "";
   function sendRect() {
     const r = document.getElementById("canvas")?.getBoundingClientRect(), d = devicePixelRatio;
-    if (r) tell({ t: "rect", x: r.left * d, y: r.top * d, w: r.width * d, h: r.height * d });
+    if (!r) return;
+    const m = { t: "rect", x: r.left * d, y: r.top * d, w: r.width * d, h: r.height * d }, now = JSON.stringify(m);
+    if (now !== rectSaid && r.width && r.height) tell(m);
+    rectSaid = now;
   }
+  plainInterval(sendRect, 1000);
   window.addEventListener("resize", () => nativeTimeout(sendRect, 400));
 
   // ---- does the quest let you walk diagonally? Its file says (rule 81, "LTTPWALK").
@@ -308,7 +297,7 @@ script.textContent = "(" + function () {
     if (/\.qst(\?|$)/i.test(u) && r.ok) r.clone().arrayBuffer().then(b => sayWays(new Uint8Array(b))).catch(() => {});
     return r;
   };
-  if (window.__questpadTest) Object.assign(window, { questpadLab: { takeState, putState, pause: on => pause(on), stateOp, diagonals, listen, sounds: () => sounds } });
+  if (window.__questpadTest) Object.assign(window, { questpadLab: { takeState, putState, pause: on => pause(on), stateOp, diagonals, listen: on => { listening = on; }, sounds: () => sounds } });
 
   /** Sound may start only once the player has done something: the pad's buttons count. */
   let soundSaid = "";
@@ -391,7 +380,9 @@ script.textContent = "(" + function () {
     } else if (m.t === "state") {
       stateOp(m);
     } else if (m.t === "listen") {
-      listen(m.on).catch(e => console.warn("questpad: listen: " + e));
+      listening = m.on;
+    } else if (m.t === "test") {
+      new Function("page", m.code)({ gameTime: () => (paused ? stoodAt : performance.now()) - stood, sound: f => { testSound = f; } });
     } else if (m.t === "worker") {
       workerCode(m.code);
     } else if (m.t === "chunk") {

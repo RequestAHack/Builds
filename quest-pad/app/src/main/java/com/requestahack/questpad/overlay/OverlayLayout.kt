@@ -7,7 +7,7 @@ import org.json.JSONObject
 import java.io.File
 
 /** How a control is drawn and how it takes touches. */
-enum class ControlKind { FACE, GEM, PILL, STICK, DPAD, TRIGGER, CLICK, MENU, FAST, HIDE, CHEATS, MODE }
+enum class ControlKind { FACE, GEM, PILL, STICK, DPAD, TRIGGER, CLICK, MENU, FAST, HIDE, CHEATS, MODE, RECORD, MIC, LIVE }
 
 /**
  * The overlay's looks and arrangements, each with a layout of its own:
@@ -46,6 +46,9 @@ enum class ControlId(val kind: ControlKind, val label: String, val title: String
   CHEATS(ControlKind.CHEATS, "", "Cheats shortcut"),
   /** The D-pad becomes an analog stick in the same place, and back. */
   MODE(ControlKind.MODE, "", "D-pad / analog"),
+  RECORD(ControlKind.RECORD, "", "Record video"),
+  MIC(ControlKind.MIC, "", "Microphone"),
+  LIVE(ControlKind.LIVE, "", "Go live"),
 }
 
 /**
@@ -99,9 +102,21 @@ object OverlayStore {
     try {
       val root = JSONObject(file.readText())
       val controls = root.optJSONObject("controls") ?: return layout
+      // kept by a version without the record button: upright, the small ones have moved together for it
+      val before = h > w && !controls.has(ControlId.RECORD.name)
       for (id in ControlId.entries) {
         val c = controls.optJSONObject(id.name) ?: continue
         val spec = layout.controls[id] ?: continue
+        val was = when (id) {
+          ControlId.CHEATS -> 0.22
+          ControlId.MODE -> 0.5
+          ControlId.HIDE -> 0.78
+          else -> -1.0
+        }
+        if (before && was > 0 && kotlin.math.abs(c.optDouble("x") - was) < 0.02) {
+          c.remove("x")
+          c.remove("y")
+        }
         spec.cx = (c.optDouble("x", (spec.cx / w).toDouble()).toFloat() * w).coerceIn(0f, w)
         spec.cy = (c.optDouble("y", (spec.cy / h).toDouble()).toFloat() * h).coerceIn(0f, h)
         spec.radius = (c.optDouble("r", (spec.radius / h).toDouble()).toFloat() * h).coerceIn(minRadius(h), maxRadius(h))
@@ -201,9 +216,12 @@ object OverlayStore {
     put(ControlId.RIGHT_STICK_CLICK, w - u * 0.24f, h - u * 0.08f, u * 0.04f, false)
     val y = maxOf(top + u * 0.07f, row - u * 0.2f)
     put(ControlId.FAST_FORWARD, u * 0.08f, y, u * 0.05f)
-    put(ControlId.CHEATS, u * 0.22f, y, u * 0.05f)
-    put(ControlId.MODE, w / 2, y, u * 0.05f)
-    put(ControlId.HIDE, w - u * 0.22f, y, u * 0.05f)
+    put(ControlId.CHEATS, u * 0.2f, y, u * 0.05f)
+    put(ControlId.MODE, w / 2 - u * 0.18f, y, u * 0.05f)
+    put(ControlId.RECORD, w / 2 - u * 0.06f, y, u * 0.05f)
+    put(ControlId.MIC, w / 2 + u * 0.06f, y, u * 0.05f)
+    put(ControlId.LIVE, w / 2 + u * 0.18f, y, u * 0.05f)
+    put(ControlId.HIDE, w - u * 0.2f, y, u * 0.05f)
     put(ControlId.MENU, w - u * 0.08f, y, u * 0.05f)
     return OverlayLayout(c, preset)
   }
@@ -276,6 +294,9 @@ object OverlayStore {
     put(ControlId.FAST_FORWARD, 0.03f, 0.055f, small)
     put(ControlId.CHEATS, 0.095f, 0.055f, small)
     put(ControlId.MODE, 0.16f, 0.055f, small)
+    put(ControlId.RECORD, 0.225f, 0.055f, small)
+    put(ControlId.MIC, 0.29f, 0.055f, small)
+    put(ControlId.LIVE, 0.355f, 0.055f, small)
     put(ControlId.MENU, 0.9f, 0.055f, small)
     put(ControlId.HIDE, 0.97f, 0.055f, small)
     // a quest has no use for these; the editor can show them
@@ -328,6 +349,12 @@ object OverlayStore {
     c.getValue(ControlId.FAST_FORWARD).visible = false
     put(ControlId.CHEATS, w * 0.56f, h * 0.06f, h * 0.045f)
     c.getValue(ControlId.CHEATS).visible = false
+    put(ControlId.RECORD, w * 0.5f, h * 0.06f, h * 0.045f)
+    c.getValue(ControlId.RECORD).visible = false
+    put(ControlId.MIC, w * 0.44f, h * 0.06f, h * 0.045f)
+    c.getValue(ControlId.MIC).visible = false
+    put(ControlId.LIVE, w * 0.38f, h * 0.06f, h * 0.045f)
+    c.getValue(ControlId.LIVE).visible = false
     return OverlayLayout(c, OverlayPreset.DUKE)
   }
 }
