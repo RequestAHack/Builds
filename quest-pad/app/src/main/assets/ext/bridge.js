@@ -122,7 +122,7 @@ script.textContent = "(" + function () {
         this.postMessage({ questpadGate: gate, at: this.questpadAt });
       }
       postMessage(m, ...rest) {
-        if (window.__questpadTest && m && m.cmd === "run") (window.questpadRuns ||= []).push([m.pthread_ptr, m.start_routine, m.arg, Math.round(performance.now())]);
+        if (window.__questpadTest && m && m.cmd === 2) (window.questpadRuns ||= []).push([m.pthread_ptr, m.start_routine, m.arg, Math.round(performance.now()), new Error().stack.split("\n").slice(1, 12).map(l => l.replace(/https:.*\//, "").slice(0, 90))]);
         super.postMessage(m, ...rest);
       }
     };
