@@ -34,7 +34,7 @@ static int64_t mono(void)
 
 static int64_t game(int64_t now)
 {
-    return g_game_ns + (g_paused ? 0 : now - g_since);
+    return g_game_ns + (g_paused || now < g_since ? 0 : now - g_since);
 }
 
 static void sleep_to(int64_t t)
@@ -269,12 +269,10 @@ static void *sound(void *arg)
         t += 10000000ll;
         sleep_to(t);
         pthread_mutex_lock(&g_mu);
-        const bool on = !g_paused;
+        const bool on = !g_paused && t >= g_since;
         const int64_t at = game(t);
         pthread_mutex_unlock(&g_mu);
-        static int64_t s_on;                /* as a phone's: its sound is back a while after the game is */
-        s_on = on ? s_on + 1 : 0;
-        if (!on || s_on < 5) {
+        if (!on) {
             continue;
         }
         for (int i = 0; i < 480; i++) {
@@ -302,7 +300,7 @@ static void pause_game(bool on)
     }
     if (on != g_paused) {
         g_game_ns = game(now);
-        g_since = now;
+        g_since = on ? now : now + 40000000ll;      /* as a phone: it is a while until it is heard again */
         g_paused = on;
         nc_rec_pause(on, now);
     }
