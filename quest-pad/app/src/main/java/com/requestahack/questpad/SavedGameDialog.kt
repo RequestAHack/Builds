@@ -87,6 +87,7 @@ object SavedGameDialog {
       orientation = LinearLayout.VERTICAL
       setPadding(px(24), px(16), px(24), px(20))
       addView(LinearLayout(activity).apply {
+        isBaselineAligned = false
         addView(saved, LinearLayout.LayoutParams(0, wrap, 1f))
         addView(arrow, LinearLayout.LayoutParams(wrap, LinearLayout.LayoutParams.MATCH_PARENT).apply { marginStart = px(10) })
       })
@@ -104,7 +105,7 @@ object SavedGameDialog {
           true
         }
         code == KeyEvent.KEYCODE_DPAD_RIGHT && arrow.visibility == View.VISIBLE -> {
-          if (e.action == KeyEvent.ACTION_DOWN && e.repeatCount == 0) arrow.performClick()
+          if (e.action == KeyEvent.ACTION_UP) arrow.performClick() // after a touch, Android keeps the first press for itself
           true
         }
         else -> false

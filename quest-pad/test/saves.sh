@@ -47,6 +47,5 @@ adb shell am force-stop $PKG; adb shell am start -W -n $PKG/.MainActivity; sleep
 pad START; sleep 8; shot chosen
 menu "Saved Games"; shot saves-menu; newgame keys; sleep 2; find_tap "(?:NEW GAME|New Game)(?=\")"; sleep 40; shot third; start; sv; shot third-game
 menu "Saved Games"; find_tap "Choose a saved"; sleep 2; find_tap "(?:CHOOSE|Choose)(?=\")"; sleep 40; pad START; sleep 3; shot list-of-three; sv
-for q in 1 2 3 4; do adb shell am force-stop $PKG; adb shell am start -W -n $PKG/.MainActivity; sleep 4; find_tap "Islands of Zelda"; sleep 2; find_tap "Choose from"; sleep 25; pad START; sleep 3; shot list-$q; done
-menu "Load State"; find_tap "Slot 2"; sleep 5; states; shot state; walk -34 0 900; sleep 1; shot state-walks
+menu "Saved Games"; newgame; sleep 1; shot sure-in-game; find_tap "(?:CANCEL|Cancel)(?=\")"; sleep 1; shot goes-on; menu "Load State"; find_tap "Slot 2"; sleep 5; states; shot state; walk -34 0 900; sleep 1; shot state-walks
 adb logcat -d | grep -E "state put back|Assertion|Aborted" | cut -c1-200 | tail
