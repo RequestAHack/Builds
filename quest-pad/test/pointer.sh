@@ -54,3 +54,4 @@ adb logcat -d | grep -E "FATAL|AndroidRuntime|engine:" | head
 # Select and Up in the inventory, then Save and Quit
 again "" 45; play; pad START 100; sleep 3; shot inventory; adb shell input keycombination -t 400 109 19; sleep 3; shot over; walk 0 34 100; sleep 1; pad START 100; sleep 8; shot saved
 adb logcat -d | grep -E "Select and Up" | cut -c1-160
+# (the runner was shut down once: run again)
