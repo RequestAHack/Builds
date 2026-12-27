@@ -61,16 +61,22 @@ script.textContent = "(" + function () {
   }
   /** Always answered with the time from which it holds: the recording's clock goes by that. */
   function pause(on) {
+    goOn = null;
+    if (!on && goingIn) { goOn = () => pause(false); return; } // a state is half in: the game goes on once it is there
     const at = realNow();
     if (on !== paused) stand(on);
     tell({ t: "paused", on, at, sent: realNow() });
   }
+  let goingIn = false, goOn = null;
   /** The time by the game: it stands still with it. */
   const gameTime = () => (paused ? stoodAt : realNow()) - stood;
   function stand(on) {
     paused = on;
     if (on) { stoodAt = realNow(); pauses++; }
-    else fresh = null;
+    else {
+      fresh = null;
+      if (gate) openGate(); // one being taken is given up: the game may wait for the engine's threads right away
+    }
     if (!on) stood += realNow() - stoodAt;
     for (const s of sounds) (on ? s.suspend() : s.resume()).catch(() => {});
     if (on) return;
@@ -156,6 +162,8 @@ script.textContent = "(" + function () {
   };
   /** The threads: [record, end of its stack, where its sleep is kept, stack pointer, what it runs, with what, whether a loaded state began it], the third and fourth 0 for those that wait. */
   async function shutGate() {
+    // Never while the game runs: its thread would wait for the held ones, and could never let them go again.
+    if (!paused) throw new Error("The game went on. Try again.");
     Atomics.store(gate, 0, 1);
     for (let i = 0; i < 200 && workers.some(w => gate[w.questpadAt + SLEEPING] && !gate[w.questpadAt + PARKED]); i++) await sleep(5);
     await sleep(settled() ? 15 : 60); // the others have got to where they wait
@@ -181,9 +189,9 @@ script.textContent = "(" + function () {
   async function takeState() {
     const t0 = realNow();
     await still();
-    const threads = await shutGate(), t1 = realNow();
+    const of = pauses, threads = await shutGate(), t1 = realNow();
     try {
-      if (!paused) throw new Error("The game went on. Try again.");
+      if (!paused || pauses !== of) throw new Error("The game went on. Try again.");
       const s = copyState(threads);
       console.log("questpad: state taken, " + (realNow() - t0 | 0) + " ms, " + (t1 - t0 | 0) + " of them waiting, " + s.took + ", " + (s.data.length / 1e6 | 0) + " MB");
       return s;
@@ -697,7 +705,14 @@ script.textContent = "(" + function () {
           x.used = realNow();
           fresh = null;
           // With threads begun anew it is taken once more, on the spot: next time these can stay.
-          if (!await putState(x.state)) x.state = await takeState();
+          goingIn = true;
+          try {
+            if (!paused) throw new Error("The game went on. Try again.");
+            if (!await putState(x.state)) x.state = await takeState();
+          } finally {
+            goingIn = false;
+            if (goOn) nativeTimeout(() => goOn && goOn(), 0);
+          }
         }
         console.log("questpad: state " + m.op + " " + m.slot + " took " + (realNow() - t0 | 0) + " ms");
         tell({ t: "state", op: m.op, slot: m.slot });
