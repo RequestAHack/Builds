@@ -237,7 +237,7 @@ script.textContent = "(" + function () {
       const stay = alike ? have : [];
       if (!alike) {
         for (const [ptr] of have) endThread(ptr);
-        await sleep(80); // one told to end may still run for a moment
+        await sleep(50); // one told to end may still run for a moment
       }
       writeState(head, data, stay);
       for (const [ptr, , sleeping, stack] of alike ? head.threads : []) {
@@ -264,8 +264,26 @@ script.textContent = "(" + function () {
     if (alike) return true;
     const anew = Object.values(PThread.pthreads).filter(w => w.questpadAnew);
     for (let i = 0; i < 300 && anew.some(w => !Atomics.load(gate, w.questpadAt + RUNS)); i++) await sleep(20);
-    await sleep(250);
+    await atRest(anew);
     return false;
+  }
+  /** Waits till they have got to where they wait: on a timer, or with nothing going on in their stacks any more. */
+  async function atRest(threads) {
+    const look = () => {
+      const u32 = new Uint32Array(Module.wasmMemory.buffer);
+      return Object.entries(PThread.pthreads).filter(([, w]) => threads.includes(w)).map(([ptr, w]) => {
+        if (Atomics.load(gate, w.questpadAt + SLEEPING)) return "asleep";
+        let sum = 0;
+        for (let high = u32[+ptr + 48 >> 2] >> 2, i = high - 2048; i < high; i++) sum = Math.imul(sum, 31) + u32[i] | 0;
+        return sum;
+      }).join();
+    };
+    for (let i = 0, same = 0, was = ""; i < 12 && same < 4; i++) {
+      await sleep(25);
+      const now = look();
+      same = now === was ? same + 1 : 0;
+      was = now;
+    }
   }
   /** Threads to come need workers that are there: a new one gets ready only while the game lets the page breathe. */
   async function readyWorkers(n) {
@@ -657,7 +675,8 @@ script.textContent = "(" + function () {
       } else {
         for (const { slot } of listed.filter(x => x.fits).sort((a, b) => b.at - a.at).slice(0, NEAR)) {
           if (waiting) return;
-          await fetchState(slot);
+          const { state } = await fetchState(slot);
+          if (state.head.crew !== crew) await readyWorkers(state.head.threads.length);
         }
       }
     } catch (e) { console.log("questpad: not ready ahead: " + e); }
