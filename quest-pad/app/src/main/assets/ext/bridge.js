@@ -162,6 +162,8 @@ script.textContent = "(" + function () {
   };
   /** The threads: [record, end of its stack, where its sleep is kept, stack pointer, what it runs, with what, whether a loaded state began it], the third and fourth 0 for those that wait. */
   async function shutGate() {
+    // Never while the game runs: its thread would wait for the held ones, and could never let them go again.
+    if (!paused) throw new Error("The game went on. Try again.");
     Atomics.store(gate, 0, 1);
     for (let i = 0; i < 200 && workers.some(w => gate[w.questpadAt + SLEEPING] && !gate[w.questpadAt + PARKED]); i++) await sleep(5);
     await sleep(settled() ? 15 : 60); // the others have got to where they wait

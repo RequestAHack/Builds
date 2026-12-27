@@ -1,5 +1,6 @@
 // A state as 1.6 kept it loads in 1.7, its sound goes on, and a menu closed without a tap leaves nothing behind.
 const { open, play } = require("./lab.js");
+setTimeout(() => { console.log('LAB failed: STUCK'); process.exit(1); }, 420000).unref();
 (async () => {
   const U = "https://web.zquestclassic.com/play/?open=/questpad/t.qst", g = await open(U, "t.qst"); let last; const wait = ms => g.p.waitForTimeout(ms);
   await g.p.exposeFunction("labApp", x => { last = x; });
@@ -13,7 +14,7 @@ const { open, play } = require("./lab.js");
     const pack = await new Response(new Blob([d.slice()]).stream().pipeThrough(new CompressionStream("gzip"))).blob(); await ask(db.transaction("states", "readwrite").objectStore("states").put({ head: st.head, pack, engine: st.engine, at: st.at }, key)); return JSON.stringify(key) + " " + pack.size; }));
   await g.key("ArrowRight", 600);
   const alive = async w => { const a = await g.p.evaluate(() => _emscripten_get_now()), x = await g.p.locator("#canvas").screenshot(); await g.key("ArrowLeft", 400); const y = await g.p.locator("#canvas").screenshot(); await g.key("ArrowRight", 400); const z = await g.p.locator("#canvas").screenshot(); console.log("LAB alive", w, x.equals(y) && y.equals(z) ? "STANDS STILL" : "moves"); };
-  for (let i = 0; i < 60; i++) { await g.say({ t: "pause", on: true }); await g.say({ t: "state", op: "ready", save: i % 3 !== 2 }); await wait(i * 7 % 300); await g.say({ t: "pause", on: false }); if (i % 4 === 1) { await g.say({ t: "pause", on: true }); await wait(30); await g.say({ t: "pause", on: false }); } await wait(i % 5 * 60); if (i % 10 === 9) await alive("after " + (i + 1) + " menus closed early"); } await g.shot("menus-closed");
+  for (let i = 0; i < 60; i++) { await g.say({ t: "pause", on: true }); await g.say({ t: "state", op: "ready", save: i % 3 !== 2 }); await wait(i * 7 % 300); await g.say({ t: "pause", on: false }); if (i % 4 === 1) { await g.say({ t: "pause", on: true }); await wait(30); await g.say({ t: "pause", on: false }); } await wait(i % 5 * 60); console.log("LAB closed early", i); if (i % 10 === 9) await alive("after " + (i + 1) + " menus closed early"); } await g.shot("menus-closed");
   for (let i = 0; i < 12; i++) { last = null; await g.say({ t: "pause", on: true }); await g.say({ t: "state", op: "ready", save: false }); await wait(i * 40); await g.say({ t: "state", op: "load", slot: 1 + i % 2 }); await wait(i * 23 % 130); await g.say({ t: "pause", on: false }); for (let k = 0; k < 500 && !last; k++) await wait(20); console.log("LAB load, closed meanwhile:", last ? last.error || "ok" : "HUNG"); await wait(400); } await alive("after loads");
   await op("save", 3, 900); await op("save", 3, 0); await op("save", 3, 900); await op("load", 3, 0); await wait(3000);
   await g.p.goto(U, { waitUntil: "domcontentloaded" }); await g.again(); await listen(); await wait(28000);
