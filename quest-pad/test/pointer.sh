@@ -40,6 +40,9 @@ newgame() { # once and twice are not enough; a controller's keys do it too (newg
 states() { adb logcat -d -s QuestPad:I | grep ' state' | tail -${1:-2} | sed 's/^/CHECK /'; }
 again() { adb shell am force-stop $PKG; sleep 2; [ -z "$1" ] || adb install -r "$1"; adb shell am start -W -n $PKG/.MainActivity; sleep 4; find_tap "Islands of Zelda"; sleep 2; find_tap "Continue|Choose from"; sleep ${2:-40}; }
 APK=$1
+(while sleep 6; do echo "WATCH $(free -m | awk 'NR==2{print "free " $7}') $(cut -d' ' -f1 /proc/loadavg) procs $(ps ax | wc -l) $(ps axo rss,comm --sort=-rss | sed -n 2,3p | tr '\n' ' ')"; timeout 5 adb shell "dumpsys meminfo -s 2>/dev/null | head -0; ps -A -o RSS,NAME --sort=-RSS | head -4" | tr '\n' ' '; echo; done) & WATCH=$!
+trap "kill $WATCH" EXIT
+set -x
 # The pointer search: steps 1 and 2 across a new start, and the cheat it makes. Where the value is, a known pointer cheat says.
 down() { for i in 1 2 3; do adb shell input swipe 200 900 200 300 200; done; sleep 2; }
 up() { for i in 1 2 3; do adb shell input swipe 200 300 200 1000 200; done; sleep 2; }
