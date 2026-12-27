@@ -67,6 +67,7 @@ class SteerMenu(private val options: SteerOptions, private val pad: OnScreenCont
       if (stick) row("Thumb Travel", "How far your thumb moves for a full push. More: turning around takes a bigger move.", (40..100 step 5).toList(), t.travel, "%") { t.copy(travel = it) } else null,
       if (pad.fourWays) MenuRow("Diagonals", "This quest has none. D-Pad Directions in the menu can change that.", "OFF")
       else row("Diagonal Size", "How wide the diagonals are. Less: easier to walk straight.", (10..60 step 5).toList(), t.diagonal, "°") { t.copy(diagonal = it) },
+      if (options.tightness > 0) MenuRow("Control Tightness is ${options.tightness}%", "It makes the hold, the delay and the travel here shorter in play.") else null,
     )
   }
 
