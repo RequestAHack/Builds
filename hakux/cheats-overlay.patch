@@ -1,8 +1,8 @@
 diff --git a/CHANGELOG.md b/CHANGELOG.md
-index c3867ea..71c0a47 100644
+index c3867ea..345ef57 100644
 --- a/CHANGELOG.md
 +++ b/CHANGELOG.md
-@@ -1,5 +1,21 @@
+@@ -1,5 +1,22 @@
  # Changelog
  
 +## v1.3.0-cheats (unofficial build)
@@ -13,6 +13,7 @@ index c3867ea..71c0a47 100644
 +- **Shortcuts** — a button to move about in the menus that goes straight back to the game, and one in the overlay that opens Cheats where it was left
 +- **duke-custom** — a third overlay preset, the Duke with a player's own arrangement
 +- **Controls** — every preset's layout saved to a file, and loaded from one
++- **Each game's own controls** — the on-screen layout and preset changed in a game are that game's, as are the controllers' buttons and players set in its settings; the rest stays every game's
 +- **Memory editor** — the console's memory in hexadecimal, changed in place
 +- **Record video** — the game's own picture and sound as an MP4, without the on-screen controls and the menus: H.264, H.265 or AV1, its profile, the resolution, frame rate and bitrate; from the in-game menu, or the overlay's record button; its button beats and a clock runs while it does; and the player's voice over it, from the microphone, turned on and off by the overlay's button, behind a noise gate that opens as they speak or at a loudness they choose, and never for a steady hum, without the hum of an air conditioner, in four strengths or as finely as they like, and from the earphones' own microphone when they have one
 +- **Recordings go back with a savestate** — loading a state saved while recording cuts everything after it out of the video, which goes on from there without a gap or a jump, as often as wanted: the frames and the sound the game had under way when it was saved are kept, and what a load shows of the console's memory isn't recorded
@@ -25,7 +26,7 @@ index c3867ea..71c0a47 100644
  
  Xbox Live through Insignia, and game fixes.
 diff --git a/android/app/build.gradle.kts b/android/app/build.gradle.kts
-index 6d3022c..c7146f9 100644
+index 6d3022c..b343e29 100644
 --- a/android/app/build.gradle.kts
 +++ b/android/app/build.gradle.kts
 @@ -74,7 +74,10 @@ android {
@@ -35,7 +36,7 @@ index 6d3022c..c7146f9 100644
 -      resValue("string", "app_name", "hakuX")
 +      // an unofficial build: beside hakuX's own app, not in its place
 +      applicationIdSuffix = ".cheats"
-+      versionNameSuffix = "-cheats15"
++      versionNameSuffix = "-cheats16"
 +      resValue("string", "app_name", "hakuX Cheats")
        isMinifyEnabled = true
        proguardFiles(
@@ -55,7 +56,7 @@ index ecef0f7..6248640 100644
         (data/Updates.kt), installed by the system installer, which asks. -->
    <uses-permission android:name="android.permission.INTERNET" />
 diff --git a/android/app/src/main/java/com/rfandango/haku_x/NativeCoreActivity.kt b/android/app/src/main/java/com/rfandango/haku_x/NativeCoreActivity.kt
-index 93fc02f..0b33816 100644
+index 93fc02f..093802b 100644
 --- a/android/app/src/main/java/com/rfandango/haku_x/NativeCoreActivity.kt
 +++ b/android/app/src/main/java/com/rfandango/haku_x/NativeCoreActivity.kt
 @@ -1,6 +1,8 @@
@@ -67,7 +68,7 @@ index 93fc02f..0b33816 100644
  import android.content.Context
  import android.content.Intent
  import android.graphics.Bitmap
-@@ -31,6 +33,12 @@ import android.widget.TextView
+@@ -31,9 +33,16 @@ import android.widget.TextView
  import android.widget.Toast
  import android.window.OnBackInvokedDispatcher
  import androidx.documentfile.provider.DocumentFile
@@ -80,7 +81,11 @@ index 93fc02f..0b33816 100644
  import com.rfandango.haku_x.data.AppPrefs
  import com.rfandango.haku_x.data.CheatInfo
  import com.rfandango.haku_x.data.Controllers
-@@ -46,7 +54,21 @@ import com.rfandango.haku_x.data.SaveStateStore
++import com.rfandango.haku_x.data.GameControls
+ import com.rfandango.haku_x.data.GameOverrides
+ import com.rfandango.haku_x.data.Logs
+ import com.rfandango.haku_x.data.ModCatalog
+@@ -46,7 +55,21 @@ import com.rfandango.haku_x.data.SaveStateStore
  import com.rfandango.haku_x.data.XboxDisc
  import com.rfandango.haku_x.data.hdd.Dashboard
  import com.rfandango.haku_x.input.PadRouter
@@ -102,7 +107,7 @@ index 93fc02f..0b33816 100644
  import com.rfandango.haku_x.ui.theme.AppTheme
  import java.io.File
  import java.util.TimeZone
-@@ -200,6 +222,7 @@ class NativeCoreActivity : SDLActivity(), InputManager.InputDeviceListener {
+@@ -200,6 +223,7 @@ class NativeCoreActivity : SDLActivity(), InputManager.InputDeviceListener {
    private fun restartGame() {
      if (relaunchStarted) return
      relaunchStarted = true
@@ -110,7 +115,7 @@ index 93fc02f..0b33816 100644
      RelaunchActivity.heldFrame(this).delete()
      startActivity(
        Intent(this, RelaunchActivity::class.java)
-@@ -285,6 +308,8 @@ class NativeCoreActivity : SDLActivity(), InputManager.InputDeviceListener {
+@@ -285,6 +309,8 @@ class NativeCoreActivity : SDLActivity(), InputManager.InputDeviceListener {
      /* The game's mods (their files and XBE patches) and cheats (mods/):
       * the manifest the core reads as the disc opens. */
      modsArg()?.let { args += it }
@@ -119,7 +124,15 @@ index 93fc02f..0b33816 100644
      /* The players with a controller plugged in at boot: player 1 and those a
       * connected controller plays as (later ones: syncPads). */
      plugged = Controllers.load(this).padMask(Controllers.connected())
-@@ -320,6 +345,7 @@ class NativeCoreActivity : SDLActivity(), InputManager.InputDeviceListener {
+@@ -305,6 +331,7 @@ class NativeCoreActivity : SDLActivity(), InputManager.InputDeviceListener {
+       setTheme(R.style.Theme_HakuX_Game_Dark)
+     }
+     discArg = openDisc()
++    GameControls.game = if (dashboard || discUri != null) gameKey() else null
+     Logs.startGame(this, gameName(), when {
+       intent.getBooleanExtra(EXTRA_RELAUNCH, false) -> "relaunched into another XBE"
+       intent.hasExtra(EXTRA_LOADSTATE) -> "loading a savestate"
+@@ -320,6 +347,7 @@ class NativeCoreActivity : SDLActivity(), InputManager.InputDeviceListener {
      if (intent.getBooleanExtra(EXTRA_RELAUNCH, false) || intent.hasExtra(EXTRA_LOADSTATE)) {
        showHeldFrame(intent.getStringExtra(EXTRA_LOADSTATE))
      }
@@ -127,7 +140,7 @@ index 93fc02f..0b33816 100644
      router = PadRouter(
        this,
        send = { p, o -> nativeSetPad(p, o.buttons, o.packedAnalog(), o.lx, o.ly, o.rx, o.ry) },
-@@ -363,6 +389,477 @@ class NativeCoreActivity : SDLActivity(), InputManager.InputDeviceListener {
+@@ -363,6 +391,500 @@ class NativeCoreActivity : SDLActivity(), InputManager.InputDeviceListener {
      return b.show()
    }
  
@@ -195,6 +208,10 @@ index 93fc02f..0b33816 100644
 +          "Return to Game Button", "The green button in these menus. Drag it to move it.",
 +          if (RetroMenu.returnButton(this)) "ON" else "OFF", step = { flipReturn(menu) },
 +        ) { flipReturn(menu) },
++        MenuRow(
++          "Controls For", "What you change here is this game's only; the rest is every game's.",
++          if (GameControls.own(this, OverlayStore.FILES).isEmpty()) "EVERY GAME" else "THIS GAME",
++        ) { controlsFor(menu) },
 +        MenuRow("Save Controls to File", "Every preset's layout, to keep outside the app.") { saveControls(menu) },
 +        MenuRow("Load Controls from File", "The presets a saved file has, in place of the ones here.") { loadControls(menu) },
 +        MenuRow("Fast-Forward", "The overlay's button: tap to turn it on and off, or hold it.", if (fastForward) "ON" else "OFF", step = {
@@ -216,6 +233,25 @@ index 93fc02f..0b33816 100644
 +    RetroMenu.setReturnButton(this, !RetroMenu.returnButton(this))
 +    menu.say("Shown the next time a menu opens.".takeIf { RetroMenu.returnButton(this) } ?: "Gone the next time a menu opens.")
 +    menu.refresh()
++  }
++
++  /** The on-screen controls the game has of its own: every game's again, or for every game. */
++  private fun controlsFor(menu: RetroMenu) {
++    if (GameControls.own(this, OverlayStore.FILES).isEmpty()) {
++      menu.say("The same as every game. Change something, and this game keeps its own.")
++      return
++    }
++    menu.choose("Controls For", listOf("This game only", "Every game (use these everywhere)", "Undo: use every game's here again"), 0) {
++      when (it) {
++        1 -> GameControls.share(this, OverlayStore.FILES)
++        2 -> {
++          GameControls.drop(this, OverlayStore.FILES)
++          onScreenController?.layoutsReplaced()
++          placeFpsLine()
++        }
++      }
++      menu.refresh()
++    }
 +  }
 +
 +  private fun saveControls(menu: RetroMenu) = pickFile(true, "hakuX controls.json") { uri ->
@@ -605,7 +641,7 @@ index 93fc02f..0b33816 100644
    /** Savestates (push-buffer mode): the menu's Save state and Load state. */
    private val saveStates by lazy {
      SaveStates(
-@@ -371,6 +868,7 @@ class NativeCoreActivity : SDLActivity(), InputManager.InputDeviceListener {
+@@ -371,6 +893,7 @@ class NativeCoreActivity : SDLActivity(), InputManager.InputDeviceListener {
        discUri?.toString() ?: intent.getStringExtra(EXTRA_DVD_URI),
        ::showMenuDialog,
        ::captureFrame,
@@ -613,7 +649,7 @@ index 93fc02f..0b33816 100644
      )
    }
  
-@@ -409,6 +907,8 @@ class NativeCoreActivity : SDLActivity(), InputManager.InputDeviceListener {
+@@ -409,6 +932,8 @@ class NativeCoreActivity : SDLActivity(), InputManager.InputDeviceListener {
    fun restartInto(path: String) {
      if (relaunchStarted) return
      relaunchStarted = true
@@ -622,7 +658,7 @@ index 93fc02f..0b33816 100644
      Log.i(TAG, "savestate: starting the core again into $path")
      val uri = discUri?.toString() ?: intent.getStringExtra(EXTRA_DVD_URI)
      startActivity(
-@@ -430,6 +930,11 @@ class NativeCoreActivity : SDLActivity(), InputManager.InputDeviceListener {
+@@ -430,6 +955,11 @@ class NativeCoreActivity : SDLActivity(), InputManager.InputDeviceListener {
    override fun onResume() {
      super.onResume()
      activityPaused = false
@@ -634,7 +670,7 @@ index 93fc02f..0b33816 100644
      syncPause() /* where it stopped (onPause), unless the menu is open */
      hideSystemBars()
      val prefs = getSharedPreferences("x1box_prefs", Context.MODE_PRIVATE)
-@@ -489,6 +994,15 @@ class NativeCoreActivity : SDLActivity(), InputManager.InputDeviceListener {
+@@ -489,6 +1019,15 @@ class NativeCoreActivity : SDLActivity(), InputManager.InputDeviceListener {
      super.onPause()
    }
  
@@ -650,7 +686,7 @@ index 93fc02f..0b33816 100644
    override fun onDestroy() {
      fpsHandler.removeCallbacks(fpsRunnable)
      fpsHandler.removeCallbacks(fatalRunnable)
-@@ -573,6 +1087,7 @@ class NativeCoreActivity : SDLActivity(), InputManager.InputDeviceListener {
+@@ -573,6 +1112,7 @@ class NativeCoreActivity : SDLActivity(), InputManager.InputDeviceListener {
      }
      mLayout?.addView(fps, params)
      fpsView = fps
@@ -658,7 +694,7 @@ index 93fc02f..0b33816 100644
  
      if (!BuildConfig.DEBUG) {
        return
-@@ -694,6 +1209,12 @@ class NativeCoreActivity : SDLActivity(), InputManager.InputDeviceListener {
+@@ -694,6 +1234,12 @@ class NativeCoreActivity : SDLActivity(), InputManager.InputDeviceListener {
      }
      overlay.setControllerListener(OverlayBridge())
      overlay.onMenuButtonTapped = { showMenu() }
@@ -671,7 +707,7 @@ index 93fc02f..0b33816 100644
      overlay.drawGate = overlayPacer::mayDraw
      mLayout?.addView(overlay)
      overlayPacer.attach(overlay)
-@@ -703,7 +1224,7 @@ class NativeCoreActivity : SDLActivity(), InputManager.InputDeviceListener {
+@@ -703,7 +1249,7 @@ class NativeCoreActivity : SDLActivity(), InputManager.InputDeviceListener {
  
    /**
     * All the controls while no physical gamepad is attached; with one, none,
@@ -680,7 +716,7 @@ index 93fc02f..0b33816 100644
     * or hides them whatever is attached, for the rest of the session; hidden
     * without a gamepad, the jewel stays.
     */
-@@ -712,6 +1233,17 @@ class NativeCoreActivity : SDLActivity(), InputManager.InputDeviceListener {
+@@ -712,6 +1258,17 @@ class NativeCoreActivity : SDLActivity(), InputManager.InputDeviceListener {
      val shown = controlsShown ?: !hasPad
      onScreenController?.minimal = !shown
      onScreenController?.jewelHidden = hasPad && !shown
@@ -698,7 +734,7 @@ index 93fc02f..0b33816 100644
    }
  
    private fun hasGamepad() = Controllers.connected().isNotEmpty()
-@@ -730,7 +1262,7 @@ class NativeCoreActivity : SDLActivity(), InputManager.InputDeviceListener {
+@@ -730,7 +1287,7 @@ class NativeCoreActivity : SDLActivity(), InputManager.InputDeviceListener {
    private var editorBar: View? = null
  
    /**
@@ -707,7 +743,7 @@ index 93fc02f..0b33816 100644
     * or leave the game. The game stops while it is open; Resume, a tap outside
     * it or back closes it and the game goes on (showMenuDialog).
     */
-@@ -751,8 +1283,13 @@ class NativeCoreActivity : SDLActivity(), InputManager.InputDeviceListener {
+@@ -751,8 +1308,13 @@ class NativeCoreActivity : SDLActivity(), InputManager.InputDeviceListener {
        items += getString(R.string.overlay_menu_save_state) to { saveStates.showSlots(save = true) }
        items += getString(R.string.overlay_menu_load_state) to { saveStates.showSlots(save = false) }
      }
@@ -723,7 +759,7 @@ index 93fc02f..0b33816 100644
      }
      val exit = if (launchedExternally) R.string.overlay_menu_exit_frontend else R.string.overlay_menu_exit
      items += getString(exit) to ::exitGame
-@@ -861,6 +1398,22 @@ class NativeCoreActivity : SDLActivity(), InputManager.InputDeviceListener {
+@@ -861,6 +1423,22 @@ class NativeCoreActivity : SDLActivity(), InputManager.InputDeviceListener {
     * goes with the game.
     */
    private fun exitGame() {
@@ -746,7 +782,7 @@ index 93fc02f..0b33816 100644
      if (!launchedExternally) {
        startActivity(
          Intent(this, LauncherActivity::class.java)
-@@ -914,6 +1467,7 @@ class NativeCoreActivity : SDLActivity(), InputManager.InputDeviceListener {
+@@ -914,6 +1492,7 @@ class NativeCoreActivity : SDLActivity(), InputManager.InputDeviceListener {
    private fun startRelaunch() {
      if (relaunchStarted) return
      relaunchStarted = true
@@ -754,7 +790,7 @@ index 93fc02f..0b33816 100644
      val uri = discUri?.toString() ?: intent.getStringExtra(EXTRA_DVD_URI)
      startActivity(
        Intent(this, RelaunchActivity::class.java)
-@@ -981,6 +1535,7 @@ class NativeCoreActivity : SDLActivity(), InputManager.InputDeviceListener {
+@@ -981,6 +1560,7 @@ class NativeCoreActivity : SDLActivity(), InputManager.InputDeviceListener {
  
    private fun closeEditor() {
      onScreenController?.editing = false
@@ -762,7 +798,7 @@ index 93fc02f..0b33816 100644
      editorBar?.let { mLayout?.removeView(it) }
      editorBar = null
      updateControllerVisibility()
-@@ -1129,7 +1684,15 @@ class NativeCoreActivity : SDLActivity(), InputManager.InputDeviceListener {
+@@ -1129,7 +1709,15 @@ class NativeCoreActivity : SDLActivity(), InputManager.InputDeviceListener {
      private const val PAD_LTHUMB = 0x40
      private const val PAD_RTHUMB = 0x80
  
@@ -3052,6 +3088,187 @@ index 0000000..5f05ebd
 +    fun setReturnButton(context: Context, on: Boolean) = prefs(context).edit().putBoolean("return_button", on).apply()
 +  }
 +}
+diff --git a/android/app/src/main/java/com/rfandango/haku_x/data/Controllers.kt b/android/app/src/main/java/com/rfandango/haku_x/data/Controllers.kt
+index cb1139e..6acb2a3 100644
+--- a/android/app/src/main/java/com/rfandango/haku_x/data/Controllers.kt
++++ b/android/app/src/main/java/com/rfandango/haku_x/data/Controllers.kt
+@@ -6,7 +6,6 @@ import android.view.KeyEvent
+ import android.view.MotionEvent
+ import org.json.JSONArray
+ import org.json.JSONObject
+-import java.io.File
+ 
+ /**
+  * The physical controllers: which controller plays as which of the Xbox's
+@@ -16,7 +15,8 @@ import java.io.File
+  *
+  * Stored in one JSON file both processes read afresh (the game runs in its
+  * own process; shared preferences would serve each its cached copy), written
+- * whole and renamed into place.
++ * whole and renamed into place. A game can have a file of its own, with what
++ * differs there from every game's (GameControls, Config.shared).
+  */
+ 
+ /** The Duke's inputs, as a mapping binds them. */
+@@ -205,7 +205,7 @@ class PadState {
+ 
+ object Controllers {
+   const val PLAYERS = 4
+-  private const val FILE = "controllers.json"
++  const val FILE = "controllers.json"
+ 
+   /**
+    * A real controller: gamepad or joystick sources with stick axes. Phones
+@@ -298,10 +298,12 @@ object Controllers {
+     val slots: List<PlayerSlot> = List(PLAYERS) { PlayerSlot() },
+     val profiles: Map<String, PadProfile> = emptyMap(),
+     val names: Map<String, String> = emptyMap(),
++    /** A game's: every game's, for what this one doesn't have (its players are these until changed). */
++    val shared: Config? = null,
+   ) {
+-    /** A controller's mapping: its own, else its model's, else the defaults. */
++    /** A controller's mapping: its own, else its model's (the game's, else every game's), else the defaults. */
+     fun profileFor(d: InputDevice): PadProfile =
+-      profiles[unitKey(d)] ?: profiles[modelKey(d)] ?: defaults(d)
++      profiles[unitKey(d)] ?: profiles[modelKey(d)] ?: shared?.profileFor(d) ?: defaults(d)
+ 
+     /** Whether the controller has a mapping of its own, apart from its model's. */
+     fun hasUnitProfile(d: InputDevice) = profiles.containsKey(unitKey(d))
+@@ -342,7 +344,7 @@ object Controllers {
+     }
+ 
+     fun toJson(): JSONObject = JSONObject().apply {
+-      put("slots", JSONArray(slots.map {
++      if (slots != shared?.slots) put("slots", JSONArray(slots.map {
+         JSONObject().put("mode", it.mode).put("key", it.key).put("name", it.name)
+       }))
+       put("profiles", JSONObject().apply { for ((k, v) in profiles) put(k, v.toJson()) })
+@@ -350,31 +352,41 @@ object Controllers {
+     }
+   }
+ 
+-  fun load(context: Context): Config {
+-    val f = File(context.filesDir, FILE)
+-    if (!f.exists()) return Config()
++  /** The running game's, or the one given; null: every game's. */
++  fun load(context: Context, game: String? = GameControls.game): Config {
++    val shared = parse(runCatching { GameControls.write(context, FILE, null).readText() }.getOrNull(), null)
++    if (game == null) return shared
++    val own = if (GameControls.own(context, listOf(FILE), game).isEmpty()) null
++      else runCatching { GameControls.read(context, FILE, game).readText() }.getOrNull()
++    return parse(own, shared)
++  }
++
++  internal fun parse(text: String?, shared: Config?): Config {
++    val none = Config(shared?.slots ?: List(PLAYERS) { PlayerSlot() }, shared = shared)
++    if (text == null) return none
+     return try {
+-      val o = JSONObject(f.readText())
++      val o = JSONObject(text)
+       val sa = o.optJSONArray("slots")
+-      val slots = List(PLAYERS) { i ->
+-        val s = sa?.optJSONObject(i)
++      val slots = if (sa == null) none.slots else List(PLAYERS) { i ->
++        val s = sa.optJSONObject(i)
+         if (s == null) PlayerSlot() else PlayerSlot(s.optString("mode", PlayerSlot.AUTO), s.optString("key"), s.optString("name"))
+       }
+       val po = o.optJSONObject("profiles") ?: JSONObject()
+       val profiles = po.keys().asSequence().associateWith { PadProfile.fromJson(po.getJSONObject(it)) }
+       val no = o.optJSONObject("names") ?: JSONObject()
+       val names = no.keys().asSequence().associateWith { no.getString(it) }
+-      Config(slots, profiles, names)
++      Config(slots, profiles, names, shared)
+     } catch (_: Exception) {
+-      Config()
++      none
+     }
+   }
+ 
+-  fun save(context: Context, c: Config) {
+-    val f = File(context.filesDir, FILE)
+-    val tmp = File(context.filesDir, "$FILE.tmp")
+-    tmp.writeText(c.toJson().toString())
+-    tmp.renameTo(f)
++  fun save(context: Context, c: Config, game: String? = GameControls.game) {
++    if (c.shared != null && c.profiles.isEmpty() && c.slots == c.shared.slots) {
++      GameControls.drop(context, listOf(FILE), game) // nothing of its own
++    } else {
++      GameControls.put(GameControls.write(context, FILE, game), c.toJson().toString())
++    }
+   }
+ 
+   /** A binding as the settings show it. */
+diff --git a/android/app/src/main/java/com/rfandango/haku_x/data/GameControls.kt b/android/app/src/main/java/com/rfandango/haku_x/data/GameControls.kt
+new file mode 100644
+index 0000000..f84e858
+--- /dev/null
++++ b/android/app/src/main/java/com/rfandango/haku_x/data/GameControls.kt
+@@ -0,0 +1,65 @@
++package com.rfandango.haku_x.data
++
++import android.content.Context
++import java.io.File
++import java.security.MessageDigest
++
++/**
++ * Each game's own controls. What is kept of the controls (the on-screen
++ * layouts and which is chosen, the physical controllers) is one file each in
++ * the app's storage, every game's; a game that changed one has its own copy
++ * of that file in a folder of its own, and the others stay the shared ones.
++ */
++object GameControls {
++  /** The running game (GameOverrides.gameKey), in its process; null in the settings: every game's. */
++  @Volatile var game: String? = null
++
++  /** Where to read a file: the game's own, else every game's. */
++  fun read(context: Context, name: String, game: String? = this.game) = read(context.filesDir, name, game)
++
++  /** Where to write it: the game's own. */
++  fun write(context: Context, name: String, game: String? = this.game) = write(context.filesDir, name, game)
++
++  /** Which of the files the game has of its own. */
++  fun own(context: Context, names: List<String>, game: String? = this.game) = own(context.filesDir, names, game)
++
++  /** The game is as the others again. */
++  fun drop(context: Context, names: List<String>, game: String? = this.game) = drop(context.filesDir, names, game)
++
++  /** The game's own become every game's (but those with their own). */
++  fun share(context: Context, names: List<String>, game: String? = this.game) = share(context.filesDir, names, game)
++
++  internal fun read(root: File, name: String, game: String?): File =
++    game?.let { File(folder(root, it), name) }?.takeIf { it.isFile } ?: File(root, name)
++
++  internal fun write(root: File, name: String, game: String?): File =
++    if (game == null) File(root, name) else File(folder(root, game).apply { mkdirs() }, name)
++
++  internal fun own(root: File, names: List<String>, game: String?): List<String> =
++    if (game == null) emptyList() else names.filter { File(folder(root, game), it).isFile }
++
++  internal fun drop(root: File, names: List<String>, game: String?) {
++    for (n in own(root, names, game)) File(folder(root, game!!), n).delete()
++  }
++
++  internal fun share(root: File, names: List<String>, game: String?) {
++    for (n in own(root, names, game)) {
++      put(File(root, n), File(folder(root, game!!), n).readText())
++      File(folder(root, game), n).delete()
++    }
++  }
++
++  /** Written whole and put in place: the settings and the game, two processes, read them. */
++  fun put(file: File, text: String) {
++    val tmp = File(file.path + ".tmp")
++    tmp.writeText(text)
++    tmp.renameTo(file)
++  }
++
++  /** A key with a path in it (a disc without an ID) isn't a file's name. */
++  private fun folder(root: File, game: String): File {
++    val name = if (game.matches(Regex("[0-9A-F]{8}\\.[0-9]+"))) game
++      else MessageDigest.getInstance("SHA-1").digest(game.toByteArray()).joinToString("") { "%02x".format(it) }
++    return File(File(root, "game_controls"), name)
++  }
++}
 diff --git a/android/app/src/main/java/com/rfandango/haku_x/data/SaveStateStore.kt b/android/app/src/main/java/com/rfandango/haku_x/data/SaveStateStore.kt
 index d98f8b4..c2f589f 100644
 --- a/android/app/src/main/java/com/rfandango/haku_x/data/SaveStateStore.kt
@@ -3405,11 +3622,16 @@ index 4564a48..e3834ad 100644
      // Size and opacity: the selected control's, or with none selected all of them.
      val scale = controller.scalePercent()
 diff --git a/android/app/src/main/java/com/rfandango/haku_x/overlay/OverlayLayout.kt b/android/app/src/main/java/com/rfandango/haku_x/overlay/OverlayLayout.kt
-index 2f1ba76..4aad0dd 100644
+index 2f1ba76..76b9700 100644
 --- a/android/app/src/main/java/com/rfandango/haku_x/overlay/OverlayLayout.kt
 +++ b/android/app/src/main/java/com/rfandango/haku_x/overlay/OverlayLayout.kt
-@@ -5,7 +5,19 @@ import org.json.JSONObject
- import java.io.File
+@@ -1,11 +1,23 @@
+ package com.rfandango.haku_x.overlay
+ 
+ import android.content.Context
++import com.rfandango.haku_x.data.GameControls
+ import org.json.JSONObject
+-import java.io.File
  
  /** How a control is drawn and how it takes touches. */
 -enum class ControlKind { FACE, GEM, PILL, STICK, DPAD, TRIGGER, CLICK, MENU }
@@ -3447,7 +3669,7 @@ index 2f1ba76..4aad0dd 100644
  }
  
  /**
-@@ -42,10 +65,10 @@ class ControlSpec(
+@@ -42,26 +65,39 @@ class ControlSpec(
    fun copy() = ControlSpec(id, cx, cy, radius, visible, opacity)
  }
  
@@ -3461,12 +3683,18 @@ index 2f1ba76..4aad0dd 100644
  }
  
  /**
-@@ -55,13 +78,23 @@ class OverlayLayout(val controls: MutableMap<ControlId, ControlSpec>) {
-  * fractions of its height. Missing: the defaults for the screen at hand.
+  * The layout the user made, kept as a file in the app's storage so the
+  * settings (main process) and the game (the core's process) read the same
+  * one: positions as fractions of the overlay's width and height, sizes as
+- * fractions of its height. Missing: the defaults for the screen at hand.
++ * fractions of its height. Missing: the defaults for the screen at hand. A
++ * game has its own once it changes something (GameControls).
   */
  object OverlayStore {
 -  private const val FILE = "overlay_layout.json"
 +  private const val PRESET_FILE = "overlay_preset"
++  /** All that is kept here. */
++  val FILES = OverlayPreset.entries.map { it.file } + PRESET_FILE
    /** Half see-through: the game stays visible under the controls. */
    const val DEFAULT_OPACITY = 0.5f
  
@@ -3475,21 +3703,21 @@ index 2f1ba76..4aad0dd 100644
 -    val file = File(context.filesDir, FILE)
 +  /** The preset chosen (a file, as the layouts: both processes read it). */
 +  fun preset(context: Context): OverlayPreset {
-+    val name = runCatching { File(context.filesDir, PRESET_FILE).readText().trim() }.getOrNull()
++    val name = runCatching { GameControls.read(context, PRESET_FILE).readText().trim() }.getOrNull()
 +    return OverlayPreset.entries.firstOrNull { it.title == name } ?: OverlayPreset.RETROPAD
 +  }
 +
 +  fun setPreset(context: Context, preset: OverlayPreset) {
-+    File(context.filesDir, PRESET_FILE).writeText(preset.title)
++    GameControls.put(GameControls.write(context, PRESET_FILE), preset.title)
 +  }
 +
 +  fun load(context: Context, w: Float, h: Float, preset: OverlayPreset = preset(context)): OverlayLayout {
 +    val layout = defaults(w, h, preset)
-+    val file = File(context.filesDir, preset.file)
++    val file = GameControls.read(context, preset.file)
      if (!file.isFile) {
        return layout
      }
-@@ -70,15 +103,15 @@ object OverlayStore {
+@@ -70,15 +106,15 @@ object OverlayStore {
        val controls = root.optJSONObject("controls") ?: return layout
        for (id in ControlId.entries) {
          val c = controls.optJSONObject(id.name) ?: continue
@@ -3508,16 +3736,15 @@ index 2f1ba76..4aad0dd 100644
      }
      return layout
    }
-@@ -98,21 +131,116 @@ object OverlayStore {
+@@ -98,21 +134,113 @@ object OverlayStore {
        put("version", 2)
        put("controls", controls)
      }
 -    val file = File(context.filesDir, FILE)
 -    val tmp = File(context.filesDir, "$FILE.tmp")
-+    val file = File(context.filesDir, layout.preset.file)
-+    val tmp = File(context.filesDir, "${layout.preset.file}.tmp")
-     tmp.writeText(root.toString())
-     tmp.renameTo(file)
+-    tmp.writeText(root.toString())
+-    tmp.renameTo(file)
++    GameControls.put(GameControls.write(context, layout.preset.file), root.toString())
    }
  
 -  /** Back to the defaults (the file goes). */
@@ -3528,7 +3755,7 @@ index 2f1ba76..4aad0dd 100644
 +    put("hakux_controls", 1)
 +    put("preset", preset(context).title)
 +    for (p in OverlayPreset.entries) {
-+      val f = File(context.filesDir, p.file)
++      val f = GameControls.read(context, p.file)
 +      if (f.isFile) runCatching { put(p.title, JSONObject(f.readText())) }
 +    }
 +  }.toString(1)
@@ -3537,7 +3764,7 @@ index 2f1ba76..4aad0dd 100644
 +  fun import(context: Context, text: String): Boolean {
 +    val root = runCatching { JSONObject(text) }.getOrNull()?.takeIf { it.has("hakux_controls") } ?: return false
 +    for (p in OverlayPreset.entries) {
-+      root.optJSONObject(p.title)?.let { File(context.filesDir, p.file).writeText(it.toString()) }
++      root.optJSONObject(p.title)?.let { GameControls.put(GameControls.write(context, p.file), it.toString()) }
 +    }
 +    OverlayPreset.entries.firstOrNull { it.title == root.optString("preset") }?.let { setPreset(context, it) }
 +    return true
@@ -6210,11 +6437,292 @@ index 0000000..aa0bd70
 +    }
 +  }
 +}
+diff --git a/android/app/src/main/java/com/rfandango/haku_x/ui/HakuXApp.kt b/android/app/src/main/java/com/rfandango/haku_x/ui/HakuXApp.kt
+index 54da006..1b183b6 100644
+--- a/android/app/src/main/java/com/rfandango/haku_x/ui/HakuXApp.kt
++++ b/android/app/src/main/java/com/rfandango/haku_x/ui/HakuXApp.kt
+@@ -52,9 +52,14 @@ private object Routes {
+   /** Insignia's setup wizard (Xbox Live). */
+   const val INSIGNIA = "insignia"
+   /** One controller's mapping: its input device id. */
+-  const val MAPPING = "mapping/{id}"
++  const val MAPPING = "mapping/{id}?game={game}"
+ 
+-  fun mapping(id: Int) = "mapping/$id"
++  fun mapping(id: Int, game: String = "") = "mapping/$id?game=${Uri.encode(game)}"
++  /** The controllers of one game: its key and title. */
++  const val GAME_CONTROLLERS = "game_controllers?key={key}&title={title}"
++
++  fun gameControllers(key: String, title: String) =
++    "game_controllers?key=${Uri.encode(key)}&title=${Uri.encode(title)}"
+   /** One game's settings: its override key and its title. */
+   const val GAME = "game?key={key}&title={title}"
+ 
+@@ -192,8 +197,33 @@ fun HakuXApp(
+     composable(Routes.CONTROLLERS) {
+       ControllersScreen(onBack = { nav.popBackStack() }, onMap = { nav.navigate(Routes.mapping(it)) })
+     }
+-    composable(Routes.MAPPING, arguments = listOf(navArgument("id") { type = NavType.IntType })) { entry ->
+-      ControllerMappingScreen(deviceId = entry.arguments?.getInt("id") ?: -1, onBack = { nav.popBackStack() })
++    composable(
++      Routes.MAPPING,
++      arguments = listOf(
++        navArgument("id") { type = NavType.IntType },
++        navArgument("game") { type = NavType.StringType; defaultValue = "" },
++      ),
++    ) { entry ->
++      ControllerMappingScreen(
++        deviceId = entry.arguments?.getInt("id") ?: -1,
++        onBack = { nav.popBackStack() },
++        game = entry.arguments?.getString("game")?.ifEmpty { null },
++      )
++    }
++    composable(
++      Routes.GAME_CONTROLLERS,
++      arguments = listOf(
++        navArgument("key") { type = NavType.StringType; defaultValue = "" },
++        navArgument("title") { type = NavType.StringType; defaultValue = "" },
++      ),
++    ) { entry ->
++      val key = entry.arguments?.getString("key").orEmpty()
++      ControllersScreen(
++        onBack = { nav.popBackStack() },
++        onMap = { nav.navigate(Routes.mapping(it, key)) },
++        game = key.ifEmpty { null },
++        title = entry.arguments?.getString("title"),
++      )
+     }
+     composable(Routes.CONTROLS) {
+       ControlsEditorScreen(onClose = { nav.popBackStack() })
+@@ -205,10 +235,13 @@ fun HakuXApp(
+         navArgument("title") { type = NavType.StringType; defaultValue = "" },
+       ),
+     ) { entry ->
++      val key = entry.arguments?.getString("key").orEmpty()
++      val title = entry.arguments?.getString("title").orEmpty()
+       GameSettingsScreen(
+-        gameKey = entry.arguments?.getString("key").orEmpty(),
+-        title = entry.arguments?.getString("title").orEmpty(),
++        gameKey = key,
++        title = title,
+         onBack = { nav.popBackStack() },
++        onControllers = { nav.navigate(Routes.gameControllers(key, title)) },
+       )
+     }
+   }
+diff --git a/android/app/src/main/java/com/rfandango/haku_x/ui/controllers/ControllerMappingScreen.kt b/android/app/src/main/java/com/rfandango/haku_x/ui/controllers/ControllerMappingScreen.kt
+index a519891..17d87ba 100644
+--- a/android/app/src/main/java/com/rfandango/haku_x/ui/controllers/ControllerMappingScreen.kt
++++ b/android/app/src/main/java/com/rfandango/haku_x/ui/controllers/ControllerMappingScreen.kt
+@@ -115,13 +115,13 @@ private fun describe(o: PadOut): String {
+  * One controller's mapping onto the Xbox controller: tap an input, press the
+  * button or move the stick that should be it. The mapping is the
+  * controller model's (every controller of that model), or this controller's
+- * own; the test line shows the Duke as the game will see it.
++ * own, in every game or (game: its key) in one; the test line shows the Duke as the game will see it.
+  */
+ @Composable
+-fun ControllerMappingScreen(deviceId: Int, onBack: () -> Unit) {
++fun ControllerMappingScreen(deviceId: Int, onBack: () -> Unit, game: String? = null) {
+   val context = LocalContext.current
+   val device = InputDevice.getDevice(deviceId)
+-  var config by remember { mutableStateOf(Controllers.load(context)) }
++  var config by remember { mutableStateOf(Controllers.load(context, game)) }
+   var unit by remember { mutableStateOf(device != null && config.hasUnitProfile(device)) }
+   var profile by remember { mutableStateOf(device?.let { config.profileFor(it) } ?: Controllers.defaults(null)) }
+   var capturing by remember { mutableStateOf<XInput?>(null) }
+@@ -140,7 +140,7 @@ fun ControllerMappingScreen(deviceId: Int, onBack: () -> Unit) {
+     profiles[key] = p
+     names[key] = d.name ?: ""
+     config = config.copy(profiles = profiles, names = names)
+-    Controllers.save(context, config)
++    Controllers.save(context, config, game)
+     profile = p
+   }
+ 
+@@ -149,7 +149,7 @@ fun ControllerMappingScreen(deviceId: Int, onBack: () -> Unit) {
+     val d = device ?: return
+     val key = if (unit) Controllers.unitKey(d) else Controllers.modelKey(d)
+     config = config.copy(profiles = config.profiles - key, names = config.names - key)
+-    Controllers.save(context, config)
++    Controllers.save(context, config, game)
+     unit = config.hasUnitProfile(d)
+     profile = config.profileFor(d)
+   }
+@@ -229,7 +229,7 @@ fun ControllerMappingScreen(deviceId: Int, onBack: () -> Unit) {
+         )
+         ActionItem(
+           title = stringResource(R.string.controllers_reset),
+-          summary = stringResource(R.string.controllers_reset_desc),
++          summary = stringResource(if (game == null) R.string.controllers_reset_desc else R.string.controllers_reset_game),
+           icon = null,
+         ) { reset() }
+         ActionItem(title = stringResource(R.string.controllers_swap_face), summary = null, icon = null) {
+diff --git a/android/app/src/main/java/com/rfandango/haku_x/ui/controllers/ControllersScreen.kt b/android/app/src/main/java/com/rfandango/haku_x/ui/controllers/ControllersScreen.kt
+index 828fac8..e7b9ecd 100644
+--- a/android/app/src/main/java/com/rfandango/haku_x/ui/controllers/ControllersScreen.kt
++++ b/android/app/src/main/java/com/rfandango/haku_x/ui/controllers/ControllersScreen.kt
+@@ -50,23 +50,24 @@ internal fun rememberControllers(): List<InputDevice> {
+ /**
+  * The physical controllers: which plays as which of the Xbox's four players,
+  * and each controller's mapping. Read when a game starts;
+- * the game's menu (Controllers) changes the players during a game.
++ * the game's menu (Controllers) changes the players during a game. game: its
++ * key, for the ones of that game only (title: its name).
+  */
+ @Composable
+-fun ControllersScreen(onBack: () -> Unit, onMap: (deviceId: Int) -> Unit) {
++fun ControllersScreen(onBack: () -> Unit, onMap: (deviceId: Int) -> Unit, game: String? = null, title: String? = null) {
+   val context = LocalContext.current
+-  var config by remember { mutableStateOf(Controllers.load(context)) }
++  var config by remember { mutableStateOf(Controllers.load(context, game)) }
+   val devices = rememberControllers()
+   var picking by remember { mutableStateOf<Int?>(null) }
+ 
+   fun update(c: Controllers.Config) {
+-    Controllers.save(context, c)
++    Controllers.save(context, c, game)
+     config = c
+   }
+ 
+-  SubScreen(title = stringResource(R.string.controllers_title), onBack = onBack) { padding ->
++  SubScreen(title = stringResource(R.string.controllers_title), subtitle = title, onBack = onBack) { padding ->
+     Column(Modifier.padding(padding).fillMaxSize().verticalScroll(rememberScrollState())) {
+-      Hint(stringResource(R.string.controllers_desc))
++      Hint(stringResource(if (game == null) R.string.controllers_desc else R.string.controllers_desc_game))
+       val assigned = config.assign(devices)
+       val byId = devices.associateBy { it.id }
+       Section(stringResource(R.string.controllers_players))
+@@ -94,6 +95,7 @@ fun ControllersScreen(onBack: () -> Unit, onMap: (deviceId: Int) -> Unit) {
+         val mapping = when {
+           config.hasUnitProfile(d) -> stringResource(R.string.controllers_map_unit)
+           config.profiles.containsKey(Controllers.modelKey(d)) -> stringResource(R.string.controllers_map_model)
++          game != null -> stringResource(R.string.controllers_map_shared)
+           else -> stringResource(R.string.controllers_map_default)
+         }
+         val playing = player?.let { stringResource(R.string.controllers_player, it + 1) }
+diff --git a/android/app/src/main/java/com/rfandango/haku_x/ui/settings/GameSettingsScreen.kt b/android/app/src/main/java/com/rfandango/haku_x/ui/settings/GameSettingsScreen.kt
+index b2f66b2..b6fed27 100644
+--- a/android/app/src/main/java/com/rfandango/haku_x/ui/settings/GameSettingsScreen.kt
++++ b/android/app/src/main/java/com/rfandango/haku_x/ui/settings/GameSettingsScreen.kt
+@@ -19,12 +19,18 @@ import androidx.compose.runtime.setValue
+ import androidx.compose.ui.Modifier
+ import androidx.compose.ui.platform.LocalContext
+ import androidx.compose.ui.res.stringResource
++import androidx.lifecycle.compose.LifecycleResumeEffect
+ import com.rfandango.haku_x.BuildConfig
+ import com.rfandango.haku_x.R
+ import com.rfandango.haku_x.data.AppPrefs
++import com.rfandango.haku_x.data.Controllers
++import com.rfandango.haku_x.data.GameControls
+ import com.rfandango.haku_x.data.GameOverrides
+ import com.rfandango.haku_x.data.GameSetting
++import com.rfandango.haku_x.overlay.OverlayStore
++import com.rfandango.haku_x.ui.common.ActionItem
+ import com.rfandango.haku_x.ui.common.ChoiceDialog
++import com.rfandango.haku_x.ui.common.ConfirmDialog
+ import com.rfandango.haku_x.ui.common.Hint
+ import com.rfandango.haku_x.ui.common.Section
+ import com.rfandango.haku_x.ui.common.SubScreen
+@@ -39,6 +45,7 @@ private class Overridable(
+ )
+ 
+ private val ON_OFF = listOf("true", "false")
++private val PADS = listOf(Controllers.FILE)
+ 
+ @Composable
+ private fun onOff(value: String) =
+@@ -75,7 +82,7 @@ private val SECTIONS: List<Pair<Int, List<Overridable>>> = listOf(
+ 
+ /** One game's settings: each follows the app's until the game overrides it. */
+ @Composable
+-fun GameSettingsScreen(gameKey: String, title: String, onBack: () -> Unit) {
++fun GameSettingsScreen(gameKey: String, title: String, onBack: () -> Unit, onControllers: () -> Unit) {
+   val context = LocalContext.current
+   val prefs = remember { AppPrefs(context) }
+   val overrides = remember(gameKey) { GameOverrides(context, gameKey) }
+@@ -83,6 +90,16 @@ fun GameSettingsScreen(gameKey: String, title: String, onBack: () -> Unit) {
+     mutableStateMapOf<GameSetting, String?>().apply { GameSetting.entries.forEach { put(it, overrides[it]) } }
+   }
+   var editing by remember { mutableStateOf<Overridable?>(null) }
++  /* read as the screen shows again (the controllers' screens over it, a game played) */
++  fun own(files: List<String>) = GameControls.own(context, files, gameKey).isNotEmpty()
++  var ownPads by remember { mutableStateOf(own(PADS)) }
++  var ownLayout by remember { mutableStateOf(own(OverlayStore.FILES)) }
++  LifecycleResumeEffect(gameKey) {
++    ownPads = own(PADS)
++    ownLayout = own(OverlayStore.FILES)
++    onPauseOrDispose {}
++  }
++  var dropping by remember { mutableStateOf<List<String>?>(null) }
+ 
+   SubScreen(
+     title = stringResource(R.string.game_settings_title),
+@@ -120,9 +137,43 @@ fun GameSettingsScreen(gameKey: String, title: String, onBack: () -> Unit) {
+           )
+         }
+       }
++      Section(stringResource(R.string.game_controls))
++      ActionItem(
++        title = stringResource(R.string.controllers_title),
++        summary = stringResource(if (ownPads) R.string.game_controls_own else R.string.game_controls_shared),
++        icon = null,
++        onClick = onControllers,
++      )
++      if (ownPads) {
++        ActionItem(stringResource(R.string.game_controls_drop_pads), null, null) { dropping = PADS }
++      }
++      ListItem(
++        headlineContent = { Text(stringResource(R.string.game_controls_layout)) },
++        supportingContent = {
++          Text(stringResource(if (ownLayout) R.string.game_controls_layout_own else R.string.game_controls_layout_shared))
++        },
++      )
++      if (ownLayout) {
++        ActionItem(stringResource(R.string.game_controls_drop_layout), null, null) { dropping = OverlayStore.FILES }
++      }
+     }
+   }
+ 
++  dropping?.let { files ->
++    ConfirmDialog(
++      title = stringResource(if (files === PADS) R.string.game_controls_drop_pads else R.string.game_controls_drop_layout),
++      text = stringResource(R.string.game_controls_drop_text),
++      confirm = stringResource(android.R.string.ok),
++      onConfirm = {
++        GameControls.drop(context, files, gameKey)
++        ownPads = own(PADS)
++        ownLayout = own(OverlayStore.FILES)
++        dropping = null
++      },
++      onDismiss = { dropping = null },
++    )
++  }
++
+   editing?.let { item ->
+     val useGlobal = stringResource(R.string.game_settings_use_global, item.label(item.global(prefs)))
+     ChoiceDialog(
 diff --git a/android/app/src/main/res/values/strings.xml b/android/app/src/main/res/values/strings.xml
-index 10732ad..5c4aa31 100644
+index 10732ad..39674b1 100644
 --- a/android/app/src/main/res/values/strings.xml
 +++ b/android/app/src/main/res/values/strings.xml
-@@ -286,6 +286,7 @@
+@@ -91,6 +91,15 @@
+   <string name="library_convert_failed_title">Conversion failed</string>
+   <string name="game_settings_title">Game settings</string>
+   <string name="game_settings_desc">These apply to this game only; the others follow the app\'s settings. Changes take effect at the game\'s next start.</string>
++  <string name="game_controls">Controls</string>
++  <string name="game_controls_own">This game has its own</string>
++  <string name="game_controls_shared">The same as every game. What you change here is this game\'s only.</string>
++  <string name="game_controls_drop_pads">Use every game\'s controllers again</string>
++  <string name="game_controls_layout">On-screen controls</string>
++  <string name="game_controls_layout_own">This game has its own. Edit them in the game: menu, On-Screen Overlay.</string>
++  <string name="game_controls_layout_shared">The same as every game, until you edit them in this game.</string>
++  <string name="game_controls_drop_layout">Use every game\'s on-screen controls again</string>
++  <string name="game_controls_drop_text">What was changed for this game is lost.</string>
+   <string name="game_settings_reset">Reset</string>
+   <string name="game_settings_global">App setting: %1$s</string>
+   <string name="game_settings_use_global">Use the app setting (%1$s)</string>
+@@ -286,6 +295,7 @@
    <string name="overlay_editor_opacity_all">All: opacity %1$d%%</string>
    <string name="overlay_editor_opacity_mixed">All: opacity</string>
    <string name="overlay_editor_reset">Reset</string>
@@ -6222,7 +6730,7 @@ index 10732ad..5c4aa31 100644
    <string name="overlay_editor_cancel">Cancel</string>
    <string name="overlay_editor_done">Done</string>
    <string name="overlay_editor_fold">▲</string>
-@@ -319,6 +320,11 @@
+@@ -319,6 +329,11 @@
    <string name="mods_section_cheats">Cheats</string>
    <string name="mods_cheats_desc">Cheats can also be turned on and off from the in-game menu.</string>
    <string name="overlay_menu_cheats">Cheats</string>
@@ -6234,6 +6742,30 @@ index 10732ad..5c4aa31 100644
    <string name="migrate_title">hakuX has a new core</string>
    <string name="migrate_subtitle">Games now run on hakuX\'s own core instead of xemu\'s. What the previous version kept comes along.</string>
    <string name="migrate_hdd_title">Xbox hard disk</string>
+@@ -506,6 +521,7 @@
+   <string name="controllers_title">Physical controllers</string>
+   <string name="controllers_settings_desc">Which controller plays as which of the four players, and each controller\'s buttons.</string>
+   <string name="controllers_desc">Up to four controllers, as on the Xbox. A game uses these settings when it starts; its menu (Controllers) changes the players while it runs.</string>
++  <string name="controllers_desc_game">For this game only; what you don\'t change is the same as in every game. The game uses it when it starts.</string>
+   <string name="controllers_players">Players</string>
+   <string name="controllers_player">Player %1$d</string>
+   <string name="controllers_auto">Automatic: the next controller connected</string>
+@@ -516,6 +532,7 @@
+   <string name="controllers_none">No controller connected</string>
+   <string name="controllers_not_playing">Not playing</string>
+   <string name="controllers_map_default">default buttons</string>
++  <string name="controllers_map_shared">buttons as in every game</string>
+   <string name="controllers_map_model">buttons of this model</string>
+   <string name="controllers_map_unit">its own buttons</string>
+   <string name="controllers_mapping_title">Controller buttons</string>
+@@ -527,6 +544,7 @@
+   <string name="controllers_own_desc">Give this controller buttons of its own instead of every controller of its model. Identical wired controllers can trade them when they are connected in another order.</string>
+   <string name="controllers_reset">Reset</string>
+   <string name="controllers_reset_desc">Back to the default buttons, or to the model\'s mapping for this controller\'s own</string>
++  <string name="controllers_reset_game">Back to the buttons it has in every game</string>
+   <string name="controllers_swap_face">Swap A/B and X/Y</string>
+   <string name="controllers_inputs">Xbox controller</string>
+   <string name="controllers_unbound">Not set</string>
 diff --git a/android/app/src/test/java/com/rfandango/haku_x/cheats/CheatTest.kt b/android/app/src/test/java/com/rfandango/haku_x/cheats/CheatTest.kt
 new file mode 100644
 index 0000000..0e5d039
@@ -6330,6 +6862,66 @@ index 0000000..0e5d039
 +    assertEquals(Cheat.WORDS, c.words().size)
 +    assertEquals(0, c.words()[1])
 +    assertEquals(0, c.words()[9])
++  }
++}
+diff --git a/android/app/src/test/java/com/rfandango/haku_x/data/GameControlsTest.kt b/android/app/src/test/java/com/rfandango/haku_x/data/GameControlsTest.kt
+new file mode 100644
+index 0000000..ebfc5d9
+--- /dev/null
++++ b/android/app/src/test/java/com/rfandango/haku_x/data/GameControlsTest.kt
+@@ -0,0 +1,54 @@
++package com.rfandango.haku_x.data
++
++import org.junit.Assert.assertEquals
++import org.junit.Assert.assertNull
++import org.junit.Rule
++import org.junit.Test
++import org.junit.rules.TemporaryFolder
++import java.io.File
++
++class GameControlsTest {
++  @get:Rule val tmp = TemporaryFolder()
++  private val names = listOf("a.json", "b.json")
++  private val jsrf = "49470017.1"
++  private val noId = "path:Games/../Some game (USA).iso"
++
++  private fun get(name: String, game: String?) = GameControls.read(tmp.root, name, game).takeIf { it.isFile }?.readText()
++  private fun set(name: String, game: String?, text: String) = GameControls.put(GameControls.write(tmp.root, name, game), text)
++
++  @Test fun eachItsOwn() {
++    assertNull(get("a.json", jsrf))
++    set("a.json", null, "all")
++    set("b.json", null, "all b")
++    assertEquals("all", get("a.json", jsrf))
++    set("a.json", jsrf, "jsrf")
++    set("a.json", noId, "other")
++    assertEquals(listOf("all", "jsrf", "other"), listOf(null, jsrf, noId).map { get("a.json", it) })
++    set("a.json", null, "all again")
++    assertEquals("jsrf", get("a.json", jsrf))
++    assertEquals("all b", get("b.json", jsrf))
++    assertEquals(listOf("a.json"), GameControls.own(tmp.root, names, jsrf))
++    assertEquals(emptyList<String>(), GameControls.own(tmp.root, names, null))
++    // nothing outside the app's folder
++    assertEquals(setOf("a.json", "b.json", "game_controls"), tmp.root.list()!!.toSet())
++    assertEquals(2, File(tmp.root, "game_controls").list()!!.size)
++  }
++
++  @Test fun back() {
++    set("a.json", null, "all")
++    set("a.json", jsrf, "jsrf")
++    GameControls.drop(tmp.root, names, jsrf)
++    assertEquals("all", get("a.json", jsrf))
++    GameControls.drop(tmp.root, names, null)
++    assertEquals("all", get("a.json", null))
++  }
++
++  @Test fun forAll() {
++    set("a.json", null, "all")
++    set("a.json", jsrf, "jsrf")
++    set("a.json", noId, "other")
++    GameControls.share(tmp.root, names, jsrf)
++    assertEquals(listOf("jsrf", "jsrf", "other"), listOf(null, jsrf, noId).map { get("a.json", it) })
++    assertEquals(emptyList<String>(), GameControls.own(tmp.root, names, jsrf))
 +  }
 +}
 diff --git a/android/app/src/test/java/com/rfandango/haku_x/record/LiveTest.kt b/android/app/src/test/java/com/rfandango/haku_x/record/LiveTest.kt
