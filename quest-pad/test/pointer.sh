@@ -51,6 +51,26 @@ where; shot page; find_tap "Step 1"; sleep 8; shot remembered; find_tap "Step 2"
 again "" 45; play; where; shot page-2; find_tap "Step 2"; sleep 10; shot found; find_tap "Pointer #0"; sleep 1; shot pick; find_tap "Create Pointer Cheat"; sleep 1
 again "" 45; play; where; find_tap "Check Again"; sleep 1; find_tap "(?<=text=\")(?:OK|Ok)(?=\")"; sleep 4; shot checked; adb shell input keyevent BACK; sleep 1; down; shot list; find_tap "Cheat #1"; sleep 2; shot made
 adb logcat -d | grep -E "FATAL|AndroidRuntime|engine:" | head
-# Select and Up in the inventory, then Save and Quit
-again "" 45; play; pad START 100; sleep 3; shot inventory; adb shell input keycombination -t 400 109 19; sleep 3; shot over; walk 0 34 100; sleep 1; pad START 100; sleep 8; shot saved
+# Select and Up in the inventory with two fingers (raw touches: "input" has only one), Select first and Up first, then Save and Quit
+cat > two.py <<'P'
+import re,subprocess,sys
+sh=lambda c: subprocess.run(['adb','shell',c],capture_output=True,text=True).stdout
+w=[tuple(map(int,m)) for m in re.findall(r'(\d+)x(\d+)',sh('wm size'))]; P,O=w[0],w[-1]
+dev=None
+for b in re.split(r'(?=add device)',sh('getevent -p')):
+    x,y=re.search(r'0035\s+:.*?max (\d+)',b),re.search(r'0036\s+:.*?max (\d+)',b)
+    if x and y: dev=(re.search(r'(/dev/input/event\d+)',b)[1],int(x[1]),int(y[1])); break
+s=min(P[0]/O[0],P[1]/O[1]); ox,oy=(P[0]-O[0]*s)/2,(P[1]-O[1]*s)/2
+def at(x,y): return round((x*s+ox)/P[0]*dev[1]),round((y*s+oy)/P[1]*dev[2])
+a=list(map(int,sys.argv[1:5])); one,two=at(*a[:2]),at(*a[2:])
+e=lambda *v: 'sendevent %s %d %d %d; '%((dev[0],)+v)
+def down(k,p): return e(3,47,k)+e(3,57,100+k)+e(3,53,p[0])+e(3,54,p[1])+e(3,48,5)+e(3,58,50)+(e(1,330,1) if k==0 else '')+e(0,0,0)
+def up(k): return e(3,47,k)+e(3,57,4294967295 if False else -1)+(e(1,330,0) if k==1 else '')+e(0,0,0)
+print('TWO',P,O,dev,one,two); r=subprocess.run(['adb','shell',down(0,one)+'sleep 0.3; '+down(1,two)+'sleep 1.2; '+up(0)+up(1)],capture_output=True,text=True); print(r.stdout[-300:],r.stderr[-300:])
+P
+adb root; sleep 12; adb wait-for-device; adb shell true; sleep 2
+again "" 45; play; M=$(at MAP); set -- $(at DPAD); U="$1 $(($2-34))"
+pad START 100; sleep 3; shot inventory; python3 two.py $M $U; sleep 3; shot over; pad START 100; sleep 6; shot goes-on
+python3 two.py $M $U; sleep 2; shot while-playing; pad MAP 100; sleep 2; shot after-map
+pad START 100; sleep 3; shot inventory-2; python3 two.py $U $M; sleep 3; shot over-2; walk 0 34 100; sleep 1; shot save-and-quit; pad START 100; sleep 8; shot saved
 adb logcat -d | grep -E "Select and Up" | cut -c1-160

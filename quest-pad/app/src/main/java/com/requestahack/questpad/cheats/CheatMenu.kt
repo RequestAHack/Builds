@@ -485,11 +485,8 @@ class CheatMenu(
       menu.say("Set the address first.")
       return
     }
-    if (CheatCore.peek(c.address, 1)[0] < 0) {
-      menu.say(
-        if (c.address in 0..0xFFFF) "%X looks like a value, not an address. Find it with the cheat search, then tap the match.".format(c.address)
-        else "There is no memory at %08X. Search for the value again.".format(c.address)
-      )
+    if (c.address in 0..0xFFFF) {
+      menu.say("%X looks like a value, not an address. Find it with the cheat search, then tap the match.".format(c.address))
       return
     }
     val go = {
