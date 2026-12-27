@@ -15,7 +15,7 @@ script.textContent = "(" + function () {
   const chunks = [];
   const tell = m => document.dispatchEvent(new CustomEvent("questpad-app", { detail: JSON.stringify(m) }));
   // The game runs on this page's timers and frames: held back, it stands still.
-  let paused = false, held = [], stoodAt = 0, stood = 0;
+  let paused = false, held = [], stoodAt = 0, stood = 0, pauses = 0;
   const nativeTimeout = window.setTimeout.bind(window);
   const realNow = performance.now.bind(performance);
   const later = (start, stop, startName, stopName) => {
@@ -69,8 +69,9 @@ script.textContent = "(" + function () {
   const gameTime = () => (paused ? stoodAt : realNow()) - stood;
   function stand(on) {
     paused = on;
-    if (on) stoodAt = realNow();
-    else stood += realNow() - stoodAt;
+    if (on) { stoodAt = realNow(); pauses++; }
+    else fresh = null;
+    if (!on) stood += realNow() - stoodAt;
     for (const s of sounds) (on ? s.suspend() : s.resume()).catch(() => {});
     if (on) return;
     const go = held;
@@ -157,18 +158,20 @@ script.textContent = "(" + function () {
   async function shutGate() {
     Atomics.store(gate, 0, 1);
     for (let i = 0; i < 200 && workers.some(w => gate[w.questpadAt + SLEEPING] && !gate[w.questpadAt + PARKED]); i++) await sleep(5);
-    await sleep(60); // the others have got to where they wait
+    await sleep(settled() ? 15 : 60); // the others have got to where they wait
     const u32 = new Uint32Array(Module.wasmMemory.buffer);
     return Object.entries(PThread.pthreads).map(([ptr, w]) => {
       const at = w.questpadAt, parked = gate[at + PARKED];
       return [+ptr, u32[(+ptr + 48) >> 2], parked ? gate[at + DATA] : 0, parked ? gate[at + STACK] : 0, ...(w.questpadRuns || [0, 0]), w.questpadAnew ? 1 : 0];
     }).sort((a, b) => a[0] - b[0]);
   }
+  /** It has stood for a while already, as with a menu open. */
+  const settled = () => paused && realNow() - stoodAt > 250;
   /** Paused, and the game itself asleep between two steps. */
   async function still() {
     for (let i = 0; i < 120; i++) {
       if (paused && held.length && Asyncify.state === 0 && Asyncify.currData) {
-        await sleep(40); // what the last sound woke has gone back to waiting
+        if (!settled()) await sleep(40); // what the last sound woke has gone back to waiting
         return;
       }
       await sleep(25);
@@ -176,18 +179,23 @@ script.textContent = "(" + function () {
     throw new Error("The game is busy. Try again in a moment. [" + [paused, held.length, Asyncify.state, !!Asyncify.currData, sounds.map(s => s.state).join("/")] + "]");
   }
   async function takeState() {
+    const t0 = realNow();
     await still();
-    const threads = await shutGate();
-    try { return copyState(threads); } finally { openGate(); }
+    const threads = await shutGate(), t1 = realNow();
+    try {
+      if (!paused) throw new Error("The game went on. Try again.");
+      const s = copyState(threads);
+      console.log("questpad: state taken, " + (realNow() - t0 | 0) + " ms, " + (t1 - t0 | 0) + " of them waiting, " + s.took + ", " + (s.data.length / 1e6 | 0) + " MB");
+      return s;
+    } finally { openGate(); }
   }
   function copyState(threads) {
-    const mem = new Uint8Array(Module.wasmMemory.buffer), words = new Float64Array(mem.buffer, 0, mem.length >> 3), pages = [];
-    const last = new BigUint64Array(mem.buffer, 0, mem.length >> 3);
+    const t0 = realNow(), mem = new Uint8Array(Module.wasmMemory.buffer), words = new Int32Array(mem.buffer), pages = [];
     for (let p = 0; p < mem.length / PAGE; p++) {
-      for (let i = p * PAGE / 8, e = i + PAGE / 8; i < e; i++) if (words[i] !== 0 || last[i] !== 0n) { pages.push(p); break; }
+      for (let i = p * PAGE / 4, e = i + PAGE / 4; i < e; i++) if (words[i] !== 0) { pages.push(p); break; }
     }
-    const pics = readPictures();
-    const data = new Uint8Array(pages.length * PAGE + pics.data.length);
+    const pics = readPictures(), t1 = realNow();
+    const data = new Uint8Array(new SharedArrayBuffer(pages.length * PAGE + pics.size)); // shared: others pack it while the game goes on
     // once more what has changed meanwhile, till nothing does: then no thread was in the middle of something
     const words32 = new Int32Array(mem.buffer), copy32 = new Int32Array(data.buffer, 0, pages.length * PAGE >> 2), N = PAGE >> 2;
     const take = (p, i) => data.set(mem.subarray(p * PAGE, (p + 1) * PAGE), i * PAGE);
@@ -200,16 +208,20 @@ script.textContent = "(" + function () {
       if (!moved) break;
       if (round === 7) console.log("questpad: state: " + moved + " pages kept changing");
     }
-    data.set(pics.data, pages.length * PAGE);
+    let at = pages.length * PAGE;
+    for (const b of pics.parts) { data.set(b, at); at += b.length; }
     return { head: {
       crew, size: mem.length, sp: stackSave(), sleep: Asyncify.currData, threads, pages, pics: pics.head, now: clock(),
       speakers: speakers.map(x => x.args), events: eventsNow(), eventData: eventDataNow(), files: filesNow(), canvas: [GLctx.canvas.width, GLctx.canvas.height],
-    }, data };
+    }, data, vers: pics.vers, took: (t1 - t0 | 0) + " the pictures (" + pics.read + " of " + pics.parts.length + " read), " + (realNow() - t1 | 0) + " the memory" };
   }
   /** Names the threads that run now, till others take their place. */
   const newCrew = () => Date.now() + "-" + Math.random();
   let crew = newCrew();
-  async function putState({ head, data }) {
+  /** True: the threads stayed. */
+  async function putState(state) {
+    const { head, data } = state, t0 = realNow();
+    let alike;
     await still();
     const old = JSEvents.eventHandlers;
     if (old.length !== head.events.length || old.some((h, i) => h.eventTypeString !== head.events[i][0] || h.callbackfunc !== head.events[i][1])) throw new Error("start");
@@ -218,7 +230,7 @@ script.textContent = "(" + function () {
     try {
       // The very threads that the state was taken with go on from where they wait, over the state's memory.
       // Any others hold on to addresses that needn't be there: they are ended, and the state's begin anew.
-      const alike = head.crew === crew && have.length === head.threads.length && have.every((h, i) => {
+      alike = head.crew === crew && have.length === head.threads.length && have.every((h, i) => {
         const t = head.threads[i];
         return [0, 1, 4, 5].every(k => h[k] === t[k]) && !h[2] === !t[2];
       });
@@ -234,7 +246,8 @@ script.textContent = "(" + function () {
         gate[at + NEW_DATA] = sleeping;
         gate[at + NEW_STACK] = stack;
       }
-      writePictures(head.pics, data.subarray(head.pages.length * PAGE), head.canvas);
+      const t1 = realNow(), sent = writePictures(head.pics, data.subarray(head.pages.length * PAGE), head.canvas, state);
+      console.log("questpad: state goes in, " + (t1 - t0 | 0) + " ms the memory, " + (realNow() - t1 | 0) + " the pictures (" + sent + " of " + head.pics.tex.length + " sent)");
       sameEvents(head.events, head.eventData);
       sameSpeakers(head.speakers);
       sameFiles(head.files);
@@ -248,10 +261,11 @@ script.textContent = "(" + function () {
       console.log("questpad: state put back, " + (alike ? "the threads stayed" : "the threads begin anew, " + JSON.stringify([have, head.threads].map(l => l.map(t => [t[0], t[5], t[6]].join("/"))))));
     } finally { openGate(); }
     // Those begun anew get going while the game still stands: it must not wait for one that isn't there yet.
+    if (alike) return true;
     const anew = Object.values(PThread.pthreads).filter(w => w.questpadAnew);
-    if (!anew.length) return;
     for (let i = 0; i < 300 && anew.some(w => !Atomics.load(gate, w.questpadAt + RUNS)); i++) await sleep(20);
     await sleep(250);
+    return false;
   }
   /** Threads to come need workers that are there: a new one gets ready only while the game lets the page breathe. */
   async function readyWorkers(n) {
@@ -391,18 +405,39 @@ script.textContent = "(" + function () {
     });
   }
   // The pictures it keeps in the graphics chip, by the numbers it knows them by.
+  // Asking the chip for one takes a while and there are hundreds, most of which never change: each
+  // has a number for what is in it, 0 once that may have changed, and a copy of it here.
   const sizes = new WeakMap(), P = window.WebGLRenderingContext?.prototype;
+  const known = new WeakMap(), looksOf = new WeakMap(), drawnBy = new WeakMap(); // texture: { ver, bytes }, its settings; framebuffer: its texture
+  let contents = 0, target = null, ownWork = false; // target: what is drawn into right now
+  const changed = t => { const k = t && !ownWork && known.get(t); if (k) k.ver = 0; };
   if (P) {
-    const make = P.texImage2D;
-    P.texImage2D = function (...a) {
-      const t = a[0] === this.TEXTURE_2D && a[1] === 0 && a.length > 6 && this.getParameter(this.TEXTURE_BINDING_2D);
-      if (t) sizes.set(t, [a[3], a[4], a[2], a[6], a[7]]);
-      return make.apply(this, a);
-    };
+    const wrap = (name, f) => { const plain = P[name]; if (plain) P[name] = function (...a) { f.call(this, a); return plain.apply(this, a); }; };
+    const bound = gl => gl.getParameter(gl.TEXTURE_BINDING_2D);
+    wrap("texImage2D", function (a) {
+      if (a[0] !== this.TEXTURE_2D) return;
+      const t = bound(this);
+      if (t && a[1] === 0 && a.length > 6) sizes.set(t, [a[3], a[4], a[2], a[6], a[7]]);
+      changed(t);
+    });
+    for (const n of ["texSubImage2D", "copyTexImage2D", "copyTexSubImage2D", "compressedTexImage2D", "compressedTexSubImage2D", "generateMipmap"]) wrap(n, function () { changed(bound(this)); });
+    for (const n of ["texParameteri", "texParameterf"]) wrap(n, function () { const t = bound(this); if (t) looksOf.delete(t); });
+    wrap("bindFramebuffer", function (a) { target = a[1] && drawnBy.get(a[1]) || null; changed(target); });
+    wrap("framebufferTexture2D", function (a) {
+      const f = this.getParameter(this.FRAMEBUFFER_BINDING);
+      if (!f || a[1] !== this.COLOR_ATTACHMENT0) return;
+      drawnBy.set(f, a[3]);
+      target = a[3];
+      changed(target);
+    });
   }
   const SWITCHES = ["BLEND", "SCISSOR_TEST", "DEPTH_TEST", "CULL_FACE", "STENCIL_TEST"];
   const LOOKS = ["TEXTURE_MIN_FILTER", "TEXTURE_MAG_FILTER", "TEXTURE_WRAP_S", "TEXTURE_WRAP_T"];
   function readPictures() {
+    ownWork = true;
+    try { return readThem(); } finally { ownWork = false; changed(target); }
+  }
+  function readThem() {
     const gl = GLctx, was = gl.getParameter(gl.FRAMEBUFFER_BINDING), tex = gl.getParameter(gl.TEXTURE_BINDING_2D), pack = gl.getParameter(gl.PACK_ALIGNMENT);
     const head = {
       counter: GL.counter, tex: [], fbo: [], bound: [GL.textures.indexOf(tex), was ? GL.framebuffers.indexOf(was) : 0, GL.programs.indexOf(gl.getParameter(gl.CURRENT_PROGRAM))],
@@ -411,31 +446,48 @@ script.textContent = "(" + function () {
       mixBy: ["BLEND_EQUATION_RGB", "BLEND_EQUATION_ALPHA"].map(k => gl.getParameter(gl[k])),
     };
     const have = GL.textures.flatMap((t, id) => t && sizes.has(t) ? [[id, t, sizes.get(t)]] : []);
-    const data = new Uint8Array(have.reduce((n, [, , z]) => n + z[0] * z[1] * 4, 0)), f = gl.createFramebuffer();
+    const f = gl.createFramebuffer(), parts = [], vers = {};
+    let size = 0, read = 0;
     GL.framebuffers.forEach((b, id) => {
       if (!b) return;
+      if (drawnBy.has(b)) { const t = drawnBy.get(b); head.fbo.push([id, t ? GL.textures.indexOf(t) : 0]); return; }
       gl.bindFramebuffer(gl.FRAMEBUFFER, b);
       const what = k => gl.getFramebufferAttachmentParameter(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl[k]);
       head.fbo.push([id, what("FRAMEBUFFER_ATTACHMENT_OBJECT_TYPE") === gl.TEXTURE ? GL.textures.indexOf(what("FRAMEBUFFER_ATTACHMENT_OBJECT_NAME")) : 0]);
     });
     gl.pixelStorei(gl.PACK_ALIGNMENT, 4);
     gl.bindFramebuffer(gl.FRAMEBUFFER, f);
-    let at = 0;
     for (const [id, t, z] of have) {
       const n = z[0] * z[1] * 4;
-      gl.bindTexture(gl.TEXTURE_2D, t);
-      head.tex.push([id, ...z, ...LOOKS.map(k => gl.getTexParameter(gl.TEXTURE_2D, gl[k]))]);
-      gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, t, 0);
-      if (n) gl.readPixels(0, 0, z[0], z[1], gl.RGBA, gl.UNSIGNED_BYTE, data.subarray(at, at + n));
-      at += n;
+      let k = known.get(t), looks = looksOf.get(t);
+      if (!k || !k.ver || k.bytes.length !== n || !looks) gl.bindTexture(gl.TEXTURE_2D, t);
+      if (!looks) looksOf.set(t, looks = LOOKS.map(k => gl.getTexParameter(gl.TEXTURE_2D, gl[k])));
+      if (!k || !k.ver || k.bytes.length !== n) {
+        const bytes = k && k.bytes.length === n ? k.bytes : new Uint8Array(n);
+        gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, t, 0);
+        if (n) gl.readPixels(0, 0, z[0], z[1], gl.RGBA, gl.UNSIGNED_BYTE, bytes);
+        known.set(t, k = { ver: ++contents, bytes });
+        read++;
+      }
+      head.tex.push([id, ...z, ...looks]);
+      parts.push(k.bytes);
+      vers[id] = k.ver;
+      size += n;
     }
     gl.deleteFramebuffer(f);
     gl.pixelStorei(gl.PACK_ALIGNMENT, pack);
     gl.bindFramebuffer(gl.FRAMEBUFFER, was);
     gl.bindTexture(gl.TEXTURE_2D, tex);
-    return { head, data };
+    return { head, parts, vers, size, read };
   }
-  function writePictures(head, data, canvas) {
+  /** Only those that differ from what the chip has. */
+  function writePictures(...a) {
+    ownWork = true;
+    try { return writeThem(...a); } finally { ownWork = false; changed(target); }
+  }
+  function writeThem(head, data, canvas, state) {
+    const vers = state.vers ||= {};
+    let sent = 0;
     const gl = GLctx, ways = [gl.UNPACK_ALIGNMENT, gl.UNPACK_FLIP_Y_WEBGL, gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL], had = ways.map(k => gl.getParameter(k));
     [4, false, false].forEach((v, i) => gl.pixelStorei(ways[i], v));
     const own = (list, id, make) => {
@@ -448,10 +500,20 @@ script.textContent = "(" + function () {
     GL.textures.forEach((t, id) => { if (t && !kept.has(id)) { gl.deleteTexture(t); GL.textures[id] = null; } });
     let at = 0;
     for (const [id, w, h, inside, format, type, ...looks] of head.tex) {
-      gl.bindTexture(gl.TEXTURE_2D, own(GL.textures, id, "createTexture"));
-      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, w, h, 0, gl.RGBA, gl.UNSIGNED_BYTE, data.subarray(at, at + w * h * 4));
-      LOOKS.forEach((k, i) => gl.texParameteri(gl.TEXTURE_2D, gl[k], looks[i]));
-      at += w * h * 4;
+      const t = own(GL.textures, id, "createTexture"), k = known.get(t), had = looksOf.get(t), n = w * h * 4;
+      const same = k && k.ver && k.ver === vers[id] && k.bytes.length === n, sameLooks = had && had.every((v, i) => v === looks[i]);
+      if (!same || !sameLooks) gl.bindTexture(gl.TEXTURE_2D, t);
+      if (!same) {
+        const bytes = data.slice(at, at + n);
+        gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, w, h, 0, gl.RGBA, gl.UNSIGNED_BYTE, bytes);
+        known.set(t, { ver: vers[id] ||= ++contents, bytes });
+        sent++;
+      }
+      if (!sameLooks) {
+        LOOKS.forEach((k, i) => gl.texParameteri(gl.TEXTURE_2D, gl[k], looks[i]));
+        looksOf.set(t, looks);
+      }
+      at += n;
     }
     for (const [id, t] of head.fbo) {
       gl.bindFramebuffer(gl.FRAMEBUFFER, own(GL.framebuffers, id, "createFramebuffer"));
@@ -472,6 +534,7 @@ script.textContent = "(" + function () {
     SWITCHES.forEach((k, i) => gl[head.on[i] ? "enable" : "disable"](gl[k]));
     gl.blendFuncSeparate(...head.mix);
     gl.blendEquationSeparate(...head.mixBy);
+    return sent;
   }
   function writeState(head, data, have) {
     if (Module.wasmMemory.buffer.byteLength < head.size) Module.wasmMemory.grow((head.size - Module.wasmMemory.buffer.byteLength) / PAGE);
@@ -505,34 +568,126 @@ script.textContent = "(" + function () {
       t.onerror = t.onabort = () => no(new Error(/quota/i.test(String(t.error)) ? "The phone is out of space." : "The phone's storage can't be used."));
     });
   };
+  // Others press them small and unpack them, several at once, while the game goes on.
+  const PARTS = 4, hands = [], jobs = new Map();
+  let jobNo = 0;
+  const HAND = "(" + function () {
+    self.onmessage = async ({ data: { id, buf, from, to, blob } }) => {
+      try {
+        if (blob) {
+          const way = blob.stream().pipeThrough(new DecompressionStream("gzip")).getReader(), out = new Uint8Array(buf);
+          for (let r; !(r = await way.read()).done; from += r.value.length) out.set(r.value, from);
+          self.postMessage({ id, error: from === to ? "" : "This state is damaged." });
+        } else {
+          const press = new CompressionStream("gzip"), all = new Response(press.readable).blob(), way = press.writable.getWriter();
+          for (; from < to; from += 1 << 20) await way.write(new Uint8Array(buf, from, Math.min(1 << 20, to - from)).slice());
+          await way.close();
+          self.postMessage({ id, blob: await all });
+        }
+      } catch (e) { self.postMessage({ id, error: String(e) }); }
+    };
+  } + ")();";
+  function hand(n, job) {
+    if (!hands[n]) {
+      hands[n] = new Worker(URL.createObjectURL(new Blob([HAND], { type: "text/javascript" })));
+      hands[n].onmessage = ({ data: m }) => { const [yes, no] = jobs.get(m.id); jobs.delete(m.id); m.error ? no(new Error(m.error)) : yes(m.blob); };
+    }
+    return new Promise((yes, no) => { jobs.set(++jobNo, [yes, no]); hands[n].postMessage({ id: jobNo, ...job }); });
+  }
+  /** Those at hand: slot: { state, at, used, kept (in the phone's storage too) }. The last ones used, and any not kept yet. */
+  const near = new Map(), NEAR = 2;
+  let fresh = null; // { of, state }: taken as the menu opened, for whichever slot gets chosen
+  let line = Promise.resolve(), keeping = Promise.resolve(), waiting = 0;
+  const inLine = f => line = line.then(f, f);
+  function hold(slot, x) {
+    near.set(slot, x);
+    x.used = realNow();
+    letGo();
+  }
+  function letGo() {
+    const old = [...near].filter(([, x]) => x.kept).sort((a, b) => b[1].used - a[1].used).slice(NEAR);
+    for (const [slot] of old) near.delete(slot);
+  }
+  async function keep(slot, x) {
+    if (near.get(slot) !== x) return; // another took its place meanwhile
+    const t0 = realNow(), { head, data } = x.state, cuts = Array.from({ length: PARTS + 1 }, (_, i) => Math.floor(data.length * i / PARTS));
+    try {
+      const packs = await Promise.all(cuts.slice(1).map((to, i) => hand(i, { buf: data.buffer, from: cuts[i], to })));
+      await inStates("readwrite", o => o.put({ head, packs, cuts, engine: engineId, at: x.at }, [questName, slot]));
+      console.log("questpad: state kept, " + (packs.reduce((n, b) => n + b.size, 0) / 1e6).toFixed(1) + " MB, " + (realNow() - t0 | 0) + " ms behind the game");
+      x.kept = true;
+      letGo();
+      tell({ t: "kept", slot });
+    } catch (e) {
+      console.warn("questpad: state not kept: " + e);
+      if (near.get(slot) === x) near.delete(slot);
+      tell({ t: "state", op: "save", slot, error: String(e.message || e) });
+      await sayStates().catch(() => {});
+    }
+  }
+  async function fetchState(slot) {
+    if (near.has(slot)) return near.get(slot);
+    const t0 = realNow(), st = await inStates("readonly", o => o.get([questName, slot]));
+    if (!st) throw new Error("There is nothing in this slot.");
+    if (st.engine !== engineId) throw new Error("The game engine was updated since, and old states don't fit it. Use the game's own save.");
+    const size = st.head.pages.length * PAGE + st.head.pics.tex.reduce((n, t) => n + t[1] * t[2] * 4, 0);
+    const data = new Uint8Array(new SharedArrayBuffer(size)), packs = st.packs || [st.pack], cuts = st.cuts || [0, size];
+    await Promise.all(packs.map((blob, i) => hand(i, { buf: data.buffer, from: cuts[i], to: cuts[i + 1], blob })));
+    const x = { state: { head: st.head, data }, at: st.at, kept: true };
+    hold(slot, x);
+    console.log("questpad: state " + slot + " at hand, " + (realNow() - t0 | 0) + " ms");
+    return x;
+  }
+  let listed = [];
   async function sayStates() {
     const all = [];
     for (let slot = 1; slot <= 5; slot++) {
-      const st = await inStates("readonly", o => o.get([questName, slot]));
+      const x = near.get(slot), st = x ? { at: x.at, engine: engineId } : await inStates("readonly", o => o.get([questName, slot]));
       if (st) all.push({ slot, at: st.at, fits: st.engine === engineId });
     }
-    tell({ t: "states", all });
+    tell({ t: "states", all: listed = all });
+  }
+  /** A menu has opened: do now what its tap would have to wait for. */
+  async function getReady(save) {
+    try {
+      if (save) {
+        if (waiting || fresh && fresh.of === pauses) return;
+        const state = await takeState();
+        if (paused) fresh = { of: pauses, state };
+      } else {
+        for (const { slot } of listed.filter(x => x.fits).sort((a, b) => b.at - a.at).slice(0, NEAR)) {
+          if (waiting) return;
+          await fetchState(slot);
+        }
+      }
+    } catch (e) { console.log("questpad: not ready ahead: " + e); }
   }
   async function stateOp(m) {
-    const key = [questName, m.slot];
-    try {
-      if (m.op === "save") {
-        const { head, data } = await takeState();
-        const pack = await new Response(new Blob([data]).stream().pipeThrough(new CompressionStream("gzip"))).blob();
-        await inStates("readwrite", o => o.put({ head, pack, engine: engineId, at: Date.now() }, key));
-        console.log("questpad: state kept, " + (pack.size / 1e6).toFixed(1) + " MB");
-      } else {
-        const st = await inStates("readonly", o => o.get(key));
-        if (!st) throw new Error("There is nothing in this slot.");
-        if (st.engine !== engineId) throw new Error("The game engine was updated since, and old states don't fit it. Use the game's own save.");
-        await putState({ head: st.head, data: new Uint8Array(await new Response(st.pack.stream().pipeThrough(new DecompressionStream("gzip"))).arrayBuffer()) });
+    if (m.op === "ready") return inLine(() => getReady(m.save));
+    const t0 = realNow();
+    waiting++;
+    return inLine(async () => {
+      waiting--;
+      try {
+        if (m.op === "save") {
+          const state = paused && fresh && fresh.of === pauses ? fresh.state : await takeState(), x = { state, at: Date.now(), kept: false };
+          hold(m.slot, x);
+          keeping = keeping.then(() => keep(m.slot, x));
+        } else {
+          const x = await fetchState(m.slot);
+          x.used = realNow();
+          fresh = null;
+          // With threads begun anew it is taken once more, on the spot: next time these can stay.
+          if (!await putState(x.state)) x.state = await takeState();
+        }
+        console.log("questpad: state " + m.op + " " + m.slot + " took " + (realNow() - t0 | 0) + " ms");
+        tell({ t: "state", op: m.op, slot: m.slot });
+      } catch (e) {
+        console.warn("questpad: state " + m.op + ": " + e);
+        tell({ t: "state", op: m.op, slot: m.slot, error: /^Error: start/.test(String(e)) ? "The engine started a little differently this time. Close the quest, open it again and try once more." : String(e.message || e) });
       }
-      tell({ t: "state", op: m.op, slot: m.slot });
-    } catch (e) {
-      console.warn("questpad: state " + m.op + ": " + e);
-      tell({ t: "state", op: m.op, slot: m.slot, error: /^Error: start/.test(String(e)) ? "The engine started a little differently this time. Close the quest, open it again and try once more." : String(e.message || e) });
-    }
-    await sayStates().catch(() => {});
+      await sayStates().catch(() => {});
+    });
   }
 
   // ---- for a recording: the game's sound as the game makes it, and the picture's place
@@ -648,7 +803,7 @@ script.textContent = "(" + function () {
     if (/\.qst(\?|$)/i.test(u) && r.ok) r.clone().arrayBuffer().then(b => sayWays(new Uint8Array(b))).catch(() => {});
     return r;
   };
-  if (window.__questpadTest) Object.assign(window, { questpadLab: { takeState, putState, pause: on => pause(on), stateOp, diagonals, listen: on => { listening = on; }, sounds: () => sounds } });
+  if (window.__questpadTest) Object.assign(window, { questpadLab: { known, sizes, own: f => { ownWork = true; try { return f(); } finally { ownWork = false; } }, near, takeState, putState, pause: on => pause(on), stateOp, diagonals, listen: on => { listening = on; }, sounds: () => sounds } });
 
   /** Sound may start only once the player has done something: the pad's buttons count. */
   let soundSaid = "";
