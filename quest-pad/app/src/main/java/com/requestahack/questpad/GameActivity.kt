@@ -529,6 +529,7 @@ class GameActivity : Activity(), OnScreenController.ControllerListener {
       Toast.makeText(this, "The game hasn't started yet.", Toast.LENGTH_SHORT).show()
       return
     }
+    send("t" to "state", "op" to "ready", "save" to save) // so that the tap finds its work done
     showRetroMenu({ menu ->
       stateMenu = menu
       MenuPage(if (save) "Save State" else "Load State") {

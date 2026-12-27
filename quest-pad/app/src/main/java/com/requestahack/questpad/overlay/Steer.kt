@@ -6,6 +6,7 @@ import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.atan2
 import kotlin.math.hypot
+import kotlin.math.roundToInt
 
 /** How readily a thumb turns into a direction. */
 data class SteerTune(
@@ -19,7 +20,25 @@ data class SteerTune(
   val delay: Int,
   /** The analog's only: how far the thumb travels for a full push, in percent of the radius. Turning back takes as much. */
   val travel: Int,
-)
+  /** Once going: how far back towards the middle he still goes on, in percent of the start distance. */
+  val stay: Int = 75,
+) {
+  /**
+   * How closely Link follows the thumb: 0 as set, 100 without any give. He then turns the moment the
+   * thumb does, stops as it comes back, and the analog turns around on a much shorter way. How far a
+   * push has to go to count at all is the sensitivity's, and stays.
+   */
+  fun tight(percent: Int): SteerTune {
+    val k = percent.coerceIn(0, 100) / 100f
+    fun to(from: Int, end: Int) = (from + (end - from) * k).roundToInt()
+    return copy(
+      keep = to(keep, minOf(keep, 5)), // some is left, or he would tremble on a corner
+      delay = to(delay, 0),
+      travel = to(travel, minOf(travel, start + 6)),
+      stay = to(stay, maxOf(stay, 95)),
+    )
+  }
+}
 
 /** The levels to pick from, HIGH as it was before they came. */
 enum class SteerLevel(val title: String, val pad: SteerTune, val stick: SteerTune) {
@@ -48,7 +67,7 @@ class Steer(var tune: SteerTune) {
   /** x, y: from the middle, in radii; down is positive. */
   fun step(x: Float, y: Float, fourWays: Boolean, now: Long): Int {
     // once going, it goes on till the thumb is well back in the middle: at the edge of it nothing stutters
-    if (hypot(x, y) * 100 < tune.start * (if (bits != 0) STAY else 1f)) {
+    if (hypot(x, y) * 100 < tune.start * (if (bits != 0) tune.stay / 100f else 1f)) {
       reset()
       return 0
     }
@@ -91,7 +110,7 @@ class Steer(var tune: SteerTune) {
   }
 
   companion object {
-    const val STAY = 0.75f
+    const val TIGHTNESS = 80
     private const val R = ControlPainter.DPAD_RIGHT
     private const val D = ControlPainter.DPAD_DOWN
     private const val L = ControlPainter.DPAD_LEFT
@@ -118,6 +137,14 @@ class SteerOptions(context: Context) {
     prefs.edit().putInt("${n}_start", t.start).putInt("${n}_keep", t.keep).putInt("${n}_diagonal", t.diagonal)
       .putInt("${n}_delay", t.delay).putInt("${n}_travel", t.travel).apply()
   }
+
+  /** In percent, for both controls. */
+  var tightness: Int
+    get() = prefs.getInt("tightness", Steer.TIGHTNESS)
+    set(v) = prefs.edit().putInt("tightness", v.coerceIn(0, 100)).apply()
+
+  /** As the pad is to steer by: what is set, and as tight as is set. */
+  fun used(stick: Boolean): SteerTune = tune(stick).tight(tightness)
 
   /** null: set by hand. */
   fun level(stick: Boolean): SteerLevel? = SteerLevel.entries.firstOrNull { (if (stick) it.stick else it.pad) == tune(stick) }

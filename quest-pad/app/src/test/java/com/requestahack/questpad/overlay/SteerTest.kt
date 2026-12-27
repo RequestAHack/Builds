@@ -15,6 +15,7 @@ class SteerTest {
     Math.toRadians(deg.toDouble()).let { step(far * cos(it).toFloat(), far * sin(it).toFloat(), four, now) }
 
   private val all = SteerLevel.entries.flatMap { listOf(it.pad, it.stick) }
+  private val tight = all.flatMap { listOf(it.tight(Steer.TIGHTNESS), it.tight(100)) }
 
   /** A fresh touch goes the way it is nearest to, all round, at every level; no side is favoured. */
   @Test fun fourAround() {
@@ -42,9 +43,27 @@ class SteerTest {
     assertEquals(0, s.at(0, true, 0.2f))
   }
 
+  /** Tightness: nothing of it at 0; more turns and stops sooner, but asks for no smaller a push. */
+  @Test fun tightness() {
+    for (t in all) {
+      assertEquals(t, t.tight(0))
+      var was = t
+      for (p in 10..100 step 10) {
+        val n = t.tight(p)
+        assertTrue("$n", n.start == t.start && n.diagonal == t.diagonal && n.keep <= was.keep && n.delay <= was.delay && n.travel <= was.travel && n.stay >= was.stay)
+        was = n
+      }
+      assertTrue("$was", was.delay == 0 && was.keep in 1..5 && (t.travel == 0 || was.travel >= t.start))
+    }
+    val s = Steer(SteerLevel.MEDIUM.stick.tight(100))
+    assertEquals(R, s.at(0, true))
+    assertEquals(D, s.at(90, true)) // at once
+    assertEquals(0, s.at(90, true, 0.3f)) // 0.3 is less than 0.95 of 0.32
+  }
+
   /** A thumb that trembles on a border doesn't make Link flicker. */
   @Test fun trembling() {
-    for (four in listOf(true, false)) for (t in all) {
+    for (four in listOf(true, false)) for (t in all + tight) {
       val s = Steer(t.copy(delay = 0))
       val border = if (four) 45 else 45 - t.diagonal / 2
       s.at(0, four)

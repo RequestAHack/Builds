@@ -26,7 +26,15 @@ import kotlin.math.sin
 /** The menu's Controller Sensitivity: the D-pad's and the analog's, each with a place to try it. */
 class SteerMenu(private val options: SteerOptions, private val pad: OnScreenController) {
   fun root(menu: RetroMenu) = MenuPage("Controller Sensitivity") {
-    listOf(false, true).map { stick ->
+    fun tighten(v: Int) {
+      options.tightness = v
+      pad.retune()
+      menu.refresh()
+    }
+    listOf(MenuRow("Control Tightness", "How closely Link follows your thumb. Tighter: he turns and stops at once. Looser: he keeps going a little.",
+      "${options.tightness}%", step = { tighten(options.tightness + it * 10) }) {
+      menu.choose("Control Tightness", (0..10).map { "${it * 10}%" + when (it) { 0 -> "  Loosest"; Steer.TIGHTNESS / 10 -> "  Usual"; 10 -> "  Tightest"; else -> "" } }, options.tightness / 10) { tighten(it * 10) }
+    }) + listOf(false, true).map { stick ->
       MenuRow(if (stick) "Analog" else "D-Pad", "Tap to set it and to try it out.", options.level(stick)?.title ?: "Custom") {
         menu.open(page(menu, stick))
       }
@@ -69,7 +77,7 @@ class SteerMenu(private val options: SteerOptions, private val pad: OnScreenCont
   /** The control as large as on the pad, what counts as the middle, and the way it goes. */
   @SuppressLint("ViewConstructor", "ClickableViewAccessibility")
   private inner class TryView(context: Context, private val stick: Boolean) : View(context) {
-    private val steer = Steer(options.tune(stick))
+    private val steer = Steer(options.used(stick))
     private val p = Paint(Paint.ANTI_ALIAS_FLAG)
     private val box = RectF()
     private val d = resources.displayMetrics.density

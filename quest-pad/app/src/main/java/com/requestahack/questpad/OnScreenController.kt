@@ -529,6 +529,8 @@ class OnScreenController @JvmOverloads constructor(
         if (passTouches) return false
       }
       val before = shown()
+      // each move at once, not gathered up till the next picture
+      if (event.actionMasked == MotionEvent.ACTION_DOWN) requestUnbufferedDispatch(event)
       playTouch(event)
       if (shown() != before) {
         redrawWanted()
@@ -840,8 +842,8 @@ class OnScreenController @JvmOverloads constructor(
 
   /* The D-pad's and the left stick's arrows, as the player set their sensitivity. */
   private val steerOptions = SteerOptions(context)
-  private val dpadSteer = Steer(steerOptions.tune(false))
-  private val stickSteer = Steer(steerOptions.tune(true))
+  private val dpadSteer = Steer(steerOptions.used(false))
+  private val stickSteer = Steer(steerOptions.used(true))
   private var dpadAt = PointF()
   private val turnDpad = Runnable { steerDpad() }
   private val turnStick = Runnable { steerStick() }
@@ -850,8 +852,8 @@ class OnScreenController @JvmOverloads constructor(
   /** The settings have changed. */
   fun retune() {
     resetAllInputs()
-    dpadSteer.tune = steerOptions.tune(false)
-    stickSteer.tune = steerOptions.tune(true)
+    dpadSteer.tune = steerOptions.used(false)
+    stickSteer.tune = steerOptions.used(true)
   }
 
   /** The analog stands where the D-pad does, or in a layout without that button is the only one. */
