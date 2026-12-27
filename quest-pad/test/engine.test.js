@@ -1,4 +1,4 @@
-const assert = require("assert"), { handle, runCheats } = require("../app/src/main/assets/ext/engine.js");
+const assert = require("assert"), { handle, runCheats, pointersIn, findWays } = require("../app/src/main/assets/ext/engine.js");
 const memory = new WebAssembly.Memory({ initial: 512, maximum: 1024, shared: true }); // 32 MB
 const dv = () => new DataView(memory.buffer);
 handle({ op: "memory", memory });
@@ -41,3 +41,22 @@ handle({ op: "poke", at: T, bytes: [1, 2] }); assert.equal(g(T), 0x0201);
 // memory that grew is searched too
 memory.grow(16); r = handle({ op: "start", item: 5, be: false }); assert.equal(r.size, memory.buffer.byteLength);
 console.log("engine: all passed");
+
+// The pointer search: a value that moved, behind one pointer and behind two, among chance pointers.
+{
+  const make = (block, inner) => {
+    const buf = new ArrayBuffer(1 << 22), u = new Uint32Array(buf);
+    let x = block; for (let i = 300000; i < 340000; i++) { x = Math.imul(x, 1103515245) + 12345 >>> 0; u[i] = (x >>> 10) & ~3; } // noise in the heap
+    u[5000 / 4] = block; u[6000 / 4] = block + 64; u[(block + 64 + 32) / 4] = inner; u[7000 / 4] = 77777;
+    return buf;
+  };
+  const A = [1500000, 2500000], B = [1700000, 2300000];
+  const a = pointersIn(make(...A)), b = pointersIn(make(...B));
+  for (let i = 1; i < a.to.length; i++) assert(a.to[i - 1] < a.to[i] || a.to[i - 1] === a.to[i] && a.at[i - 1] < a.at[i]);
+  const one = findWays(a, b, A[0] + 522, B[0] + 522, 1 << 20, 0x1000, 3);
+  assert(one.some(w => w.base === 5000 && w.fixed && w.off.join() === "522"));
+  const two = findWays(a, b, A[1] + 6, B[1] + 6, 1 << 20, 0x1000, 3);
+  assert(two.some(w => w.base === 6000 && w.fixed && w.off.join() === "32,6"));
+  assert(two.some(w => w.base === 5000 && w.off.join() === "96,6"));
+  assert.strictEqual(findWays(a, b, A[1] + 6, B[1] + 6, 1 << 20, 0x1000, 1).length, 0);
+}

@@ -48,6 +48,8 @@ object CheatCore {
     size = 0
     state = LongArray(4)
     page = IntArray(0)
+    ways = IntArray(0)
+    pointerRemembered = -1
   }
 
   /** UI thread. */
@@ -67,6 +69,8 @@ object CheatCore {
   private fun keep(m: JSONObject) {
     error = m.optString("error").ifEmpty { null }
     m.optJSONArray("search")?.let { a -> state = LongArray(4) { a.optLong(it) } }
+    if (m.has("kept")) pointerRemembered = m.optLong("kept", -1)
+    m.optJSONArray("ways")?.let { a -> ways = IntArray(a.length()) { a.optLong(it).toInt() } }
     m.optJSONArray("page")?.let { a -> page = IntArray(a.length()) { a.optLong(it).toInt() } }
     if (m.optLong("size") > 0) size = m.optLong("size")
     Log.i("QuestPad", "cheats: memory $size search ${state.toList()} first ${page.take(5)} ${error.orEmpty()}")
@@ -156,6 +160,26 @@ object CheatCore {
     for (w in words) a.put(w)
     ask(op("cheats").put("words", a)) {}
   }
+
+  @Volatile private var ways = IntArray(0)
+
+  /** The pointer search's first moment: where the value was then, or -1. It outlasts the game. */
+  @Volatile var pointerRemembered = -1L
+    private set
+
+  /** Keeps this moment for the value at address. */
+  fun pointerRemember(address: Int): Boolean = wait(op("ptrkeep").put("at", address.toLong() and 0xFFFFFFFFL))
+
+  /** The ways that led there then and lead to address now: how many, -1 when it can't look. */
+  fun pointerFind(address: Int, maxOffset: Int, levels: Int): Int =
+    if (wait(op("ptrfind").put("at", address.toLong() and 0xFFFFFFFFL).put("offset", maxOffset).put("levels", levels))) ways.size / 8 else -1
+
+  /** Only the ways that lead to address now stay: how many. */
+  fun pointerCheck(address: Int): Int =
+    if (wait(op("ptrcheck").put("at", address.toLong() and 0xFFFFFFFFL))) ways.size / 8 else -1
+
+  /** {base, 1 if the engine's own fixed memory, how many offsets, five offsets} each. */
+  fun pointerWays(): IntArray = ways
 
   /** Where a base and its offsets lead now, or -1 (also while it isn't known yet). */
   fun pointerResolve(base: Int, offsets: IntArray): Long {

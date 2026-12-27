@@ -28,6 +28,11 @@ class CheatMenu(
   private var minus = 0
   private var typedFor = ItemSize.BIT8
 
+  /* the pointer search's: the value as it was chosen, and how far to look */
+  private var pointerAt: Cheat? = null
+  private var pointerOffset = 0x1000
+  private var pointerLevels = 3
+
   /** Its first screen, in the menu m. */
   fun root(m: RetroMenu): MenuPage {
     menu = m
@@ -48,6 +53,7 @@ class CheatMenu(
   private fun cheatsPage() = MenuPage("Cheats") {
     val rows = mutableListOf(
       MenuRow("Start or Continue Cheat Search", "Scan memory to create new cheats.") { menu.open(search) },
+      MenuRow("Pointer Search", "For a value that moves: find what always leads to it.") { menu.open(pointers) },
       MenuRow("Memory Editor", "View and change the game's memory.") { menu.open(memory(0x00000400, ItemSize.BIT8)) },
       MenuRow("Load Cheat File (Replace)", "Load a cheat file and replace existing cheats.") { load(true) },
       MenuRow("Load Cheat File (Append)", "Load a cheat file and append to existing cheats.") { load(false) },
@@ -214,6 +220,7 @@ class CheatMenu(
             add(cheats.size, match(now, be != 0L, address, mask, cur))
             menu.say("Cheat #${cheats.lastIndex} added.")
           },
+          "Pointer Search" to { pointerSearch(match(now, be != 0L, address, mask, cur)) },
           "Browse Address: %08X".format(address) to { menu.open(memory(address, now)) },
           "Delete Match #$i" to {
             CheatCore.searchDelete(number)
@@ -352,6 +359,9 @@ class CheatMenu(
       if (real == null) {
         rows += MenuRow("The pointer leads nowhere now", "The game hasn't loaded what it leads to. The cheat waits until it does.")
       } else {
+        if (c.offsets.isEmpty()) {
+          rows += MenuRow("Pointer Search", "If this cheat stops working when you open the quest again.") { pointerSearch(c.copy()) }
+        }
         rows += MenuRow("Browse Address: %08X".format(real)) { menu.open(memory(real, c.size)) }
       }
       if (c.size.bits < 8) {
@@ -397,6 +407,133 @@ class CheatMenu(
     menu.say("Cheat #$at added.")
   }
 
+  // -------------------------------------------------------------- pointers
+
+  /** For the value c is at, found by the search or a cheat. */
+  private fun pointerSearch(c: Cheat) {
+    pointerAt = c
+    menu.open(pointers)
+  }
+
+  private val pointers = MenuPage("Pointer Search") {
+    val c = pointerAt
+    val kept = CheatCore.pointerRemembered
+    val rows = mutableListOf(
+      MenuRow(
+        "Memory Address", "Where the value is right now. Find it with the cheat search.",
+        c?.let { "%08X".format(it.address) } ?: "Not set",
+      ) {
+        menu.askAddress(c?.address ?: 0) {
+          pointerAt = (c ?: Cheat(size = ItemSize.BIT32)).copy(address = it)
+          menu.refresh()
+        }
+      },
+      MenuRow(
+        "Step 1: Remember This Moment", "While the address is right, before the value moves. It is kept when you close the quest.",
+        if (kept >= 0) "Remembered: %08X".format(kept) else "",
+      ) { remember(kept >= 0) },
+      MenuRow(
+        "Step 2: Find Pointers", "After it has moved (closing the quest and opening it again does that) and you have searched for the new address.",
+      ) { findPointers(kept) },
+      MenuRow("Largest Offset", "How far past a pointer the value can be.", "+%X".format(pointerOffset), step = {
+        pointerOffset = OFFSETS[(OFFSETS.indexOf(pointerOffset) + it).coerceIn(OFFSETS.indices)]
+        menu.refresh()
+      }),
+      MenuRow("Most Pointers in a Row", "More finds more, and takes longer.", "$pointerLevels", step = {
+        pointerLevels = (pointerLevels + it).coerceIn(1, Cheat.MAX_OFFSETS)
+        menu.refresh()
+      }),
+    )
+    val ways = CheatCore.pointerWays().toList().chunked(8)
+    if (ways.isEmpty()) return@MenuPage rows
+
+    rows += MenuRow(
+      "Check Again", "After it has moved once more: only the pointers that lead to the address above stay.",
+      "${ways.size} found",
+    ) { checkPointers() }
+    val size = c?.size ?: ItemSize.BIT32
+    ways.take(SHOWN).forEachIndexed { i, w ->
+      val base = w[0]
+      val offsets = w.subList(3, 3 + w[2])
+      val to = CheatCore.pointerResolve(base, offsets.toIntArray())
+      val value = if (to < 0) null else size.ofBytes(CheatCore.peek(to.toInt(), size.bytes).toList(), c?.bigEndian == true)
+      rows += MenuRow(
+        "Pointer #$i: ${Cheat.way(base, offsets)}",
+        if (w[1] != 0) null else "Starts outside the engine's fixed memory: less certain.",
+        if (value == null || size.bits < 8) "" else size.show(value),
+      ) {
+        val made = (c ?: Cheat(size = size)).copy(enabled = false, address = base, offsets = offsets, value = value ?: 0)
+        menu.pick(Cheat.way(base, offsets), listOf(
+          "Create Pointer Cheat" to {
+            add(cheats.size, made)
+            menu.say("Cheat #${cheats.lastIndex} added.")
+          },
+          "Create and Open It" to {
+            add(cheats.size, made)
+            if (cheats.lastOrNull() === made) menu.open(details(made))
+          },
+        ))
+      }
+    }
+    if (ways.size > SHOWN) rows += MenuRow("The first $SHOWN of ${ways.size} are shown.")
+    rows
+  }
+
+  private fun remember(again: Boolean) {
+    val c = pointerAt
+    if (c == null) {
+      menu.say("Set the address first.")
+      return
+    }
+    if (CheatCore.peek(c.address, 1)[0] < 0) {
+      menu.say(
+        if (c.address in 0..0xFFFF) "%X looks like a value, not an address. Find it with the cheat search, then tap the match.".format(c.address)
+        else "There is no memory at %08X. Search for the value again.".format(c.address)
+      )
+      return
+    }
+    val go = {
+      menu.work("Remembering the game's memory…", {
+        CheatCore.pointerRemember(c.address)
+      }) { ok ->
+        menu.say(if (ok) "Remembered. Now close the quest and open it again, so that the value moves." else CheatCore.error ?: "It couldn't be kept: the phone may be out of space.")
+        menu.refresh()
+      }
+    }
+    if (again) menu.confirm("Replace the moment remembered before?") { go() } else go()
+  }
+
+  private fun findPointers(kept: Long) {
+    val c = pointerAt
+    when {
+      c == null -> menu.say("Set the address first.")
+      kept < 0 -> menu.say("Do step 1 first, while the old address still works.")
+      kept.toInt() == c.address -> menu.say("The address hasn't changed. Close the quest and open it again, then search for the value again.")
+      else -> menu.work("Looking for pointers…\nThis can take up to a minute.", {
+        CheatCore.pointerFind(c.address, pointerOffset, pointerLevels)
+      }) { n ->
+        menu.say(
+          when {
+            n > 0 -> "$n pointers found."
+            n == 0 -> "None found. Try a larger offset, or more pointers in a row."
+            else -> CheatCore.error ?: "It couldn't look: do step 1 again."
+          }
+        )
+        menu.refresh()
+      }
+    }
+  }
+
+  private fun checkPointers() {
+    val c = pointerAt ?: return
+    menu.confirm("Keep only the pointers that lead to %08X now?".format(c.address)) {
+      menu.work("Checking…", { CheatCore.pointerCheck(c.address) }) { n ->
+        menu.say(if (n < 0) CheatCore.error ?: "It didn't work." else "$n left.")
+        menu.refresh()
+      }
+    }
+  }
+
   // ---------------------------------------------------------------- memory
 
   private fun memory(address: Int, size: ItemSize) = MemoryPage(address, size) { at, s, v ->
@@ -408,5 +545,6 @@ class CheatMenu(
     const val SHOWN = 100
     const val ADD_MAX = 100
     const val FILE_MAX = 4 shl 20
+    val OFFSETS = listOf(0x100, 0x400, 0x1000, 0x4000, 0x10000)
   }
 }

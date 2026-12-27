@@ -920,7 +920,8 @@ script.textContent = "(" + function () {
       document.dispatchEvent(new KeyboardEvent(m.down ? "keydown" : "keyup",
         { bubbles: true, cancelable: true, code: m.code, key, keyCode, which: keyCode }));
     } else if (m.t === "cheat") {
-      if (worker) worker.postMessage(m);
+      // Below the stack is what stays in its place on every start: the engine's own variables.
+      if (worker) worker.postMessage({ ...m, quest: questName + "|" + engineId, fixed: stackSave() - (1 << 20) });
       else tell({ t: "cheat", id: m.id, error: "The game hasn't started yet." });
     } else if (m.t === "state") {
       stateOp(m);
