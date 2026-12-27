@@ -144,7 +144,118 @@ function searchDelete(u) {
   s.count--;
 }
 
+// ---------------------------------------------------------- pointer search
+// hakuX Cheats' native/core/ptrscan.c for this engine's memory: what leads to a value at two moments,
+// between which it has moved. The first moment and what was found outlast the game: values mostly move
+// when a quest is opened again.
+const PAIRS_MAX = 400000, ALIKE_MAX = 256, WAYS_MAX = 200, LEVELS_MAX = 5;
+let kept = -1, ways = [], quest = null; // where the value was; { base, fixed, off }; whose they are
+
+/** Every pointer in memory, by where it points: { to, at }, both sorted by to, then at. */
+function pointersIn(buffer) {
+  const b = new Uint32Array(buffer, 0, buffer.byteLength >> 2), size = buffer.byteLength;
+  let n = 0;
+  const is = v => v >= 1024 && v < size && (v & 3) === 0;
+  for (let i = 256; i < b.length; i++) if (is(b[i])) n++;
+  let to = new Uint32Array(n), at = new Uint32Array(n), k = 0;
+  for (let i = 256; i < b.length && k < n; i++) { const v = b[i]; if (is(v)) { to[k] = v; at[k++] = i * 4; } } // the game may go on meanwhile
+  n = k;
+  for (let shift = 2; shift < 32; shift += 10) {
+    const count = new Uint32Array(1025), to2 = new Uint32Array(n), at2 = new Uint32Array(n);
+    for (let i = 0; i < n; i++) count[(to[i] >>> shift & 1023) + 1]++;
+    for (let i = 0; i < 1024; i++) count[i + 1] += count[i];
+    for (let i = 0; i < n; i++) { const j = count[to[i] >>> shift & 1023]++; to2[j] = to[i]; at2[j] = at[i]; }
+    to = to2; at = at2;
+  }
+  return { to, at };
+}
+
+/** The first pointer to v or further. */
+function firstTo(to, v) {
+  let lo = 0, hi = to.length;
+  while (lo < hi) { const mid = (lo + hi) >>> 1; if (to[mid] < v) lo = mid + 1; else hi = mid; }
+  return lo;
+}
+
+/** a, b: the pointers at each moment; ta, tb: where the value was. Below fixed, a place is always the same thing's. */
+function findWays(a, b, ta0, tb0, fixed, maxOff, levels) {
+  const pa = new Uint32Array(PAIRS_MAX), pb = new Uint32Array(PAIRS_MAX), poff = new Uint32Array(PAIRS_MAX), up = new Int32Array(PAIRS_MAX);
+  const seen = new Set(), sure = [], loose = [];
+  const path = (i, at, off, f) => { const o = [off]; for (; up[i] >= 0; i = up[i]) o.push(poff[i]); return { base: at, fixed: f, off: o }; };
+  let n = 1, from = 0;
+  pa[0] = ta0; pb[0] = tb0; up[0] = -1;
+  levels = Math.min(levels, LEVELS_MAX);
+  for (let level = 0; level < levels && sure.length < WAYS_MAX; level++) {
+    const end = n, last = level + 1 === levels;
+    for (let i = from; i < end && sure.length < WAYS_MAX; i++) {
+      const ta = pa[i], tb = pb[i], low = Math.max(0, ta - maxOff);
+      // the nearest before the place first: the likeliest start of its block
+      for (let e = firstTo(a.to, ta + 1); e > 0 && a.to[e - 1] >= low;) {
+        const v = a.to[e - 1], off = ta - v;
+        let s = e;
+        while (s > 0 && a.to[s - 1] === v) s--;
+        const stop = e;
+        e = s;
+        if (tb < off || stop - s > ALIKE_MAX) continue;
+        const bs = firstTo(b.to, tb - off);
+        let be = bs;
+        while (be < b.to.length && b.to[be] === tb - off && be - bs <= ALIKE_MAX) be++;
+        if (be - bs > ALIKE_MAX) continue;
+        for (let x = s; x < stop; x++) {
+          const at = a.at[x], f = at < fixed;
+          for (let y = bs; y < be; y++) {
+            const same = b.at[y] === at;
+            if (!same && (f || last)) continue; // a fixed place is only its own like; the last level's others lead nowhere
+            const key = (at >>> 2) * 0x4000000 + (b.at[y] >>> 2), room = n < PAIRS_MAX;
+            if (room ? seen.has(key) : !same) continue;
+            if (room) seen.add(key);
+            if (f) { if (sure.length < WAYS_MAX) sure.push(path(i, at, off, true)); }
+            else if (same && loose.length < WAYS_MAX) loose.push(path(i, at, off, false));
+            if (room && !f && !last) { pa[n] = at; pb[n] = b.at[y]; poff[n] = off; up[n++] = i; }
+          }
+        }
+      }
+    }
+    from = end;
+  }
+  return sure.concat(loose).slice(0, WAYS_MAX);
+}
+
+function inStore(name, mode, f) {
+  return new Promise((yes, no) => {
+    const q = indexedDB.open("questpad-pointers", 1);
+    q.onupgradeneeded = () => { q.result.createObjectStore("moments"); q.result.createObjectStore("found"); };
+    q.onerror = () => no(q.error);
+    q.onsuccess = () => {
+      const t = q.result.transaction(name, mode), r = f(t.objectStore(name));
+      t.oncomplete = () => { q.result.close(); yes(r.result); };
+      t.onerror = t.onabort = () => { q.result.close(); no(t.error); };
+    };
+  });
+}
+const keepFound = () => inStore("found", "readwrite", o => o.put({ kept, ways }, quest));
+
+async function pointerOp(m) {
+  if (m.op === "ptrkeep") {
+    const p = pointersIn(memory.buffer);
+    await inStore("moments", "readwrite", o => o.put({ ...p, address: m.at }, quest));
+    kept = m.at;
+    ways = [];
+  } else if (m.op === "ptrfind") {
+    const then = await inStore("moments", "readonly", o => o.get(quest));
+    if (!then) throw new Error("Do step 1 again.");
+    ways = findWays(then, pointersIn(memory.buffer), then.address, m.at, m.fixed || 0, m.offset, m.levels);
+  } else {
+    const b = new Uint8Array(memory.buffer);
+    ways = ways.filter(w => follow(b, { at: w.base, offsets: w.off }) === m.at);
+  }
+  await keepFound();
+  return state();
+}
+
 const state = () => ({
+  kept,
+  ways: ways.flatMap(w => [w.base, w.fixed ? 1 : 0, w.off.length, ...Array.from({ length: LEVELS_MAX }, (_, i) => w.off[i] || 0)]),
   size: memory ? memory.buffer.byteLength : 0,
   search: s ? [1, s.item, s.be ? 1 : 0, s.count] : [0, 0, 0, 0],
   page: searchPage(100),
@@ -260,16 +371,29 @@ function handle(m) {
 }
 
 if (typeof self !== "undefined" && typeof module === "undefined") {
-  self.onmessage = e => {
+  let line = Promise.resolve(); // one after the other
+  self.onmessage = e => { line = line.then(() => answer(e)); };
+  const answer = async e => {
     let r;
     try {
-      r = handle(e.data);
+      const m = e.data;
+      if (m.quest && m.quest !== quest) {
+        quest = m.quest;
+        const f = await inStore("found", "readonly", o => o.get(quest)).catch(() => null);
+        kept = f ? f.kept : -1;
+        ways = f ? f.ways : [];
+      }
+      r = memory && /^ptr/.test(m.op) ? await pointerOp(m) : handle(m);
     } catch (x) {
+      if (/^ptr/.test(e.data.op)) {
+        self.postMessage({ id: e.data.id, ...state(), error: x instanceof RangeError ? "Not enough free memory for this." : String(x.message || x) });
+        return;
+      }
       s = null;
       r = { error: x instanceof RangeError ? "Not enough free memory for a search." : String(x), size: 0, search: [0, 0, 0, 0], page: [] };
     }
     self.postMessage({ id: e.data.id, ...r });
   };
 } else if (typeof module !== "undefined") {
-  module.exports = { handle, runCheats };
+  module.exports = { handle, runCheats, pointersIn, findWays };
 }
