@@ -33,6 +33,10 @@ start; shot begin
 adb logcat -d -s QuestPad:I | grep 'ways ' | tail -2
 latest() { f=$(adb shell ls -t '"/sdcard/Movies/Quest Pad"' | head -1 | tr -d '\r'); adb pull "/sdcard/Movies/Quest Pad/$f" "$1" >/dev/null; echo "PULLED $f as $1"; }
 menu() { pad MENU 100; sleep 2; find_tap "$1"; sleep 2; }
+newgame() { # once and twice are not enough; a controller's keys do it too (newgame keys)
+  find_tap '(?<=text=")SELECT'; adb shell input tap $xy; sleep 1; echo "CHECK the arrow must not be there yet:"; find_tap "New game  "; sleep 3; shot no-arrow
+  if [ -n "$1" ]; then for k in 109 109 109; do adb shell input keyevent $k; done; sleep 1; shot arrow-keys; adb shell input keyevent 22
+  else find_tap '(?<=text=")SELECT'; adb shell "input tap $xy; input tap $xy"; sleep 1; shot arrow; find_tap "New game  "; fi; }
 states() { adb logcat -d -s QuestPad:I | grep ' state' | tail -${1:-2} | sed 's/^/CHECK /'; }
 again() { adb shell am force-stop $PKG; sleep 2; [ -z "$1" ] || adb install -r "$1"; adb shell am start -W -n $PKG/.MainActivity; sleep 4; find_tap "Islands of Zelda"; sleep 2; find_tap "Continue|Choose from"; sleep ${2:-40}; }
 APK=$1
@@ -42,9 +46,9 @@ pad RECORD 80; sleep 2; walk -34 0 900; walk 34 0 900; sleep 4; pad RECORD 80; s
 for q in 1 2 3; do menu "Load State"; find_tap "Slot 2"; sleep 5; states 1; walk -34 0 900; sleep 1; shot again-$q; menu "Load State"; find_tap "Slot 1"; sleep 5; states 1; walk 34 0 900; sleep 1; shot once-more-$q; done
 again "$APK"; menu "Load State"; find_tap "Slot 2"; sleep 5; states; shot after-update; walk 0 34 700; sleep 1; shot walks-2; menu "Load State"; find_tap "Slot 1"; sleep 5; states; shot loaded-1
 sv() { adb logcat -d -s QuestPad:I | grep 'saves of this' | tail -1 | sed 's/^/CHECK /'; }
-sv; adb shell am force-stop $PKG; adb shell am start -W -n $PKG/.MainActivity; sleep 4; find_tap "Islands of Zelda"; sleep 2; shot ask; find_tap "New game"; sleep 40; shot name-page; start; sv; shot second-game
+sv; adb shell am force-stop $PKG; adb shell am start -W -n $PKG/.MainActivity; sleep 4; find_tap "Islands of Zelda"; sleep 2; shot ask; newgame; sleep 40; shot name-page; start; sv; shot second-game
 adb shell am force-stop $PKG; adb shell am start -W -n $PKG/.MainActivity; sleep 4; find_tap "Islands of Zelda"; sleep 2; shot ask-2; find_tap "Choose from"; sleep 45; shot press; adb logcat -d | grep -E "questpad:|QuestPad|Gecko.*(rror|OOM|kill)|lowmemory|am_kill|ANR" | grep -v "key " | tail -30 | cut -c1-220; pad START; sleep 3; shot choose; sv
-menu "Saved Games"; shot saves-menu; find_tap "New game"; sleep 2; find_tap "(?:NEW GAME|New Game)(?=\")"; sleep 45; shot third; start; sv; shot third-game
+menu "Saved Games"; shot saves-menu; newgame keys; sleep 2; find_tap "(?:NEW GAME|New Game)(?=\")"; sleep 45; shot third; start; sv; shot third-game
 menu "Saved Games"; find_tap "Choose a saved"; sleep 2; find_tap "(?:CHOOSE|Choose)(?=\")"; sleep 45; pad START; sleep 3; shot list-of-three; pad START; sleep 10; shot third-chosen
 adb shell am force-stop $PKG; adb shell svc wifi disable; adb shell svc data disable; sleep 3; again "" 45; shot offline; menu "Load State"; find_tap "Slot 2"; sleep 5; states; shot offline-loaded; walk 0 -34 700; shot offline-walks
 echo LOGS; adb logcat -d | grep -E " (QuestPad|Isolated Web Content|AndroidRuntime) *:" | grep -vE "key |expires|START|boot image|leaving|main entry|Shutting" | cut -c1-230 | tail -70

@@ -96,8 +96,8 @@ public final class MainActivity extends Activity {
             play(f, null);
             return;
         }
-        String[] ways = {saves == 1 ? "Continue your saved game" : "Choose from your " + saves + " saved games", "New game"};
-        new AlertDialog.Builder(this).setTitle(Quests.title(f)).setItems(ways, (d, i) -> play(f, null, i == 1)).show();
+        SavedGameDialog.show(this, Quests.title(f), saves == 1 ? "Continue your saved game" : "Choose from your " + saves + " saved games",
+                () -> play(f, null, false), () -> play(f, null, true));
     }
 
     private void play(File quest, String online) {

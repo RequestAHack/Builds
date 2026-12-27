@@ -519,9 +519,8 @@ class GameActivity : Activity(), OnScreenController.ControllerListener {
         send("t" to "begin", "how" to how)
       }.setNegativeButton("Cancel", null).show()
     val title = if (saveCount == 1) "1 saved game" else "$saveCount saved games"
-    AlertDialog.Builder(this).setTitle("$title of this quest").setItems(
-      arrayOf("Choose a saved game (three to a page: press right for more)", "New game (the others stay)"),
-    ) { _, w -> go(if (w == 1) "new" else "list") }.setOnDismissListener { closed() }.show()
+    SavedGameDialog.show(this, "$title of this quest", "Choose a saved game (three to a page: press right for more)", { go("list") }, { go("new") })
+      .setOnDismissListener { closed() }
   }
 
   private fun showStates(save: Boolean) {
