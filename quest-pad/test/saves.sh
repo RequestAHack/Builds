@@ -42,7 +42,7 @@ again() { adb shell am force-stop $PKG; sleep 2; [ -z "$1" ] || adb install -r "
 APK=$1
 walk -34 0 600; sleep 1; menu "Save State"; shot empty; find_tap "Slot 1"; sleep 5; states; shot saved; walk 34 0 1500; sleep 1; menu "Save State"; find_tap "Slot 2"; sleep 5; shot saved-2
 sv() { adb logcat -d -s QuestPad:I | grep 'saves of this' | tail -1 | sed 's/^/CHECK /'; }
-adb shell am force-stop $PKG; adb shell am start -W -n $PKG/.MainActivity; sleep 4; find_tap "Islands of Zelda"; sleep 2; find_tap "Continue"; sleep 30; sv; adb shell am force-stop $PKG; adb shell am start -W -n $PKG/.MainActivity; sleep 4; find_tap "Islands of Zelda"; sleep 2; shot ask; newgame; sleep 40; shot name-page; start; sv; shot second-game
+adb shell am force-stop $PKG; adb shell am start -W -n $PKG/.MainActivity; sleep 4; find_tap "Islands of Zelda"; sleep 2; find_tap "Continue"; sleep 30; sv; adb shell am force-stop $PKG; adb shell am start -W -n $PKG/.MainActivity; sleep 4; find_tap "Islands of Zelda"; sleep 2; shot ask; newgame; sleep 1; shot sure; find_tap "(?:CANCEL|Cancel)(?=\")"; sleep 2; shot cancelled; newgame; sleep 1; find_tap "(?:NEW GAME|New Game)(?=\")"; sleep 40; shot name-page; start; sv; shot second-game
 adb shell am force-stop $PKG; adb shell am start -W -n $PKG/.MainActivity; sleep 4; find_tap "Islands of Zelda"; sleep 2; shot ask-2; find_tap "Choose from"; sleep 45; shot press; adb logcat -d | grep -E "questpad:|QuestPad|Gecko.*(rror|OOM|kill)|lowmemory|am_kill|ANR" | grep -v "key " | tail -30 | cut -c1-220; pad START; sleep 3; shot choose; sv
 pad START; sleep 8; shot chosen
 menu "Saved Games"; shot saves-menu; newgame keys; sleep 2; find_tap "(?:NEW GAME|New Game)(?=\")"; sleep 40; shot third; start; sv; shot third-game

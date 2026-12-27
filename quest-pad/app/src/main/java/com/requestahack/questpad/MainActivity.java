@@ -97,7 +97,11 @@ public final class MainActivity extends Activity {
             return;
         }
         SavedGameDialog.show(this, Quests.title(f), saves == 1 ? "Continue your saved game" : "Choose from your " + saves + " saved games",
-                () -> play(f, null, false), () -> play(f, null, true));
+                () -> play(f, null, false),
+                () -> new AlertDialog.Builder(this).setTitle("Start a new game?")
+                        .setMessage(saves == 1 ? "Your saved game stays, and the new one is kept beside it." : "Your " + saves + " saved games stay, and the new one is kept beside them.")
+                        .setPositiveButton("New Game", (d, w) -> play(f, null, true))
+                        .setNegativeButton("Cancel", (d, w) -> open(f)).show());
     }
 
     private void play(File quest, String online) {
