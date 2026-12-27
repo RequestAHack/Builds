@@ -16,7 +16,11 @@ const words = []; for (let i = 0; i < +k.cheats; i++) { const n = x => +(k[`chea
     await g.key("ArrowRight", 700); await g.p.waitForTimeout(1500); await g.shot("walk"); console.log("LAB before", await now());
     const set = o => g.p.evaluate(o => { const w = new Uint16Array(wasmMemory.buffer), c = (new Uint32Array(wasmMemory.buffer)[2760548 / 4] + 518) / 2; const was = [...w.slice(c, c + 8)].join(" "); for (const k in o) w[c + +k] = o[k]; return was; }, o);
     for (let i = 0; i < 24; i++) { await g.key("ArrowUp", 900); await g.p.waitForTimeout(900); }
-    console.log("LAB counters", await set({})); await g.shot("as-is"); await set({ 2: 21, 6: 26, 3: 23, 5: 5 }); await g.p.waitForTimeout(1500); await g.shot("set"); console.log("LAB counters", await set({})); await g.key("Enter"); await g.p.waitForTimeout(2500); await g.shot("subscreen");
+    const off = async () => { await g.say({ t: "cheat", id: 5, op: "cheats", words: [] }); };
+    console.log("LAB with the code", await set({})); await g.shot("with"); await off(); await set({ 6: 26, 2: 21 });
+    for (let i = 0; i < 12; i++) { await g.key("KeyZ", 120); await g.p.waitForTimeout(900); }
+    const thrown = async w => { for (let i = 0; i < 4; i++) { await g.key("KeyX", 150); await g.p.waitForTimeout(1500); } console.log("LAB after four bombs,", w, await set({})); await g.shot(w.replace(/ /g, "-")); };
+    await thrown("no code"); await g.say({ t: "cheat", id: 6, op: "cheats", words }); await g.p.waitForTimeout(400); await thrown("code on"); await off(); await thrown("code off again");
   }
   await g.b.close();
 })().catch(e => { console.log("LAB failed", e); process.exit(1); });
