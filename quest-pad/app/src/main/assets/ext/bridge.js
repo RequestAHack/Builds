@@ -906,8 +906,43 @@ script.textContent = "(" + function () {
     KeyZ: ["z", 90], KeyX: ["x", 88], KeyQ: ["q", 81], KeyW: ["w", 87], KeyA: ["a", 65], KeyS: ["s", 83],
     KeyD: ["d", 68], KeyC: ["c", 67], Enter: ["Enter", 13], Space: [" ", 32], Escape: ["Escape", 27],
     Backquote: ["`", 192], ArrowLeft: ["ArrowLeft", 37], ArrowUp: ["ArrowUp", 38],
-    ArrowRight: ["ArrowRight", 39], ArrowDown: ["ArrowDown", 40],
+    ArrowRight: ["ArrowRight", 39], ArrowDown: ["ArrowDown", 40], F6: ["F6", 117],
   };
+  function press(code, down) {
+    const [key, keyCode] = KEYS[code];
+    document.dispatchEvent(new KeyboardEvent(down ? "keydown" : "keyup", { bubbles: true, cancelable: true, code, key, keyCode, which: keyCode }));
+  }
+
+  // Select and Up in the inventory, in whichever order: to the screen with Continue and Save, in every quest.
+  // The engine's key for that is F6; it asks whether to end the game, and gets its Yes.
+  const INVENTORY = 1869016, SHUT = -224; // how far the inventory is out: -224 while shut, then up to 0
+  const held2 = new Set(), quiet = new Set(); // what the player holds; what the game isn't told of until let go
+  let wasShut = false, guess = false, ending = false;
+  /** 2: open. 1: it may be, by the START presses: another build of the engine keeps it elsewhere. 0: no. */
+  function inventory() {
+    const v = new Int32Array(Module.wasmMemory.buffer)[INVENTORY >> 2];
+    if (v === SHUT) wasShut = true;
+    return wasShut ? (v > SHUT && v <= 0 ? 2 : 0) : guess ? 1 : 0;
+  }
+  function playerKey(code, down) {
+    if (down) held2.add(code); else held2.delete(code);
+    if (!down && quiet.delete(code) || down && (quiet.has(code) || ending)) return;
+    const open = inventory();
+    if (down && code === "Enter") guess = !guess;
+    press(code, down);
+    if (!down || !open || !(code === "Space" || code === "ArrowUp") || !held2.has("Space") || !held2.has("ArrowUp")) return;
+    ending = true;
+    for (const c of held2) { press(c, false); quiet.add(c); } // Up would go on to No
+    const steps = [[100, "F6", true], [120, "F6", false]];
+    if (open === 2) steps.push([500, "Enter", true], [100, "Enter", false]);
+    steps.push([100]);
+    const step = () => {
+      const [ms, c, d] = steps.shift();
+      nativeTimeout(() => { if (c) press(c, d); if (steps.length) step(); else { ending = false; guess = false; } }, ms);
+    };
+    step();
+    console.log("questpad: Select and Up in the inventory");
+  }
   document.addEventListener("questpad", e => {
     const m = JSON.parse(e.detail);
     if (m.t === "touch") {
@@ -916,9 +951,7 @@ script.textContent = "(" + function () {
       pause(m.on);
     } else if (m.t === "key") {
       wakeSound();
-      const [key, keyCode] = KEYS[m.code];
-      document.dispatchEvent(new KeyboardEvent(m.down ? "keydown" : "keyup",
-        { bubbles: true, cancelable: true, code: m.code, key, keyCode, which: keyCode }));
+      playerKey(m.code, m.down);
     } else if (m.t === "cheat") {
       // Below the stack is what stays in its place on every start: the engine's own variables.
       if (worker) worker.postMessage({ ...m, quest: questName + "|" + engineId, fixed: stackSave() - (1 << 20) });

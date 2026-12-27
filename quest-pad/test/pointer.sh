@@ -41,7 +41,7 @@ states() { adb logcat -d -s QuestPad:I | grep ' state' | tail -${1:-2} | sed 's/
 again() { adb shell am force-stop $PKG; sleep 2; [ -z "$1" ] || adb install -r "$1"; adb shell am start -W -n $PKG/.MainActivity; sleep 4; find_tap "Islands of Zelda"; sleep 2; find_tap "Continue|Choose from"; sleep ${2:-40}; }
 APK=$1
 # The pointer search: steps 1 and 2 across a new start, and the cheat it makes. Where the value is, a known pointer cheat says.
-adb root; sleep 4; adb wait-for-device; D=/data/data/$PKG/files/cheats; O=$(adb shell stat -c %u /data/data/$PKG/files | tr -d '\r'); adb shell mkdir -p $D
+adb root; sleep 12; adb wait-for-device; adb shell true; sleep 2; D=/data/data/$PKG/files/cheats; O=$(adb shell stat -c %u /data/data/$PKG/files | tr -d '\r'); adb shell mkdir -p $D
 adb push test/pointer.cht $D/Islands_of_Zelda.qst.cht 2>/dev/null || adb push "$(dirname "$0")/pointer.cht" $D/Islands_of_Zelda.qst.cht; adb shell chown -R $O:$O $D; adb shell restorecon -R $D
 where() { pad CHEATS 100; sleep 3; for i in 1 2 3; do adb shell input swipe 200 1000 200 300 200; done; sleep 1; find_tap "Bombs stay"; sleep 3; for i in 1 2; do adb shell input swipe 200 900 200 500 300; done; sleep 2; adb shell uiautomator dump /sdcard/u.xml >/dev/null 2>&1; A=$(adb shell cat /sdcard/u.xml | grep -oE 'Browse Address: [0-9A-F]{8}' | head -1 | cut -d' ' -f3); echo "CHECK value at $A"; shot details; adb shell input keyevent BACK; sleep 1; for i in 1 2 3; do adb shell input swipe 200 300 200 1000 200; done; sleep 1; find_tap "Pointer Search"; sleep 2; find_tap "Memory Address"; sleep 1; adb shell input keyevent 123; for i in 1 2 3 4 5 6 7 8 9; do adb shell input keyevent 67; done; adb shell input text $A; sleep 1; shot typed; find_tap "(?<=text=\")(?:OK|Ok)(?=\")"; sleep 2; }
 again "" 45; pad CHEATS 100; sleep 2; find_tap "Reload Game"; back
@@ -49,3 +49,7 @@ where; shot page; find_tap "Step 1"; sleep 8; shot remembered; find_tap "Step 2"
 again "" 45; where; shot page-2; find_tap "Step 2"; sleep 10; shot found; find_tap "Pointer #0"; sleep 1; shot pick; find_tap "Create Pointer Cheat"; sleep 1
 again "" 45; where; find_tap "Check Again"; sleep 1; find_tap "(?<=text=\")(?:OK|Ok)(?=\")"; sleep 4; shot checked; adb shell input keyevent BACK; sleep 1; for i in 1 2 3; do adb shell input swipe 200 1000 200 300 200; done; sleep 1; shot list; find_tap "Cheat #1"; sleep 2; for i in 1 2; do adb shell input swipe 200 900 200 500 300; done; sleep 1; shot made
 adb logcat -d | grep -E "FATAL|AndroidRuntime|engine:" | head
+# Select and Up in the inventory, both ways round, then Save and Quit
+back; for q in 1 2; do again "" 45; pad START 100; sleep 4; walk 0 34 400; sleep 5; pad START 100; sleep 3; shot inventory; M=$(at MAP); U=$(at DPAD); set -- $U; U="$1 $(($2-34))"
+if [ $q = 1 ]; then adb shell "input swipe $M $M 1500 & sleep 0.5; input swipe $U $U 600; wait"; else adb shell "input keyevent 0"; adb shell "input swipe $U $U 1500 & sleep 0.5; input swipe $M $M 600; wait"; fi; sleep 3; shot over-$q; done
+adb logcat -d | grep -E "Select and Up" | cut -c1-160
