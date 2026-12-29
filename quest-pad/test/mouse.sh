@@ -29,7 +29,7 @@ echo sprite > flash; adb push flash /sdcard/Android/data/$PKG/files/flash
 adb shell am force-stop $PKG; adb shell am start -W -n $PKG/.MainActivity --es online "$ONLINE"; sleep 100; shot online
 menu() { pad MENU 100; sleep 2; find_tap "$1"; sleep 2; }
 play() { walk 34 0 300; sleep 1; pad A 300; sleep 1; pad A 300; sleep 1; pad START; sleep 4; shot named; pad START; sleep 8; walk 0 34 300; sleep 5; for i in $(seq 14); do if [ $((i%3)) = 1 ]; then pad START 150; else pad A 150; fi; sleep 0.3; done; for i in $(seq 24); do pad A 100; sleep 2; done; }
-play; shot talk; for i in $(seq 8); do walk 0 -34 900; sleep 1; done; shot field
+play; shot talk; for i in $(seq 30); do walk 0 -34 900; sleep 1; done; shot ambush; for i in $(seq 30); do pad A 120; sleep 1.2; done; shot after; for i in $(seq 6); do pad A 120; sleep 1; walk 0 34 200; sleep 1; done; shot field
 adb logcat -d | grep -E "has the Sprite|FATAL|AndroidRuntime" | cut -c1-200 | head -5
 touch() { adb shell input swipe $1 $2 $1 $2 300; sleep 1; }
 touch 200 200; shot off-nothing-moves
