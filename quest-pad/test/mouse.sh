@@ -38,7 +38,7 @@ touch 120 250; shot at-120-250; touch 400 330; shot at-400-330; adb shell input 
 walk 34 0 500; shot walked-on
 menu "Touch Mouse"; find_tap "Pointer Position"; sleep 1; find_tap "Above Finger"; sleep 1; shot page-above; back; touch 270 300; shot above-270-300
 menu "Touch Mouse"; find_tap "Follow Finger"; sleep 1; find_tap "(?<=text=\")Drag"; sleep 1; shot page-drag; back
-adb shell input swipe 270 300 370 350 600; sleep 1; shot dragged-100-50; adb shell input swipe 300 1130 200 1130 600; sleep 1; shot dragged-back-below
+adb shell input swipe 270 300 370 350 600; sleep 1; shot dragged-100-50; adb shell input swipe 300 480 200 480 600; sleep 1; shot dragged-back-below
 # two fingers: Link walks while the pointer is dragged
 cat > two.py <<'P'
 import json,re,subprocess,sys
@@ -58,7 +58,7 @@ for i in range(1,21):
 ev(3,47,1,3,57,-1,0,0,0); wait(100); ev(3,47,0,3,57,-1,1,330,0,0,0,0); wait(500)
 r=sh('uinput -','\n'.join(map(json.dumps,out))+'\n'); print('TWO',P,O,a,b,r.stdout[-300:],r.stderr[-500:])
 P
-set -- $(at DPAD); shot before-two; python3 two.py $(($1+34)) $2 200 250 120 -80; sleep 1; shot walked-and-dragged; python3 two.py $(($1-34)) $2 300 250 -120 80; sleep 1; shot walked-back-and-dragged
+set -- $(at DPAD); shot before-two; python3 two.py $(($1+34)) $2 200 480 120 -80; sleep 1; shot walked-and-dragged; python3 two.py $(($1-34)) $2 300 400 -120 80; sleep 1; shot walked-back-and-dragged
 adb logcat -d -s QuestPad:I | grep "key " | tail -4; adb logcat -d | grep -E "FATAL|AndroidRuntime" | head -20
 menu "Touch Mouse"; find_tap "(?<=text=\")Drag"; sleep 1; find_tap "(?<=text=\")Off"; sleep 1; back; touch 120 250; shot off-again
 # Select and Up in the inventory, two fingers at last: Select first, then Up first
