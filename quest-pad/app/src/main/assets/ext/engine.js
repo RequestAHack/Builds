@@ -236,6 +236,7 @@ function inStore(name, mode, f) {
 const keepFound = () => inStore("found", "readwrite", o => o.put({ kept, ways }, quest));
 
 async function pointerOp(m) {
+  if (m.at >= memory.buffer.byteLength) throw new Error("There is no memory at that address. Search for the value again.");
   if (m.op === "ptrkeep") {
     const p = pointersIn(memory.buffer);
     await inStore("moments", "readwrite", o => o.put({ ...p, address: m.at }, quest));
