@@ -62,7 +62,7 @@ set -- $(at DPAD); shot before-two; python3 two.py $(($1+34)) $2 200 480 120 -80
 adb logcat -d -s QuestPad:I | grep "key " | tail -4; adb logcat -d | grep -E "FATAL|AndroidRuntime" | head -20
 menu "Touch Mouse"; find_tap "(?<=text=\")Drag"; sleep 1; find_tap "(?<=text=\")Off"; sleep 1; back; touch 120 250; shot off-again
 # Select and Up in the inventory, two fingers at last: Select first, then Up first
-M=$(at MAP); set -- $(at DPAD); U="$1 $(($2-34))"
+M=$(at BACK); set -- $(at DPAD); U="$1 $(($2-34))"
 pad START 100; sleep 4; shot inventory; python3 two.py $M $U 0 0; sleep 3; shot over; pad START 100; sleep 8; shot goes-on
 pad START 100; sleep 4; shot inventory-2; python3 two.py $U $M 0 0; sleep 3; shot over-2
 adb logcat -d | grep -E "Select and Up" | cut -c1-160
