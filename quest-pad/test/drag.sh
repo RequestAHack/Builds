@@ -36,5 +36,5 @@ adb shell settings put system accelerometer_rotation 0; adb shell settings put s
 pad MENU 100; sleep 2; adb shell input swipe 585 450 585 100 400; sleep 2; shot side-menu; find_tap "Touch Mouse"; sleep 2; shot side-page; find_tap "(?<=text=\")Off"; sleep 1; find_tap "(?<=text=\")Drag"; sleep 2; shot side-drag; back
 slide() { adb shell input swipe $1 $2 $3 $4 ${5:-600}; sleep 1; }
 slide 585 300 685 350; shot right-100-down-50; slide 585 300 485 200; shot left-100-up-100; slide 585 300 600 300 900; shot right-15-slowly; slide 440 200 740 200 120; shot right-300-flicked
-slide 330 250 400 250; shot from-the-left-side; slide 850 250 780 250; shot from-the-right-side
+slide 585 250 565 250; shot back-20-at-once; slide 585 200 300 500 150; shot far-down-left; slide 585 400 585 100 150; slide 585 400 585 100 150; shot far-up; slide 585 250 685 330; shot back-again
 adb logcat -d | grep -E "FATAL|AndroidRuntime: *at" | head
