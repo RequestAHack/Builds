@@ -28,7 +28,7 @@ adb shell am start -W -n $PKG/.MainActivity; sleep 4
 echo sprite > flash; adb push flash /sdcard/Android/data/$PKG/files/flash
 adb shell am force-stop $PKG; adb shell am start -W -n $PKG/.MainActivity --es online "$ONLINE"; sleep 100; shot online
 menu() { pad MENU 100; sleep 2; find_tap "$1"; sleep 2; }
-play() { for i in 1 2 3 4 5; do pad START 150; sleep 1; pad A 150; sleep 1; pad A 150; sleep 1; done; for i in $(seq 24); do pad A 100; sleep 2; done; }
+play() { walk 34 0 300; sleep 1; pad A 300; sleep 1; pad A 300; sleep 1; pad START; sleep 4; shot named; pad START; sleep 8; walk 0 34 300; sleep 5; for i in $(seq 14); do if [ $((i%3)) = 1 ]; then pad START 150; else pad A 150; fi; sleep 0.3; done; for i in $(seq 24); do pad A 100; sleep 2; done; }
 play; shot talk; for i in $(seq 8); do walk 0 -34 900; sleep 1; done; shot field
 adb logcat -d | grep -E "has the Sprite|FATAL|AndroidRuntime" | cut -c1-200 | head -5
 touch() { adb shell input swipe $1 $2 $1 $2 300; sleep 1; }
@@ -58,6 +58,11 @@ for i in range(1,21):
 ev(3,47,1,3,57,-1,0,0,0); wait(100); ev(3,47,0,3,57,-1,1,330,0,0,0,0); wait(500)
 r=sh('uinput -','\n'.join(map(json.dumps,out))+'\n'); print('TWO',P,O,a,b,r.stdout[-300:],r.stderr[-500:])
 P
-set -- $(at DPAD); adb logcat -c; shot before-two; python3 two.py $(($1+34)) $2 200 250 120 -80; sleep 1; shot walked-and-dragged; python3 two.py $(($1-34)) $2 300 250 -120 80; sleep 1; shot walked-back-and-dragged
-adb logcat -d -s QuestPad:I | grep "key " | head; adb logcat -d | grep -E "FATAL|AndroidRuntime" | head -20
+set -- $(at DPAD); shot before-two; python3 two.py $(($1+34)) $2 200 250 120 -80; sleep 1; shot walked-and-dragged; python3 two.py $(($1-34)) $2 300 250 -120 80; sleep 1; shot walked-back-and-dragged
+adb logcat -d -s QuestPad:I | grep "key " | tail -4; adb logcat -d | grep -E "FATAL|AndroidRuntime" | head -20
 menu "Touch Mouse"; find_tap "(?<=text=\")Drag"; sleep 1; find_tap "(?<=text=\")Off"; sleep 1; back; touch 120 250; shot off-again
+# Select and Up in the inventory, two fingers at last: Select first, then Up first
+M=$(at MAP); set -- $(at DPAD); U="$1 $(($2-34))"
+pad START 100; sleep 4; shot inventory; python3 two.py $M $U 0 0; sleep 3; shot over; pad START 100; sleep 8; shot goes-on
+pad START 100; sleep 4; shot inventory-2; python3 two.py $U $M 0 0; sleep 3; shot over-2
+adb logcat -d | grep -E "Select and Up" | cut -c1-160
