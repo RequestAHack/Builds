@@ -158,6 +158,21 @@ class OnScreenController @JvmOverloads constructor(
   /** Touches that land on no control go to what is below. */
   var passTouches = false
 
+  /** Playing: the finger that is on no control, one at a time: true as it lands, then false as it moves. */
+  var onFreeFinger: ((Boolean, Float, Float) -> Unit)? = null
+    set(value) {
+      field = value
+      freePointer = -1
+    }
+  private var freePointer = -1
+  private val freeAt = PointF()
+
+  private fun freeFinger(landed: Boolean, x: Float, y: Float) {
+    if (!landed && x == freeAt.x && y == freeAt.y) return // another finger moved
+    freeAt.set(x, y)
+    onFreeFinger?.invoke(landed, x, y)
+  }
+
   private var listener: ControllerListener? = null
   private val painter = ControlPainter()
   private var layout: OverlayLayout? = null
@@ -602,7 +617,14 @@ class OnScreenController @JvmOverloads constructor(
   }
 
   private fun down(x: Float, y: Float, pointer: Int) {
-    val id = hit(x, y) ?: return
+    val id = hit(x, y)
+    if (id == null) {
+      if (onFreeFinger != null && freePointer == -1) {
+        freePointer = pointer
+        freeFinger(true, x, y)
+      }
+      return
+    }
     when (id.kind) {
       ControlKind.MENU -> if (menuPointer == -1) {
         menuPointer = pointer
@@ -675,6 +697,10 @@ class OnScreenController @JvmOverloads constructor(
 
   private fun move(x: Float, y: Float, pointer: Int) {
     val l = layout ?: return
+    if (pointer == freePointer) {
+      freeFinger(false, x, y)
+      return
+    }
     if (pointer == menuPointer) {
       val s = l[ControlId.MENU]
       menuPressed = hypot(x - s.cx, y - s.cy) <= s.radius * ControlPainter.reach(ControlKind.MENU)
@@ -717,6 +743,7 @@ class OnScreenController @JvmOverloads constructor(
   }
 
   private fun up(pointer: Int) {
+    if (pointer == freePointer) freePointer = -1
     if (pointer == menuPointer) {
       if (menuPressed) {
         onMenuButtonTapped?.invoke()
@@ -738,6 +765,7 @@ class OnScreenController @JvmOverloads constructor(
   }
 
   private fun releaseAll() {
+    freePointer = -1
     menuPressed = false
     menuPointer = -1
     for (i in 0..1) {

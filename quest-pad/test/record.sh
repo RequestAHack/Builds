@@ -78,7 +78,7 @@ menu "Record Video"; shot record-page; adb shell input swipe 270 900 270 300 400
 find_tap "Start Recording"; sleep 3; walk 34 0 1500; shot recording; walk 0 34 800; pad MENU 100; sleep 3; shot menu-while-recording; adb shell input keyevent BACK; sleep 1; walk -34 0 1500; pad MIC 80; sleep 2; shot mic-on; pad RECORD 80; sleep 4; shot stopped; said
 latest game.mp4; video game.mp4; still game.mp4 1 game-1; still game.mp4 4 game-4; ffmpeg -hide_banner -i game.mp4 -af volumedetect -vn -f null - 2>&1 | grep -E 'mean_volume|max_volume' | sed 's/^/VIDEO /'
 # ---- flashes and beeps instead, to measure by
-adb shell am force-stop $PKG; echo x > flash; adb push flash /sdcard/Android/data/$PKG/files/flash; adb shell am start -W -n $PKG/.MainActivity; sleep 4; find_tap "Islands of Zelda"; sleep 45; shot flashing
+adb shell am force-stop $PKG; echo flash > flash; adb push flash /sdcard/Android/data/$PKG/files/flash; adb shell am start -W -n $PKG/.MainActivity; sleep 4; find_tap "Islands of Zelda"; sleep 45; shot flashing
 adb logcat -d | grep "questpad: \(flash\|beep\)" | tail -3
 pad RECORD 80; sleep 6; pad MENU 100; sleep 3; adb shell input keyevent BACK; sleep 6; pad MENU 100; sleep 1; adb shell input keyevent BACK; sleep 5; pad RECORD 80; sleep 4; said; latest pause.mp4
 # from the menu, H.264 at 30 with the voice on

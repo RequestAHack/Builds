@@ -943,10 +943,30 @@ script.textContent = "(" + function () {
     step();
     console.log("questpad: Select and Up in the inventory");
   }
+  // The mouse, for the quests that use it: a finger moves it (x, y: to there, or that share of the picture to the left and up of it; dx, dy: that much further). It
+  // never clicks: the engine takes a click as a wish for its menu.
+  const mouse = { x: 0.5, y: 0.5 }; // where on the game's picture, 0 to 1
+  function moveMouse(m) {
+    const c = window.Module?.canvas || document.querySelector("canvas");
+    const r = c?.getBoundingClientRect();
+    if (!r?.width || !r.height) return;
+    const dpr = window.devicePixelRatio || 1, was = { ...mouse }, on = v => Math.min(0.999, Math.max(0, v));
+    mouse.x = on("x" in m ? (m.x / dpr - r.left) / r.width - (m.left || 0) : mouse.x + m.dx / dpr / r.width);
+    mouse.y = on("y" in m ? (m.y / dpr - r.top) / r.height - (m.up || 0) : mouse.y + m.dy / dpr / r.height);
+    const to = {
+      bubbles: true, cancelable: true, composed: true, view: window, button: 0, buttons: 0,
+      clientX: r.left + mouse.x * r.width, clientY: r.top + mouse.y * r.height,
+      movementX: (mouse.x - was.x) * r.width, movementY: (mouse.y - was.y) * r.height,
+    };
+    c.dispatchEvent(new PointerEvent("pointermove", { ...to, button: -1, pointerId: 1, pointerType: "mouse", isPrimary: true }));
+    c.dispatchEvent(new MouseEvent("mousemove", to));
+  }
   document.addEventListener("questpad", e => {
     const m = JSON.parse(e.detail);
     if (m.t === "touch") {
       ownTouch();
+    } else if (m.t === "mouse") {
+      moveMouse(m);
     } else if (m.t === "pause") {
       pause(m.on);
     } else if (m.t === "key") {

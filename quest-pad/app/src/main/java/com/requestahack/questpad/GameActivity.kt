@@ -148,6 +148,7 @@ class GameActivity : Activity(), OnScreenController.ControllerListener {
     states.clear()
     questWays = 0
     setWays()
+    mouse.use()
     CheatCore.reset()
     CheatCore.send = null
     cheatScreens = emptyList()
@@ -324,16 +325,13 @@ class GameActivity : Activity(), OnScreenController.ControllerListener {
     port?.postMessage(JSONObject().apply { for ((k, v) in kv) put(k, v) })
   }
 
-  /** For the few quests that use the mouse: touches beside the controls are its. Kept for each quest. */
-  private var touchGame: Boolean
-    get() = getSharedPreferences("touch", MODE_PRIVATE).getBoolean(touchKey(), false)
-    set(v) = getSharedPreferences("touch", MODE_PRIVATE).edit().putBoolean(touchKey(), v).apply()
+  private val mouse by lazy { TouchMouse(this, pad, ::touchKey, { send("t" to "mouse", *it.toList().toTypedArray()) }, { engineMenu(false) }) }
 
   private fun touchKey() = quest ?: intent.getStringExtra("online") ?: "web"
 
   /** The engine's own menu is worked by touch; back on the pad, touches beside it do nothing again. */
   private fun engineMenu(open: Boolean) {
-    pad.passTouches = open || bar || touchGame
+    pad.passTouches = open || bar || mouse.way == MouseWay.CLICK
   }
 
   private fun showBar() {
@@ -483,10 +481,7 @@ class GameActivity : Activity(), OnScreenController.ControllerListener {
           setWays()
         }.show()
       },
-      (if (touchGame) "Screen Touches as Mouse: ON" else "Screen Touches as Mouse: OFF") to {
-        touchGame = !touchGame
-        engineMenu(false)
-      },
+      "Touch Mouse: ${mouse.way.title}" to { pad.postDelayed({ showRetroMenu(mouse::root) }, 150) },
       (if (bar) "Hide website bar" else "Show website bar") to {
         bar = !bar
         showBar()
@@ -586,7 +581,7 @@ class GameActivity : Activity(), OnScreenController.ControllerListener {
   /** The virtual phone's build only: the picture flashes and the sound beeps, to see how a recording keeps them together. */
   private fun flashes() {
     if (!File(getExternalFilesDir(null), "flash").exists()) return
-    val code = runCatching { assets.open("test/flash.js").bufferedReader().readText() }.getOrNull() ?: return
+    val code = runCatching { assets.open("test/" + File(getExternalFilesDir(null), "flash").readText().trim().ifEmpty { "flash" } + ".js").bufferedReader().readText() }.getOrNull() ?: return
     send("t" to "test", "code" to code)
   }
 
