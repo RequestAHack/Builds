@@ -8,7 +8,7 @@ const { open, play } = require("./lab.js"), online = process.env.ONLINE;
   // what is on B, by its place in the inventory
   await g.p.evaluate(() => { const b = Module.wasmMemory.buffer, u = new Uint8Array(b), w = new Uint32Array(b), at = w[(w[2760548 >> 2] + 272) >> 2]; for (const i of [54, 91, 133, 169]) u[at + (i >> 3)] |= 1 << (i & 7); });
   const slot = async n => { await g.p.evaluate(n => { const b = Module.wasmMemory.buffer, w = new Uint32Array(b), p = w[21612400 >> 2]; new Uint8Array(b)[w[p >> 2]] = n; }, n); await wait(300); await g.key("KeyX"); await wait(400);
-    return g.p.evaluate(n => { const b = Module.wasmMemory.buffer, h = new Uint16Array(b), p = new Uint32Array(b)[2760548 >> 2], r = []; for (let o = 0; o < 1200; o += 2) if (h[p + o >> 1] === n << 8) r.push(o); return r; }, n); };
+    return g.p.evaluate(n => { const b = Module.wasmMemory.buffer, h = new Uint16Array(b), p = new Uint32Array(b)[2760548 >> 2], r = []; for (let o = 0; o < 20000; o += 2) if (h[p + o >> 1] === n << 8) r.push(o); return r; }, n); };
   await g.key("Enter"); await wait(3500); for (const n of [10, 20, 6, 10]) console.log("LAB B is", n, "at", (await slot(n)).join(" ")); await g.shot("on-b"); console.log("LAB the same once more", (await slot(10)).join(" ")); await g.shot("again"); await g.key("Enter"); await wait(3500);
   const r = await g.p.evaluate(() => {
     const b = Module.wasmMemory.buffer, u = new Uint8Array(b), h = new Int16Array(b), w = new Int32Array(b), top = stackSave(), out = [];
@@ -30,7 +30,8 @@ const { open, play } = require("./lab.js"), online = process.env.ONLINE;
   }, [base, s, N]);
   console.log("LAB ceiling master's", JSON.stringify(await g.p.evaluate(a => Array.from(new Int32Array(Module.wasmMemory.buffer).subarray((a >> 2) - 2, (a >> 2) + 16)), base + 291 * s)), "tile at", base + 291 * s);
   const walk = async (name, rounds) => { for (let i = 0; i < rounds; i++) { if (i % 3 === 0) await g.key("KeyZ", 120); await g.p.evaluate(() => labLife()); await g.key(["ArrowUp", "ArrowUp", "ArrowRight", "ArrowUp", "ArrowLeft", "ArrowDown"][i % 6], 1100); await wait(1800); await g.shot(name + "-" + i); } };
-  await g.p.evaluate(() => labAs(2586)); await walk("as-it-is", 18);
-  await g.p.evaluate(() => { labBack(); labAs(2587); }); await walk("code", 16);
+  const foes = () => g.p.evaluate(() => 0);
+  await g.p.evaluate(() => labAs(128)); await walk("code", 12); for (let i = 0; i < 4; i++) { for (const k of ["ArrowUp", "ArrowRight", "ArrowDown", "ArrowLeft"]) { await g.key(k, 350); await g.key("KeyZ", 120); await g.key("KeyX", 120); await wait(300); } await g.shot("fight-" + i); }
+  await g.p.evaluate(() => { labBack(); labAs(2586); }); await walk("as-it-is", 10);
   await g.b.close();
 })().catch(e => { console.log("LAB failed", e); process.exit(1); });
