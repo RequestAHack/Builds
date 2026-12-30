@@ -26,13 +26,22 @@ const { open, play } = require("./lab.js"), online = process.env.ONLINE;
   console.log("LAB spots", JSON.stringify(spots).slice(0, 900));
   const stand = async (x, y) => { await g.p.evaluate(([l, x, y]) => { const w = new Int32Array(Module.wasmMemory.buffer); for (const [i] of l) { w[i] = x * 10000; w[i + 1] = y * 10000; } }, [spots, x, y]); await wait(700); };
   const where = () => g.p.evaluate(l => { const w = new Int32Array(Module.wasmMemory.buffer); return l.slice(0, 1).map(([i]) => [w[i] / 1e4, w[i + 1] / 1e4]).join(" "); }, spots);
-  await items([89, 130]); await go(11, 0x35, "marui"); await onB(130); await stand(56, 128); await g.shot("stands"); await g.key("KeyS", 150); await wait(1500); await onB(130); await wait(500); await g.shot("zelda");
-  await stand(64, 128); await g.shot("ledge"); console.log("LAB at", await where());
-  await run("up", [[0, "ArrowUp", 200], [120, "KeyX", 100]], 10);
-  for (const d of [450, 600, 750]) { await back(); await onB(130); await stand(64, 128); await onB(130);
-    await run("up-right-" + d, [[0, "ArrowUp", 150], [100, "KeyX", 80], [100 + d, "ArrowRight", 120], [180 + d, "KeyX", 80], [600 + d, "ArrowRight", 700]], 14); await g.key("ArrowUp", 1200); await g.shot("climb-" + d); console.log("LAB ends at", await where()); }
-  // the real Wallmasters
-  const T = 22805640, S = 848, code = on => g.p.evaluate(([T, S, on]) => { const w = new Int32Array(Module.wasmMemory.buffer); console.log("LAB flags were", w[(T + 48 * S - 8) >> 2], w[(T + 207 * S - 8) >> 2]); for (const i of [48, 207]) w[(T + i * S - 8) >> 2] = on ? 128 : 0; }, [T, S, on]);
-  for (const on of [false, true]) { await code(on); const n = on ? "code" : "as-it-is"; await go(52, 0x20, n); await stand(48, 32); await g.shot(n + "-stands"); for (let i = 0; i < 14; i++) { await life(); await g.key(["ArrowLeft", "ArrowDown", "ArrowLeft", "ArrowUp", "ArrowUp", "ArrowRight", "ArrowLeft"][i % 7], 700); await wait(900); await g.shot(n + "-" + i); } }
+  const dn = `(code, down) => document.dispatchEvent(new CustomEvent("questpad", { detail: JSON.stringify({ t: "key", code, down }) }))`;
+  // plays by looking: steps of [what to wait for, delay, key, how long]
+  const plays = (steps, ms) => g.p.evaluate(([i, steps, ms, dn]) => new Promise(done => { const key = eval(dn), t0 = performance.now(), log = []; let n = 0, last = "";
+    const t = setInterval(() => { const w = new Int32Array(Module.wasmMemory.buffer), x = w[i] / 1e4, y = w[i + 1] / 1e4, now = performance.now() - t0, s = Math.round(x) + "," + Math.round(y); if (s !== last) log.push(Math.round(now) + ":" + (last = s));
+      while (steps[n] && eval(steps[n][0])) { const [, d, k, h] = steps[n++]; log.push("[" + Math.round(now) + " " + k + "]"); setTimeout(() => key(k, true), d); setTimeout(() => key(k, false), d + h); if (d >= 0) break; }
+      if (now > ms) { clearInterval(t); done(log.join(" ")); } }, 8); }), [spots[0][0], steps, ms, dn]);
+  await items([89, 130]); await go(11, 0x35, "marui"); await stand(56, 128); await g.key("KeyS", 150); await wait(1500);
+  for (const [x, d] of [[70, 120], [74, 220], [70, 320]]) { const n = "hook-" + x + "-" + d; await go(11, 0x35, n); await stand(x, 128); await g.shot(n + "-ledge");
+    const log = plays([["now>100", 0, "ArrowUp", 200], ["now>300", 0, "KeyX", 100], ["y<30", d, "ArrowRight", 90], ["y<200", d + 60, "KeyX", 100], ["x>150", 150, "ArrowRight", 700], ["x>200", 300, "ArrowUp", 1500]], 6000);
+    for (let i = 0; i < 9; i++) await g.shot(n + "-" + i); console.log("LAB", n, (await log).slice(0, 1500)); await g.shot(n + "-end"); }
+  { const n = "spring"; await go(11, 0x35, n); await stand(112, 66); const log = plays([["now>50", 0, "ArrowRight", 30], ["now>600 && y<46", 0, "KeyX", 100], ["x>150", 150, "ArrowRight", 700], ["x>200", 300, "ArrowUp", 1500]], 6000); for (let i = 0; i < 9; i++) await g.shot(n + "-" + i); console.log("LAB", n, (await log).slice(0, 1800)); await g.shot(n + "-end"); }
+  // the real Wallmasters: everything else there is made harmless, so that only they can take her away
+  const T = 22805640, S = 848, code = on => g.p.evaluate(([T, S, on]) => { const w = new Int32Array(Module.wasmMemory.buffer); for (let i = 20; i < 400; i++) w[(T + i * S - 8) >> 2] |= 128; for (const i of [48, 207]) w[(T + i * S - 8) >> 2] = on ? 128 : 0; }, [T, S, on]);
+  await go(52, 0x20, "walls");
+  for (const on of [false, true, false, true]) { await code(on); await back(); const n = on ? "code" : "as-it-is"; let taken = 0;
+    for (let i = 0; i < 12; i++) { await life(); await stand(...[[32, 64], [32, 96], [100, 32], [140, 32]][i % 4]); await g.key(["ArrowLeft", "ArrowLeft", "ArrowUp", "ArrowUp"][i % 4], 2200); await wait(600); const p = (await where()).split(",").map(Number); if (p[0] < 20 && p[1] < 20) taken++; if (i % 3 === 0) await g.shot(n + "-" + i + "-" + p.map(Math.round).join("x")); }
+    console.log("LAB", n, "taken back to the start", taken, "of 12"); }
   await g.b.close();
 })().catch(e => { console.log("LAB failed", e); process.exit(1); });
