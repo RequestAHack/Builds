@@ -19,13 +19,20 @@ const { open, play } = require("./lab.js"), online = process.env.ONLINE;
   const back = async () => { await f6(); await g.key("Enter", 120); await wait(5000); await life(); };
   // keys by the clock of the page itself: [when, key, how long]
   const run = async (name, keys, shots) => { await g.p.evaluate(keys => { for (const [t, code, ms] of keys) { setTimeout(() => document.dispatchEvent(new CustomEvent("questpad", { detail: JSON.stringify({ t: "key", code, down: true }) })), t); setTimeout(() => document.dispatchEvent(new CustomEvent("questpad", { detail: JSON.stringify({ t: "key", code, down: false }) })), t + ms); } }, keys); for (let i = 0; i < shots; i++) { await g.shot(name + "-" + i); await wait(60); } await wait(800); await g.shot(name + "-end"); };
-  await items([89, 130]); await go(11, 0x35, "marui"); await onB(130); await g.key("KeyS", 150); await wait(1500); await onB(130); await wait(500); await g.shot("zelda");
-  await g.key("ArrowRight", 350); await wait(500); await g.shot("ledge");
+  // where the hero stands: two numbers side by side, one of which goes with each walk
+  const snap = n => g.p.evaluate(n => { window[n] = new Int32Array(Module.wasmMemory.buffer).slice(0, stackSave() >> 2); }, n);
+  await g.key("ArrowUp", 500); await wait(500); await snap("s0"); await g.key("ArrowRight", 300); await wait(500); await snap("s1"); await g.key("ArrowUp", 300); await wait(500); await snap("s2"); await g.shot("walked");
+  const spots = await g.p.evaluate(() => { const r = [], ok = v => v >= 0 && v <= 2560000; for (let i = 256; i < s0.length - 1; i++) { const dx = s1[i] - s0[i], dy = s2[i + 1] - s1[i + 1]; if (dx > 40000 && dx < 900000 && dy < -40000 && dy > -900000 && ok(s0[i]) && ok(s2[i + 1]) && s1[i + 1] === s0[i + 1] && s2[i] === s1[i]) r.push([i, s2[i], s2[i + 1]]); } return r; });
+  console.log("LAB spots", JSON.stringify(spots).slice(0, 900));
+  const stand = async (x, y) => { await g.p.evaluate(([l, x, y]) => { const w = new Int32Array(Module.wasmMemory.buffer); for (const [i] of l) { w[i] = x * 10000; w[i + 1] = y * 10000; } }, [spots, x, y]); await wait(700); };
+  const where = () => g.p.evaluate(l => { const w = new Int32Array(Module.wasmMemory.buffer); return l.slice(0, 1).map(([i]) => [w[i] / 1e4, w[i + 1] / 1e4]).join(" "); }, spots);
+  await items([89, 130]); await go(11, 0x35, "marui"); await onB(130); await stand(56, 128); await g.shot("stands"); await g.key("KeyS", 150); await wait(1500); await onB(130); await wait(500); await g.shot("zelda");
+  await stand(64, 128); await g.shot("ledge"); console.log("LAB at", await where());
   await run("up", [[0, "ArrowUp", 200], [120, "KeyX", 100]], 10);
-  for (const d of [250, 400]) { await back(); await onB(130); await g.key("ArrowRight", 350); await wait(500);
-    await run("up-right-" + d, [[0, "ArrowUp", 150], [100, "KeyX", 80], [100 + d, "ArrowRight", 120], [180 + d, "KeyX", 80], [600 + d, "ArrowRight", 700]], 14); await g.key("ArrowUp", 1200); await g.shot("climb-" + d); }
+  for (const d of [450, 600, 750]) { await back(); await onB(130); await stand(64, 128); await onB(130);
+    await run("up-right-" + d, [[0, "ArrowUp", 150], [100, "KeyX", 80], [100 + d, "ArrowRight", 120], [180 + d, "KeyX", 80], [600 + d, "ArrowRight", 700]], 14); await g.key("ArrowUp", 1200); await g.shot("climb-" + d); console.log("LAB ends at", await where()); }
   // the real Wallmasters
   const T = 22805640, S = 848, code = on => g.p.evaluate(([T, S, on]) => { const w = new Int32Array(Module.wasmMemory.buffer); console.log("LAB flags were", w[(T + 48 * S - 8) >> 2], w[(T + 207 * S - 8) >> 2]); for (const i of [48, 207]) w[(T + i * S - 8) >> 2] = on ? 128 : 0; }, [T, S, on]);
-  for (const on of [false, true]) { await code(on); const n = on ? "code" : "as-it-is"; await go(52, 0x20, n); for (let i = 0; i < 14; i++) { await life(); await g.key(["ArrowLeft", "ArrowDown", "ArrowLeft", "ArrowUp", "ArrowUp", "ArrowRight", "ArrowLeft"][i % 7], 700); await wait(900); await g.shot(n + "-" + i); } }
+  for (const on of [false, true]) { await code(on); const n = on ? "code" : "as-it-is"; await go(52, 0x20, n); await stand(48, 32); await g.shot(n + "-stands"); for (let i = 0; i < 14; i++) { await life(); await g.key(["ArrowLeft", "ArrowDown", "ArrowLeft", "ArrowUp", "ArrowUp", "ArrowRight", "ArrowLeft"][i % 7], 700); await wait(900); await g.shot(n + "-" + i); } }
   await g.b.close();
 })().catch(e => { console.log("LAB failed", e); process.exit(1); });
