@@ -1014,10 +1014,24 @@ script.textContent = "(" + function () {
     u[page.cursor] = to;
     console.log("questpad: item " + at + " to " + to + " of " + seen.size);
   }
+  // Touch and Click: the page gets the player's touches themselves. In the inventory a click would stop the game, so there they only pick.
+  let clicks = { on: false, items: true }, eaten = false;
+  for (const n of ["pointerdown", "pointermove", "pointerup", "pointercancel", "touchstart", "touchmove", "touchend", "touchcancel", "mousedown", "mousemove", "mouseup", "click", "contextmenu"]) {
+    window.addEventListener(n, e => {
+      if (!e.isTrusted || !clicks.on || e.target !== window.Module?.canvas) return;
+      if (n === "pointerdown") eaten = !!Module.wasmMemory && inventory() === 2; // a touch belongs to where it began
+      if (!eaten) return;
+      e.stopImmediatePropagation();
+      if (e.cancelable) e.preventDefault();
+      if (n === "pointerdown" && clicks.items) pick({ x: e.clientX * devicePixelRatio, y: e.clientY * devicePixelRatio });
+    }, { capture: true, passive: false });
+  }
   document.addEventListener("questpad", e => {
     const m = JSON.parse(e.detail);
     if (m.t === "touch") {
       ownTouch();
+    } else if (m.t === "clicks") {
+      clicks = m;
     } else if (m.t === "pick") {
       pick(m);
     } else if (m.t === "mouse") {

@@ -11,7 +11,7 @@ enum class MouseWay(val title: String, val what: String) {
   OFF("Off", "Touches beside the buttons do nothing."),
   FINGER("Follow Finger", "The pointer goes where you touch the game."),
   DRAG("Drag", "Like a laptop's touchpad: slide anywhere beside the buttons, and the pointer moves as much. Your finger needn't cover it."),
-  CLICK("Touch and Click", "Every touch also clicks. In most quests a click stops the game and opens the engine's menu."),
+  CLICK("Touch and Click", "Every touch also clicks, except in the inventory. In most quests a click stops the game and opens the engine's menu."),
 }
 
 /** Where the pointer is to the finger that it follows; in shares of the game's picture, which is 320 by 240. */
@@ -51,11 +51,12 @@ class TouchMouse(
     set(v) = prefs.edit().putInt("speed", v.coerceIn(SPEEDS)).apply()
 
   /** In the inventory a touch puts the cursor on an item. */
-  private var items: Boolean
+  var items: Boolean
     get() = prefs.getBoolean("items", true)
-    set(v) {
+    private set(v) {
       prefs.edit().putBoolean("items", v).apply()
       use()
+      changed()
     }
 
   private var lastX = 0f

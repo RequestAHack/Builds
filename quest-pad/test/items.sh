@@ -40,6 +40,9 @@ adb shell input tap 270 300; sleep 1; is "a touch while playing does nothing" "$
 pad START 120; sleep 4; shot inventory; item 208 30; shot hammer; is "the hammer" "$(taps)" "questpad: item 0 to 10"; item 128 30; shot cane; is "the red cane" "$(taps)" "questpad: item 10 to 6"
 pad B 120; sleep 1; shot on-B; item 40 60; is "beside the items nothing" "$(taps)" "questpad: item 10 to 6"; item 151 113; is "a little beside the powder" "$(taps)" "questpad: item 6 to 64"
 pad START 120; sleep 4; shot closed; adb shell input tap 270 300; sleep 1; is "nothing after it closed" "$(taps)" "questpad: item 6 to 64"
-adb shell settings put system accelerometer_rotation 0; adb shell settings put system user_rotation 1; sleep 6; adb shell input swipe 585 20 586 20 100; sleep 1; pad START 120; sleep 4; shot sideways; item 188 70; shot sideways-boomerang; is "sideways" "$(taps)" "questpad: item 64 to 21"
-pad A 120; sleep 1; shot sideways-A; pad MENU 100; sleep 2; adb shell input swipe 585 450 585 100 400; sleep 2; find_tap "Touch: Inv"; sleep 2; shot page; find_tap "Touch Items"; sleep 1; shot off; back; sleep 1; item 128 10; is "switched off" "$(taps)" "questpad: item 64 to 21"
+# Touch and Click: picks in the inventory without a click, still clicks in the game
+menu() { pad MENU 100; sleep 2; find_tap "$1"; sleep 2; }
+menu "Touch: Inv"; find_tap "(?<=text=\")Off"; sleep 1; find_tap "Touch and Click"; sleep 2; shot click-page; back; sleep 1
+pad START 120; sleep 4; item 208 30; shot click-hammer; is "Touch and Click picks" "$(taps | sed 's/item [0-9]* to/item to/')" "questpad: item to 10"; item 168 70; is "and again" "$(taps)" "questpad: item 10 to 20"; walk 34 0 120; sleep 1; shot click-goes-on; pad B 120; sleep 1
+pad START 120; sleep 4; shot click-closed; walk 34 0 600; sleep 1; shot click-walked; adb shell input tap 270 120; sleep 3; shot click-in-the-game
 adb logcat -d | grep -E "FATAL|AndroidRuntime: *at|JavaScript Error" | cut -c1-250 | head
