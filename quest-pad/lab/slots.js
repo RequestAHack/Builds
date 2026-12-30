@@ -23,6 +23,7 @@ const { open, play } = require("./lab.js"), online = process.env.ONLINE;
     const r = [];
     for (let i = 256; i < top >> 2; i++) { const p = w[i]; if (!ok(p)) continue; const x = labPage(p); if (x && x.list.every(q => ok(q) && w[q >> 2] < top && w[q >> 2] > 1024 && u[q + 4] < 16 && w[q + 20 >> 2] < 65536)) r.push([i * 4, p, u[p + 13], x.list.length, u[x.g], w[x.g + 32 >> 2]]); }
     return r; });
+  if (!found.length) { console.log("LAB near", JSON.stringify(await g.p.evaluate(() => { const w = new Uint32Array(Module.wasmMemory.buffer), r = []; for (let a = 1869016 - 200; a < 1869016 + 200; a += 4) { const p = w[a >> 2]; if (p) r.push([a, p, ...(p > 3e6 && p < w.length * 4 - 200 && p % 4 === 0 ? [Array.from(w.subarray(p >> 2, (p >> 2) + 10)), w[p >> 2] > 3e6 && w[p >> 2] % 4 === 0 ? Array.from(w.subarray(w[p >> 2] >> 2, (w[p >> 2] >> 2) + 14)) : 0] : [])]); } return [stackSave(), r]; }))); }
   console.log("LAB pointers", JSON.stringify(found));
   for (const f of found.slice(0, 4)) {
     const t = await g.p.evaluate(p => { const x = labPage(p), b = Module.wasmMemory.buffer, u = new Uint8Array(b), w = new Uint32Array(b), s = new Int16Array(b), i32 = new Int32Array(b);
