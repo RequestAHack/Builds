@@ -458,6 +458,7 @@ class GameActivity : Activity(), OnScreenController.ControllerListener {
       "Resume" to {},
       "Save State" to { pad.postDelayed({ showStates(true) }, 150) },
       "Load State" to { pad.postDelayed({ showStates(false) }, 150) },
+      "Ask Before Saving or Loading States" to { pad.postDelayed(::showAsking, 150) },
       "Saved Games of This Quest" to { pad.postDelayed(::showSaves, 150) },
       *video.toTypedArray(),
       "Cheats" to { pad.postDelayed({ showCheats(emptyList()) }, 150) },
@@ -534,12 +535,37 @@ class GameActivity : Activity(), OnScreenController.ControllerListener {
             there.fits -> "Saved " + java.text.DateFormat.getDateTimeInstance(java.text.DateFormat.MEDIUM, java.text.DateFormat.SHORT).format(java.util.Date(there.at))
             else -> "From before the game engine was updated: it can't be loaded any more."
           }, tap = if (!save && there == null) null else ({
-            if (save && there != null) menu.confirm("Replace the state in slot $slot?") { state(save, slot) } else state(save, slot)
+            val what = when {
+              there != null && save -> "Replace the state in slot $slot?"
+              save -> "Save a state in slot $slot?"
+              there?.fits == true -> "Load the state in slot $slot? The game goes back to when it was saved."
+              else -> null // it can't be loaded, and says so
+            }
+            if (what != null && asks(save)) menu.confirm(what) { state(save, slot) } else state(save, slot)
           }))
-        } + MenuRow("States stay when you close the app.", "An update of the game engine ends them, so use the game's own save as well.")
+        } + askRow(menu, save) + MenuRow("States stay when you close the app.", "An update of the game engine ends them, so use the game's own save as well.")
       }
     }) { stateMenu = null }
   }
+
+  /** Whether a state is only saved, or loaded, after a yes: each has its own switch. */
+  private fun asks(save: Boolean) = getSharedPreferences("states", MODE_PRIVATE).getBoolean(if (save) "ask_save" else "ask_load", true)
+
+  private fun askRow(menu: RetroMenu, save: Boolean): MenuRow {
+    val flip = {
+      getSharedPreferences("states", MODE_PRIVATE).edit().putBoolean(if (save) "ask_save" else "ask_load", !asks(save)).apply()
+      menu.refresh()
+    }
+    return MenuRow(
+      if (save) "Ask Before Saving" else "Ask Before Loading",
+      if (save) "OFF: a tap on a slot saves at once, also over a state that is there." else "OFF: a tap on a slot loads it at once.",
+      if (asks(save)) "ON" else "OFF", step = { flip() },
+    ) { flip() }
+  }
+
+  private fun showAsking() = showRetroMenu({ menu ->
+    MenuPage("Save and Load States") { listOf(askRow(menu, true), askRow(menu, false)) }
+  })
 
   private fun state(save: Boolean, slot: Int) = send("t" to "state", "op" to if (save) "save" else "load", "slot" to slot)
 
