@@ -50,6 +50,6 @@ item 208 30; item 208 30; shot hammer-twice; is "another item twice" "$(onb 10)"
 pad START 120; sleep 4; shot closed-hammer-on-B; walk 34 0 600; sleep 1; shot click-walked
 slid() { adb logcat -d | grep -oE "questpad: slid [0-9]+" | tail -1; }
 pad START 120; sleep 2; is "the inventory opens at once" "$(slid)" "questpad: slid 1"; shot at-once; pad START 120; sleep 2; is "and closes at once" "$(slid)" "questpad: slid 1"; shot shut-at-once
-adb logcat -c; menu "Touch: Inv"; shot instant-on; find_tap "Instant Inventory"; sleep 1; shot instant-off; back; sleep 1; pad START 120; sleep 9; shot slid-open; N=$(slid | grep -oE "[0-9]+$"); [ "${N:-0}" -gt 9 ] && echo "CHECK ok: off, it slides ($N)" || echo "CHECK WRONG: off, it slides: $N"; pad START 120; sleep 9; menu "Touch: Inv"; find_tap "Instant Inventory"; sleep 1; back; sleep 1; adb logcat -c; pad START 120; sleep 3; is "on again" "$(slid)" "questpad: slid 1"; pad START 120; sleep 3
+menu "Touch: Inv"; shot instant-on; find_tap "Instant Inventory"; sleep 1; shot instant-off; back; sleep 1; pad START 120; sleep 9; shot slid-open; N=$(slid | grep -oE "[0-9]+$"); [ "${N:-0}" -gt 9 ] && echo "CHECK ok: off, it slides ($N)" || echo "CHECK WRONG: off, it slides: $N"; pad START 120; sleep 9; menu "Touch: Inv"; find_tap "Instant Inventory"; sleep 1; back; sleep 1; pad START 120; sleep 3; is "on again" "$(slid)" "questpad: slid 1"; pad START 120; sleep 3
 adb shell input tap 270 120; sleep 3; shot click-in-the-game
 adb logcat -d | grep -E "FATAL|AndroidRuntime: *at|JavaScript Error" | cut -c1-250 | head
