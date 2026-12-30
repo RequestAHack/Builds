@@ -968,12 +968,60 @@ script.textContent = "(" + function () {
     c.dispatchEvent(new PointerEvent("pointermove", { ...to, button: -1, pointerId: 1, pointerType: "mouse", isPrimary: true }));
     c.dispatchEvent(new MouseEvent("mousemove", to));
   }
+  // The inventory by touch: the cursor goes to the item under the finger; what a button then does with it is the
+  // quest's own affair. The engine's records (ZCSubscreen, SubscrPage, SubscrWidget) are the same in every quest.
+  let shown = 0; // where it keeps which inventory is the one in use
+  function pageOf(p) {
+    const b = Module.wasmMemory.buffer, u = new Uint8Array(b), w = new Uint32Array(b), ok = q => q > 4096 && q % 4 === 0 && q < b.byteLength - 256;
+    if (!ok(p)) return null;
+    const pages = w[p >> 2], n = (w[p + 4 >> 2] - pages) / 36;
+    if (!ok(pages) || !(n >= 1 && n < 256) || n % 1 || u[p + 12] >= n || u[p + 13] > 3) return null;
+    const page = pages + 36 * u[p + 12], from = w[page + 4 >> 2], many = (w[page + 8 >> 2] - from) / 4;
+    if (!ok(from) || !(many >= 1 && many < 2000) || many % 1) return null;
+    const items = Array.from(w.subarray(from >> 2, (from >> 2) + many));
+    return items.every(ok) ? { cursor: page, items, kind: u[p + 13] } : null;
+  }
+  function shownPage() {
+    const w = new Uint32Array(Module.wasmMemory.buffer), look = a => { const x = pageOf(w[a >> 2]); return x?.kind === 0 && pageOf(w[a + 4 >> 2])?.kind === 1 ? x : null; };
+    const x = shown && look(shown);
+    if (x) return x;
+    // among the engine's own variables, below the stack: the inventory, and next to it the bar that is always there
+    for (let a = 1024, end = stackSave(); a < end; a += 4) {
+      const y = w[a >> 2] > 4096 && look(a);
+      if (y) { shown = a; return y; }
+    }
+    return null;
+  }
+  function pick(m) {
+    if (!window.Module?.wasmMemory || paused || !inventory()) return;
+    const r = Module.canvas.getBoundingClientRect(), dpr = window.devicePixelRatio || 1, page = r.width && r.height && shownPage();
+    if (!page) return;
+    // the inventory is 256 wide and stands in the middle of the picture's 320 by 240
+    const x = (m.x / dpr - r.left) / r.width * 320 - 32, y = (m.y / dpr - r.top) / r.height * 240 - 8;
+    const b = Module.wasmMemory.buffer, u = new Uint8Array(b), i16 = new Int16Array(b), i32 = new Int32Array(b), seen = new Set(), at = u[page.cursor];
+    let near = [], best = 13;
+    for (const q of page.items) {
+      const pos = i32[q + 152 >> 2];
+      if (!(i32[q + 20 >> 2] & 1) || seen.has(pos) || pos < 0 || pos > 254) continue; // can't be chosen; the engine takes the first of a number
+      seen.add(pos);
+      if (!(u[q + 4] & 2)) continue; // not there while the inventory is out
+      const far = Math.max(Math.abs(i16[q + 6 >> 1] + 8 - x), Math.abs(i16[q + 8 >> 1] + 8 - y));
+      if (far < best) { best = far; near = []; }
+      if (far === best && far < 13) near.push(pos);
+    }
+    if (!near.length) return;
+    const to = near[(near.indexOf(at) + 1) % near.length]; // two in one place: the next touch gets the other
+    u[page.cursor] = to;
+    console.log("questpad: item " + at + " to " + to + " of " + seen.size);
+  }
   document.addEventListener("questpad", e => {
     const m = JSON.parse(e.detail);
     if (m.t === "touch") {
       ownTouch();
+    } else if (m.t === "pick") {
+      pick(m);
     } else if (m.t === "mouse") {
-      moveMouse(m);
+      if (!window.Module?.wasmMemory || inventory() !== 2) moveMouse(m);
     } else if (m.t === "pause") {
       pause(m.on);
     } else if (m.t === "key") {
