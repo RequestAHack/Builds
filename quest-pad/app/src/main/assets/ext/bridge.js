@@ -943,7 +943,7 @@ script.textContent = "(" + function () {
     step();
     console.log("questpad: Select and Up in the inventory");
   }
-  // The mouse, for the quests that use it: a finger moves it (x, y: to there; dx, dy: that much further). It
+  // The mouse, for the quests that use it: a finger moves it (x, y: to there, or that share of the picture to the left and up of it; dx, dy: that much further). It
   // never clicks: the engine takes a click as a wish for its menu.
   const mouse = { x: 0.5, y: 0.5 }; // where on the game's picture, 0 to 1
   function moveMouse(m) {
@@ -951,8 +951,15 @@ script.textContent = "(" + function () {
     const r = c?.getBoundingClientRect();
     if (!r?.width || !r.height) return;
     const dpr = window.devicePixelRatio || 1, was = { ...mouse }, on = v => Math.min(0.999, Math.max(0, v));
-    mouse.x = on("x" in m ? (m.x / dpr - r.left) / r.width : mouse.x + m.dx / dpr / r.width);
-    mouse.y = on("y" in m ? (m.y / dpr - r.top) / r.height : mouse.y + m.dy / dpr / r.height);
+    if ("x" in m) {
+      mouse.x = on((m.x / dpr - r.left) / r.width - (m.left || 0));
+      mouse.y = on((m.y / dpr - r.top) / r.height - (m.up || 0));
+    } else {
+      // Dragged: never off the room, where a tile of 16 drawn from the pointer on would be out of sight and the
+      // finger wouldn't know where to fetch it. The room is 256 by 168 at (32, 64) of the picture's 320 by 240.
+      mouse.x = Math.min(272 / 320, Math.max(32 / 320, mouse.x + m.dx / dpr / r.width));
+      mouse.y = Math.min(216 / 240, Math.max(64 / 240, mouse.y + m.dy / dpr / r.height));
+    }
     const to = {
       bubbles: true, cancelable: true, composed: true, view: window, button: 0, buttons: 0,
       clientX: r.left + mouse.x * r.width, clientY: r.top + mouse.y * r.height,
