@@ -27,7 +27,7 @@ enum class MouseSpot(val title: String, val left: Float, val up: Float) {
  */
 class TouchMouse(
   context: Context, private val pad: OnScreenController, private val quest: () -> String,
-  private val send: (Map<String, Any>) -> Unit, private val changed: () -> Unit,
+  private val send: (String, Map<String, Any>) -> Unit, private val changed: () -> Unit,
 ) {
   private val prefs = context.getSharedPreferences("mouse", Context.MODE_PRIVATE)
   private val old = context.getSharedPreferences("touch", Context.MODE_PRIVATE) // up to 1.9: only on or off, and it clicked
@@ -50,6 +50,14 @@ class TouchMouse(
     get() = prefs.getInt("speed", 150)
     set(v) = prefs.edit().putInt("speed", v.coerceIn(SPEEDS)).apply()
 
+  /** In the inventory a touch puts the cursor on an item. */
+  private var items: Boolean
+    get() = prefs.getBoolean("items", true)
+    set(v) {
+      prefs.edit().putBoolean("items", v).apply()
+      use()
+    }
+
   private var lastX = 0f
   private var lastY = 0f
   // what the page wasn't told yet: once for each picture is enough
@@ -58,18 +66,20 @@ class TouchMouse(
   private var waiting = false
   private val tell = Runnable {
     waiting = false
-    if (way == MouseWay.FINGER) spot.let { send(mapOf("x" to toX.toDouble(), "y" to toY.toDouble(), "left" to it.left.toDouble(), "up" to it.up.toDouble())) }
-    else send(mapOf("dx" to toX.toDouble(), "dy" to toY.toDouble()))
+    if (way == MouseWay.FINGER) spot.let { send("mouse", mapOf("x" to toX.toDouble(), "y" to toY.toDouble(), "left" to it.left.toDouble(), "up" to it.up.toDouble())) }
+    else send("mouse", mapOf("dx" to toX.toDouble(), "dy" to toY.toDouble()))
     toX = 0f
     toY = 0f
   }
 
   /** The quest or the setting is another one: the pad hands its free fingers over, or keeps them. */
   fun use() {
-    pad.onFreeFinger = if (way == MouseWay.FINGER || way == MouseWay.DRAG) ::finger else null
+    pad.onFreeFinger = if (way == MouseWay.FINGER || way == MouseWay.DRAG || way == MouseWay.OFF && items) ::finger else null
   }
 
   private fun finger(landed: Boolean, x: Float, y: Float) {
+    if (landed && items) send("pick", mapOf("x" to x.toDouble(), "y" to y.toDouble()))
+    if (way == MouseWay.OFF) return
     if (way == MouseWay.FINGER) {
       toX = x
       toY = y
@@ -84,14 +94,16 @@ class TouchMouse(
     pad.postOnAnimation(tell)
   }
 
-  fun root(menu: RetroMenu) = MenuPage("Touch Mouse") {
+  fun root(menu: RetroMenu) = MenuPage("Touch") {
     fun set(change: () -> Unit) {
       change()
       menu.refresh()
     }
     val now = way
     fun <T : Enum<T>> next(all: List<T>, at: T, by: Int) = all[(at.ordinal + by).coerceIn(all.indices)]
+    val flip = { set { items = !items } }
     listOfNotNull(
+      MenuRow("Touch Items in the Inventory", "Touch an item to put the cursor on it, then press A or B as usual.", if (items) "ON" else "OFF", step = { flip() }) { flip() },
       MenuRow("Touch Mouse", now.what, now.title, step = { set { way = next(MouseWay.entries, now, it) } }) {
         menu.choose("Touch Mouse", MouseWay.entries.map { it.title }, now.ordinal) { set { way = MouseWay.entries[it] } }
       },

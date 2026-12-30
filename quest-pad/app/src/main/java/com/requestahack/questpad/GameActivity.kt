@@ -325,7 +325,7 @@ class GameActivity : Activity(), OnScreenController.ControllerListener {
     port?.postMessage(JSONObject().apply { for ((k, v) in kv) put(k, v) })
   }
 
-  private val mouse by lazy { TouchMouse(this, pad, ::touchKey, { send("t" to "mouse", *it.toList().toTypedArray()) }, { engineMenu(false) }) }
+  private val mouse by lazy { TouchMouse(this, pad, ::touchKey, { t, it -> send("t" to t, *it.toList().toTypedArray()) }, { engineMenu(false) }) }
 
   private fun touchKey() = quest ?: intent.getStringExtra("online") ?: "web"
 
@@ -482,7 +482,7 @@ class GameActivity : Activity(), OnScreenController.ControllerListener {
           setWays()
         }.show()
       },
-      "Touch Mouse: ${mouse.way.title}" to { pad.postDelayed({ showRetroMenu(mouse::root) }, 150) },
+      "Touch: Inventory and Mouse" to { pad.postDelayed({ showRetroMenu(mouse::root) }, 150) },
       (if (bar) "Hide website bar" else "Show website bar") to {
         bar = !bar
         showBar()
