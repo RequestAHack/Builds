@@ -925,6 +925,7 @@ script.textContent = "(" + function () {
     return wasShut ? (v > SHUT && v <= 0 ? 2 : 0) : guess ? 1 : 0;
   }
   function playerKey(code, down) {
+    if (down) tapped = onB = -1;
     if (down) held2.add(code); else held2.delete(code);
     if (!down && quiet.delete(code) || down && (quiet.has(code) || ending)) return;
     const open = inventory();
@@ -970,6 +971,11 @@ script.textContent = "(" + function () {
   }
   // The inventory by touch: the cursor goes to the item under the finger; what a button then does with it is the
   // quest's own affair. The engine's records (ZCSubscreen, SubscrPage, SubscrWidget) are the same in every quest.
+  // Touched once more, the item goes on B, as if that had been pressed.
+  let tapped = -1; // the item the last touch chose, till a button is pressed
+  let onB = -1; // the one a touch put on B
+  // game->bwpn: the item on B, as its place and the page. Pressing B on that one again could take it off.
+  const isOnB = (pos, page) => new Uint16Array(Module.wasmMemory.buffer)[new Uint32Array(Module.wasmMemory.buffer)[2760548 >> 2] + 6906 >> 1] === (pos << 8 | page);
   let shown = 0; // where it keeps which inventory is the one in use
   function pageOf(p) {
     const b = Module.wasmMemory.buffer, u = new Uint8Array(b), w = new Uint32Array(b), ok = q => q > 4096 && q % 4 === 0 && q < b.byteLength - 256;
@@ -998,7 +1004,7 @@ script.textContent = "(" + function () {
     if (!page) return;
     // the inventory is 256 wide and stands in the middle of the picture's 320 by 240
     const x = (m.x / dpr - r.left) / r.width * 320 - 32, y = (m.y / dpr - r.top) / r.height * 240 - 8;
-    const b = Module.wasmMemory.buffer, u = new Uint8Array(b), i16 = new Int16Array(b), i32 = new Int32Array(b), seen = new Set(), at = u[page.cursor];
+    const b = Module.wasmMemory.buffer, u = new Uint8Array(b), i16 = new Int16Array(b), i32 = new Int32Array(b), w = new Uint32Array(b), seen = new Set(), at = u[page.cursor];
     let near = [], best = 13;
     for (const q of page.items) {
       const pos = i32[q + 152 >> 2];
@@ -1010,8 +1016,18 @@ script.textContent = "(" + function () {
       if (far === best && far < 13) near.push(pos);
     }
     if (!near.length) return;
-    const to = near[(near.indexOf(at) + 1) % near.length]; // two in one place: the next touch gets the other
-    u[page.cursor] = to;
+    if (at === tapped && near.includes(at) && at !== onB) {
+      onB = at;
+      if (!isOnB(at, u[w[shown >> 2] + 12])) {
+        press("KeyX", true);
+        nativeTimeout(() => press("KeyX", false), 90);
+      }
+      console.log("questpad: item " + at + " on B");
+      return;
+    }
+    const to = near[(near.indexOf(at) + 1) % near.length]; // two in one place: once the one is on B, the next touch gets the other
+    if (to !== at) onB = -1;
+    u[page.cursor] = tapped = to;
     console.log("questpad: item " + at + " to " + to + " of " + seen.size);
   }
   // Touch and Click: the page gets the player's touches themselves. In the inventory a click would stop the game, so there they only pick.

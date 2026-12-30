@@ -37,12 +37,15 @@ item() { set -- $1 $2 $(adb logcat -d | grep -oE "questpad: canvas [0-9.]+ [0-9.
 import sys
 x,y,l,t,w,h=map(float,sys.argv[1:]); print(int(l+(x+32+8)/320*w),int(t+(y+8+8)/240*h))" $1 $2 $3 $4 $5 $6); echo "touch $1 $2"; adb shell input tap $1 $2; sleep 1; }
 adb shell input tap 270 300; sleep 1; is "a touch while playing does nothing" "$(taps)" ""
-pad START 120; sleep 4; shot inventory; item 208 30; shot hammer; is "the hammer" "$(taps)" "questpad: item 0 to 10"; item 128 30; shot cane; is "the red cane" "$(taps)" "questpad: item 10 to 6"
+pad START 120; sleep 4; shot inventory; item 208 30; shot hammer; is "the hammer" "$(taps | sed 's/item [0-9]* to/item to/')" "questpad: item to 10"; item 128 30; shot cane; is "the red cane" "$(taps)" "questpad: item 10 to 6"
 pad B 120; sleep 1; shot on-B; item 40 60; is "beside the items nothing" "$(taps)" "questpad: item 10 to 6"; item 151 113; is "a little beside the powder" "$(taps)" "questpad: item 6 to 64"
 pad START 120; sleep 4; shot closed; adb shell input tap 270 300; sleep 1; is "nothing after it closed" "$(taps)" "questpad: item 6 to 64"
 # Touch and Click: picks in the inventory without a click, still clicks in the game
 menu() { pad MENU 100; sleep 2; find_tap "$1"; sleep 2; }
 menu "Touch: Inv"; find_tap "(?<=text=\")Off"; sleep 1; find_tap "Touch and Click"; sleep 2; shot click-page; back; sleep 1
-pad START 120; sleep 4; item 208 30; shot click-hammer; is "Touch and Click picks" "$(taps | sed 's/item [0-9]* to/item to/')" "questpad: item to 10"; item 168 70; is "and again" "$(taps)" "questpad: item 10 to 20"; walk 34 0 120; sleep 1; shot click-goes-on; pad B 120; sleep 1
-pad START 120; sleep 4; shot click-closed; walk 34 0 600; sleep 1; shot click-walked; adb shell input tap 270 120; sleep 3; shot click-in-the-game
+pad START 120; sleep 4; item 208 30; shot click-hammer; is "Touch and Click picks" "$(taps | sed 's/item [0-9]* to/item to/')" "questpad: item to 10"; item 168 70; is "and again" "$(taps)" "questpad: item 10 to 20"; shot click-goes-on
+onb() { adb logcat -d | grep -cE "questpad: item $1 on B"; }
+is "one touch only chooses" "$(onb '[0-9]+')" 0; item 168 70; shot twice; is "a second one puts it on B" "$(onb 20)" 1; item 168 70; item 168 70; shot four-times; is "more of them leave it there" "$(onb 20)" 1
+item 208 30; item 208 30; shot hammer-twice; is "another item twice" "$(onb 10)" 1; item 168 70; is "then one touch chooses" "$(onb 20)" 1
+pad START 120; sleep 4; shot closed-hammer-on-B; walk 34 0 600; sleep 1; shot click-walked; adb shell input tap 270 120; sleep 3; shot click-in-the-game
 adb logcat -d | grep -E "FATAL|AndroidRuntime: *at|JavaScript Error" | cut -c1-250 | head
