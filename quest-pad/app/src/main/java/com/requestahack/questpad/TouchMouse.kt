@@ -50,6 +50,14 @@ class TouchMouse(
     get() = prefs.getInt("speed", 150)
     set(v) = prefs.edit().putInt("speed", v.coerceIn(SPEEDS)).apply()
 
+  /** The inventory is there at once, and gone at once. */
+  var instant: Boolean
+    get() = prefs.getBoolean("instant", true)
+    private set(v) {
+      prefs.edit().putBoolean("instant", v).apply()
+      changed()
+    }
+
   /** In the inventory a touch puts the cursor on an item. */
   var items: Boolean
     get() = prefs.getBoolean("items", true)
@@ -103,7 +111,9 @@ class TouchMouse(
     val now = way
     fun <T : Enum<T>> next(all: List<T>, at: T, by: Int) = all[(at.ordinal + by).coerceIn(all.indices)]
     val flip = { set { items = !items } }
+    val quick = { set { instant = !instant } }
     listOfNotNull(
+      MenuRow("Instant Inventory", "START opens and closes it at once. Off: it slides, as in the original.", if (instant) "ON" else "OFF", step = { quick() }) { quick() },
       MenuRow("Touch Items in the Inventory", "Touch an item to choose it, and again to put it on B. A works as usual.", if (items) "ON" else "OFF", step = { flip() }) { flip() },
       MenuRow("Touch Mouse", now.what, now.title, step = { set { way = next(MouseWay.entries, now, it) } }) {
         menu.choose("Touch Mouse", MouseWay.entries.map { it.title }, now.ordinal) { set { way = MouseWay.entries[it] } }

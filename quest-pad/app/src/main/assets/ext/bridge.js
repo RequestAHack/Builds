@@ -924,7 +924,19 @@ script.textContent = "(" + function () {
     if (v === SHUT) wasShut = true;
     return wasShut ? (v > SHUT && v <= 0 ? 2 : 0) : guess ? 1 : 0;
   }
+  // Hero.subscr_speed: how many times 3 pixels the inventory slides each frame. Quests may choose 1 to 85; from 59 on it is one frame.
+  const SLIDES = 18143512, AT_ONCE = 60;
+  let slides = 1; // the quest's own
+  function setSlides(instant) {
+    if (!window.Module?.wasmMemory) return;
+    inventory();
+    const w = new Int32Array(Module.wasmMemory.buffer), v = w[SLIDES >> 2];
+    if (!wasShut || !(v >= 1 && v <= 85)) return; // another build of the engine, or no game yet
+    if (v !== AT_ONCE) slides = v;
+    w[SLIDES >> 2] = instant ? AT_ONCE : slides;
+  }
   function playerKey(code, down) {
+    if (down) setSlides(clicks.instant);
     if (down) tapped = onB = -1;
     if (down) held2.add(code); else held2.delete(code);
     if (!down && quiet.delete(code) || down && (quiet.has(code) || ending)) return;
@@ -1031,7 +1043,7 @@ script.textContent = "(" + function () {
     console.log("questpad: item " + at + " to " + to + " of " + seen.size);
   }
   // Touch and Click: the page gets the player's touches themselves. In the inventory a click would stop the game, so there they only pick.
-  let clicks = { on: false, items: true }, eaten = false;
+  let clicks = { on: false, items: true, instant: true }, eaten = false;
   for (const n of ["pointerdown", "pointermove", "pointerup", "pointercancel", "touchstart", "touchmove", "touchend", "touchcancel", "mousedown", "mousemove", "mouseup", "click", "contextmenu"]) {
     window.addEventListener(n, e => {
       if (!e.isTrusted || !clicks.on || e.target !== window.Module?.canvas) return;
@@ -1048,6 +1060,7 @@ script.textContent = "(" + function () {
       ownTouch();
     } else if (m.t === "clicks") {
       clicks = m;
+      setSlides(m.instant);
     } else if (m.t === "pick") {
       pick(m);
     } else if (m.t === "mouse") {

@@ -48,4 +48,7 @@ onb() { adb logcat -d | grep -cE "questpad: item $1 on B"; }
 is "one touch only chooses" "$(onb '[0-9]+')" 0; item 168 70; shot twice; is "a second one puts it on B" "$(onb 20)" 1; item 168 70; item 168 70; shot four-times; is "more of them leave it there" "$(onb 20)" 1
 item 208 30; item 208 30; shot hammer-twice; is "another item twice" "$(onb 10)" 1; item 168 70; is "then one touch chooses" "$(onb 20)" 1
 pad START 120; sleep 4; shot closed-hammer-on-B; walk 34 0 600; sleep 1; shot click-walked; adb shell input tap 270 120; sleep 3; shot click-in-the-game
+slid() { adb logcat -d | grep -oE "questpad: slid [0-9]+" | tail -1; }
+pad START 120; sleep 2; is "the inventory opens at once" "$(slid)" "questpad: slid 1"; shot at-once; pad START 120; sleep 2; is "and closes at once" "$(slid)" "questpad: slid 1"; shot shut-at-once
+menu "Touch: Inv"; shot instant-on; find_tap "Instant Inventory"; sleep 1; shot instant-off; back; sleep 1; pad START 120; sleep 4; N=$(slid | grep -oE "[0-9]+$"); [ "${N:-0}" -gt 9 ] && echo "CHECK ok: off, it slides ($N)" || echo "CHECK WRONG: off, it slides: $N"; pad START 120; sleep 3
 adb logcat -d | grep -E "FATAL|AndroidRuntime: *at|JavaScript Error" | cut -c1-250 | head
