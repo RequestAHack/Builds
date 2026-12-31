@@ -9,6 +9,7 @@ import android.os.Bundle;
 import android.util.Log;
 import android.webkit.ConsoleMessage;
 import android.webkit.JavascriptInterface;
+import android.webkit.MimeTypeMap;
 import android.webkit.RenderProcessGoneDetail;
 import android.webkit.WebChromeClient;
 import android.webkit.WebResourceRequest;
@@ -18,8 +19,12 @@ import android.webkit.WebView;
 import android.webkit.WebViewClient;
 import android.widget.FrameLayout;
 import java.io.ByteArrayInputStream;
+import java.io.File;
+import java.io.FileInputStream;
 import java.io.IOException;
 import java.util.regex.Pattern;
+import org.json.JSONException;
+import org.json.JSONObject;
 
 /** The quests of ZQuest Classic's site to choose from: the page in assets/browse. */
 public final class BrowseActivity extends Activity {
@@ -47,7 +52,9 @@ public final class BrowseActivity extends Activity {
         });
         web.setWebViewClient(new WebViewClient() {
             @Override public WebResourceResponse shouldInterceptRequest(WebView v, WebResourceRequest r) {
-                return HOST.equals(r.getUrl().getHost()) ? own(r.getUrl().getLastPathSegment()) : null;
+                if (!HOST.equals(r.getUrl().getHost())) return null;
+                String path = r.getUrl().getPath();
+                return path != null && path.startsWith("/kept/") ? kept(path.substring(6)) : own(r.getUrl().getLastPathSegment());
             }
 
             /** Unanswered, the phone would end the whole app. */
@@ -89,7 +96,48 @@ public final class BrowseActivity extends Activity {
         return new WebResourceResponse("text/plain", "utf-8", 404, "Not Found", null, new ByteArrayInputStream(new byte[0]));
     }
 
+    /** A picture of a downloaded quest. */
+    private WebResourceResponse kept(String path) {
+        File f = Downloads.file(this, path);
+        String type = f == null ? null : MimeTypeMap.getSingleton().getMimeTypeFromExtension(path.substring(path.lastIndexOf('.') + 1).toLowerCase());
+        try {
+            if (type != null && type.startsWith("image/")) return new WebResourceResponse(type, null, new FileInputStream(f));
+        } catch (IOException e) {
+            Log.w("QuestPad", "browse: no " + path);
+        }
+        return own(null);
+    }
+
     private final class Page {
+        @JavascriptInterface public String kept() {
+            return Downloads.all(BrowseActivity.this, true).toString();
+        }
+
+        /** Whether the game's engine has been here: the site keeps that by itself once a game has run. */
+        @JavascriptInterface public boolean engineKept() {
+            return getSharedPreferences("offline", MODE_PRIVATE).getBoolean("engine", false);
+        }
+
+        @JavascriptInterface public void download(String quest) {
+            try {
+                Downloads.start(getApplicationContext(), new JSONObject(quest));
+            } catch (JSONException e) {
+                Log.w("QuestPad", "download: " + e);
+            }
+        }
+
+        @JavascriptInterface public String progress(String id) {
+            return Downloads.progress(id);
+        }
+
+        @JavascriptInterface public void cancel(String id) {
+            Downloads.cancel(getApplicationContext(), id);
+        }
+
+        @JavascriptInterface public void remove(String id) {
+            Downloads.remove(getApplicationContext(), id);
+        }
+
         @JavascriptInterface public void play(String open, String name) {
             if (open == null || !QUEST.matcher(open).matches()) return;
             runOnUiThread(() -> startActivity(new Intent(BrowseActivity.this, GameActivity.class).putExtra("online", open).putExtra("name", name)));

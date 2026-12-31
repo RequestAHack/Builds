@@ -830,10 +830,44 @@ script.textContent = "(" + function () {
     console.log("questpad: diagonal walking " + d);
     if (d !== null) tell({ t: "ways", ways: d ? 8 : 4 });
   }
+  // ---- downloaded quests: the app has their files, and the site's entry for each as it was then.
+  const SITE_FILES = "https://data.zquestclassic.com/", asked = new Map();
+  let asks = 0;
+  /** The bytes, or null: the app hasn't got it. */
+  const appFile = path => quest.then(() => new Promise(done => {
+    const id = ++asks, end = v => { asked.delete(id); done(v); }, one = { parts: [], end };
+    asked.set(id, one);
+    one.late = nativeTimeout(() => { console.warn("questpad: no answer for " + path); end(null); }, 10000);
+    tell({ t: "file", id, path });
+  }));
+  function appGives(m) {
+    const one = asked.get(m.id);
+    if (!one) return;
+    clearTimeout(one.late);
+    if (m.data !== undefined) { one.parts.push(Uint8Array.from(atob(m.data), c => c.charCodeAt(0))); return; }
+    one.end(m.found ? new Blob(one.parts) : null);
+  }
+  async function fromDownload(path, online) {
+    if (path === "manifest.json") {
+      const b = await appFile("kept"), own = b ? JSON.parse(await b.text()) : {};
+      if (!Object.keys(own).length) return null;
+      let all = {};
+      try { const r = await online(); if (r.ok) all = await r.json(); } catch { console.log("questpad: only the downloaded quests"); }
+      return new Response(JSON.stringify({ ...all, ...own }), { headers: { "Content-Type": "application/json" } });
+    }
+    if (!path.startsWith("quests/")) return null;
+    path = path.replace(/\.qst\.gz$/, ".qst");
+    const b = await appFile(path);
+    if (!b) return null;
+    console.log("questpad: from the download, " + path + ", " + b.size);
+    return new Response(b, { headers: { "Content-Type": "application/octet-stream", "Content-Length": b.size } });
+  }
   const plainFetch = window.fetch;
   window.fetch = async function (...a) {
-    const r = await plainFetch.apply(this, a);
-    const u = decodeURI(String(a[0]?.url || a[0]));
+    let u = String(a[0]?.url || a[0]);
+    try { u = decodeURI(u); } catch { /* a % of its own */ }
+    const kept = u.startsWith(SITE_FILES) ? await fromDownload(u.slice(SITE_FILES.length), () => plainFetch.apply(this, a)) : null;
+    const r = kept || await plainFetch.apply(this, a);
     if (/\.qst(\?|$)/i.test(u) && r.ok) r.clone().arrayBuffer().then(b => sayWays(new Uint8Array(b))).catch(() => {});
     return r;
   };
@@ -877,6 +911,7 @@ script.textContent = "(" + function () {
       try { await (await fetch(u)).arrayBuffer(); got++; } catch (e) { console.log("questpad: not kept " + u); }
     }
     console.log("questpad: ready for offline, had " + had + ", got " + got);
+    tell({ t: "offline" });
   }
   /** The cheat engine beside the game, over its memory. */
   async function startWorker() {
@@ -1084,6 +1119,8 @@ script.textContent = "(" + function () {
       lines.clear();
     } else if (m.t === "test") {
       new Function("page", m.code)({ gameTime, sound: f => { testSound = f; } });
+    } else if (m.t === "file") {
+      appGives(m);
     } else if (m.t === "worker") {
       workerCode(m.code);
     } else if (m.t === "chunk") {

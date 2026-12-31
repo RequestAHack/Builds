@@ -250,9 +250,29 @@ class GameActivity : Activity(), OnScreenController.ControllerListener {
     }.start()
   }
 
+  /** The page asks for one of the site's files: from the download, if there is one. "kept": the downloaded quests' list. */
+  private fun giveFile(id: Int, path: String) {
+    val p = port
+    Thread {
+      val all = try {
+        if (path == "kept") Downloads.all(this, false).toString().toByteArray() else Downloads.file(this, path)?.readBytes()
+      } catch (e: IOException) {
+        Log.e(TAG, "file", e)
+        null
+      }
+      if (all != null) for (at in all.indices step CHUNK) {
+        val part = Base64.encodeToString(all, at, minOf(CHUNK, all.size - at), Base64.NO_WRAP)
+        runOnUiThread { if (port === p) send("t" to "file", "id" to id, "data" to part) }
+      }
+      runOnUiThread { if (port === p) send("t" to "file", "id" to id, "found" to (all != null)) }
+    }.start()
+  }
+
   private fun received(m: JSONObject, title: String) {
     when (m.optString("t")) {
       "cheat" -> CheatCore.received(m)
+      "file" -> giveFile(m.optInt("id"), m.optString("path"))
+      "offline" -> getSharedPreferences("offline", MODE_PRIVATE).edit().putBoolean("engine", true).apply()
       "ways" -> {
         questWays = m.optInt("ways")
         setWays()
