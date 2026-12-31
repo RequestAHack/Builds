@@ -33,7 +33,7 @@ import zipfile
 z=zipfile.ZipFile('b.zip'); print('CHECK zip', z.testzip())
 for i in z.infolist(): print('CHECK  ', i.filename, i.file_size)
 s=[n for n in z.namelist() if n.endswith('.sav')]
-open('pc.sav','wb').write(z.read(s[0])) if s else None
+b=z.read(s[0]); open('pc.sav','wb').write(b); import base64; print('CHECK sav', base64.b64encode(b).decode())
 P
 # as on a new phone
 adb shell pm clear $PKG; app; shot emptied
@@ -45,5 +45,5 @@ pad START; sleep 8; menu "Load State"; shot slots; find_tap "Slot 1"; sleep 3; f
 # the save of one quest file, for the same quest under another name
 quests Second_Quest.qst; adb push pc.sav /sdcard/Download/from-pc.sav >/dev/null; adb shell am broadcast -a android.intent.action.MEDIA_SCANNER_SCAN_FILE -d file:///sdcard/Download/from-pc.sav >/dev/null
 app; files "Import a .sav"; shot pick-sav; find_tap '(?<=text=")from-pc'; sleep 15; shot which; find_tap "Second Quest"; sleep 6; shot imported; said; find_tap '(?<=")(?i:ok)(?=")'
-find_tap "Second Quest"; sleep 3; shot second-asks; find_tap "Continue"; sleep 50; shot second-opened; pad START; sleep 8; shot second-plays; adb logcat -d | grep -oE "questpad: saves of.*" | tail -1
+find_tap "Second Quest"; sleep 3; shot second-asks; find_tap "Continue"; sleep 50; shot second-opened; pad START; sleep 8; shot second-plays; app; files "Back up saves"; find_tap '(?<=")(?i:save)(?=")'; sleep 25; said; adb logcat -d | grep -oE "questpad: saves of.*" | tail -1
 adb logcat -d | grep -E "FATAL|AndroidRuntime: *at|questpad: (list|read|write|look|put|finish):|W QuestPad" | cut -c1-250 | head -20

@@ -40,6 +40,8 @@ object SavesFile {
   private const val TAG = "QuestPad"
   private const val PAGE = GameActivity.SITE + "?questpad-saves=1"
   private const val PART = 393216
+  /** An added quest as the engine writes it in a save, from its own folder /quests. It goes on only with a save that names the quest so. */
+  private const val OWN = "../questpad/"
   private const val INFO = "questpad.json"
   private val main = Handler(Looper.getMainLooper())
 
@@ -286,7 +288,7 @@ object SavesFile {
     val i = chosen.take()
     if (i < 0) return "Nothing was changed" to "The save wasn't brought in."
     val as0 = if (name.endsWith(".sav", true)) name else "$name.sav"
-    if (i < own.size) page.ask("put", "name" to as0, "path" to "/questpad/" + own[i].name) else page.ask("put", "name" to as0)
+    if (i < own.size) page.ask("put", "name" to as0, "path" to OWN + own[i].name) else page.ask("put", "name" to as0)
     val r = finish(a, page)
     return "Save brought in" to if (r.getInt("same") > 0) "It was already on the phone." else "Open ${names[i].removeSuffix(" (online quest)")} to play it. If that quest has other saves, choose it from the list."
   }
