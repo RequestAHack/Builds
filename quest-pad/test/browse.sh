@@ -26,7 +26,7 @@ fresh; seek "wizzrobe" "Big Day Out"; tab "Download for offline play"; sleep 2; 
 adb shell find $DIR/online -type f | sed 's/.*files.online.//' | head -60; adb shell du -sh $DIR/online $DIR/online-part
 adb shell cmd connectivity airplane-mode enable; adb shell svc wifi disable; adb shell svc data disable; sleep 4; adb logcat -c
 fresh; shot offline-list; find_tap "(?<=\")Downloaded(?=\")"; sleep 3; shot kept; find_tap "Big Day Out"; sleep 4; shot offline-quest; adb shell input tap 311 1113; sleep 70; shot offline-playing
-press() { adb shell input swipe $1 $2 $1 $2 150; sleep ${3:-2}; }; press 485 970; press 330 1125 8; shot offline-further; press 330 1125 6; press 485 970 4; press 330 1125 4; press 485 970 6; shot offline-in-the-game
-adb logcat -d | grep -E "from the download|only the downloaded|error fetching|questpad: saves of" | cut -c1-200 | head -20
+press() { adb shell input swipe $1 $2 $1 $2 ${4:-300}; sleep ${3:-1}; }; press 200 943; press 485 970; press 485 970; press 330 1125 4 500; shot offline-named; press 330 1125 10 500; shot offline-further; for i in 1 2 3 4 5 6; do press 330 1125 2 200; press 485 970 2 200; done; shot offline-in-the-game
+adb logcat -d | grep -E "from the download|only the downloaded|error fetching|questpad: (saves of|diagonal|no answer)" | cut -c1-200 | head -20
 adb shell input keyevent BACK; sleep 2; find_tap "Quit to quest list"; sleep 2; find_tap "(?i:quit)(?=\"[^>]*Button)"; sleep 4; shot back-again; find_tap "Remove download"; sleep 1; find_tap "Tap again"; sleep 3; shot removed; adb shell ls $DIR/online/quests/purezc
 adb logcat -d | grep -E "FATAL|AndroidRuntime: *at|download:|browse:" | cut -c1-250 | head -30
