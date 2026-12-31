@@ -8,10 +8,11 @@ i=Image.open('s.png').convert('RGB'); i.thumbnail((620,620)); b=io.BytesIO(); i.
 print('SHOT',sys.argv[1],base64.b64encode(b.getvalue()).decode())
 P
 }
-find_tap() { adb shell uiautomator dump /sdcard/u.xml >/dev/null 2>&1; xy=$(adb shell cat /sdcard/u.xml | python3 -c "
+try_tap() { adb shell uiautomator dump /sdcard/u.xml >/dev/null 2>&1; xy=$(adb shell cat /sdcard/u.xml | python3 -c "
 import re,sys
 m=re.search(r'(?:text|content-desc)=\"[^\"]*(?:'+sys.argv[1]+r')[^\"]*\"[^>]*bounds=\"\[(\d+),(\d+)\]\[(\d+),(\d+)\]',sys.stdin.read())
-print((int(m[1])+int(m[3]))//2,(int(m[2])+int(m[4]))//2) if m else None" "$1"); echo "tap $1: $xy"; [ "$xy" = None ] || adb shell input tap $xy; }
+print((int(m[1])+int(m[3]))//2,(int(m[2])+int(m[4]))//2) if m else None" "$1"); [ "$xy" = None ] || [ -z "$xy" ] || adb shell input tap $xy; }
+find_tap() { for t in 1 2 3 4; do try_tap "$1"; [ "$xy" = None ] || [ -z "$xy" ] || [ "$xy" = "0 0" ] || break; sleep 1; done; echo "tap $1: $xy"; }
 sees() { adb shell uiautomator dump /sdcard/u.xml >/dev/null 2>&1; adb shell cat /sdcard/u.xml | grep -q "$2" && echo "CHECK ok: $1" || echo "CHECK WRONG: $1"; }
 # A quest is played so that the engine is kept, others are downloaded, and one of those starts with no internet.
 DIR=/sdcard/Android/data/$PKG/files; tab() { find_tap "(?<=\")$1(?=\")"; }
@@ -21,8 +22,7 @@ adb shell wm size 540x1170; adb shell wm density 210; adb install -r "$1"; adb l
 fresh; sleep 65; fresh; sees "warm up" "Rite"; sleep 2
 seek "islands%sof%szelda" "The Islands of Zelda"; adb shell input tap 311 1113; sleep 110; shot playing; adb logcat -d | grep -oE "questpad: ready for offline.*" | tail -1
 adb shell input keyevent BACK; sleep 2; find_tap "Quit to quest list"; sleep 2; find_tap "(?i:quit)(?=\"[^>]*Button)"; sleep 4; shot came-back
-fresh; seek "wizzrobe" "Big Day Out"; tab "Download for offline play"; sleep 2; shot downloading; adb shell input keyevent BACK; sleep 1
-adb shell input keyevent BACK; sleep 2; find_tap "Browse quests online"; sleep 10; seek "rite%sof" "Rite of the Storm"; tab "Download for offline play"; sleep 40; shot downloaded; sees "says so" "It plays without internet"
+fresh; seek "wizzrobe" "Big Day Out"; tab "Download for offline play"; sleep 2; shot downloading; adb shell input keyevent BACK; sleep 2; adb shell input tap 520 80; sleep 2; shot cleared; seek "rite%sof" "Rite of the Storm"; tab "Download for offline play"; sleep 40; shot downloaded; sees "says so" "It plays without internet"
 adb shell find $DIR/online -type f | sed 's/.*files.online.//' | head -60; adb shell du -sh $DIR/online $DIR/online-part
 adb shell cmd connectivity airplane-mode enable; adb shell svc wifi disable; adb shell svc data disable; sleep 4; adb logcat -c
 fresh; shot offline-list; find_tap "(?<=\")Downloaded(?=\")"; sleep 3; shot kept; find_tap "Rite of the Storm"; sleep 4; shot offline-quest; adb shell input tap 311 1113; sleep 70; shot offline-playing
