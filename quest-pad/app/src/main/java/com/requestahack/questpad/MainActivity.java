@@ -22,7 +22,7 @@ import java.util.List;
 
 /** The quest list. */
 public final class MainActivity extends Activity {
-    private static final int PICK = 1;
+    private static final int PICK = 1, BACK_UP = 2, BRING_IN = 3;
     private LinearLayout list;
 
     @Override protected void onCreate(Bundle state) {
@@ -37,6 +37,7 @@ public final class MainActivity extends Activity {
         page.addView(text("Plays ZQuest Classic / Zelda Classic quests. Unofficial; needs internet the first time.", 14));
         page.addView(button("Add a quest (.qst)", v -> pick()));
         page.addView(button("Browse quests online", v -> startActivity(new Intent(this, BrowseActivity.class))));
+        page.addView(button("Back up or restore saves", v -> saves()));
         list = new LinearLayout(this);
         list.setOrientation(LinearLayout.VERTICAL);
         page.addView(list);
@@ -116,18 +117,35 @@ public final class MainActivity extends Activity {
         startActivity(i);
     }
 
+    private void saves() {
+        new AlertDialog.Builder(this).setTitle("Your saves")
+                .setItems(new String[] {"Back up saves to a file", "Restore a backup", "Import a .sav from the website or a PC"}, (d, i) -> {
+                    if (i == 0) {
+                        String day = java.time.LocalDate.now().toString();
+                        ask(new Intent(Intent.ACTION_CREATE_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("application/zip")
+                                .putExtra(Intent.EXTRA_TITLE, "Quest Pad backup " + day + ".zip"), BACK_UP);
+                    } else ask(new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*"), BRING_IN);
+                }).setNegativeButton("Cancel", null).show();
+    }
+
     private void pick() {
-        Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*");
+        ask(new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*"), PICK);
+    }
+
+    private void ask(Intent i, int what) {
         try {
-            startActivityForResult(i, PICK);
+            startActivityForResult(i, what);
         } catch (android.content.ActivityNotFoundException e) {
             Toast.makeText(this, "No file picker on this phone", Toast.LENGTH_LONG).show();
         }
     }
 
     @Override protected void onActivityResult(int request, int result, Intent data) {
-        if (request != PICK || result != RESULT_OK || data == null || data.getData() == null) return;
+        if (result != RESULT_OK || data == null || data.getData() == null) return;
         Uri uri = data.getData();
+        if (request == BACK_UP) SavesFile.backUp(this, uri, this::refresh);
+        if (request == BRING_IN) SavesFile.bringIn(this, uri, this::refresh);
+        if (request != PICK) return;
         new Thread(() -> {
             String error = null;
             try {
