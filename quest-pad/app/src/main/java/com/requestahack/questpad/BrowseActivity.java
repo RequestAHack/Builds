@@ -9,6 +9,7 @@ import android.os.Bundle;
 import android.util.Log;
 import android.webkit.ConsoleMessage;
 import android.webkit.JavascriptInterface;
+import android.webkit.RenderProcessGoneDetail;
 import android.webkit.WebChromeClient;
 import android.webkit.WebResourceRequest;
 import android.webkit.WebResourceResponse;
@@ -47,6 +48,13 @@ public final class BrowseActivity extends Activity {
         web.setWebViewClient(new WebViewClient() {
             @Override public WebResourceResponse shouldInterceptRequest(WebView v, WebResourceRequest r) {
                 return HOST.equals(r.getUrl().getHost()) ? own(r.getUrl().getLastPathSegment()) : null;
+            }
+
+            /** Unanswered, the phone would end the whole app. */
+            @Override public boolean onRenderProcessGone(WebView v, RenderProcessGoneDetail d) {
+                Log.w("QuestPad", "browse: the page's process ended, crashed " + d.didCrash());
+                if (!isFinishing()) recreate();
+                return true;
             }
 
             @Override public boolean shouldOverrideUrlLoading(WebView v, WebResourceRequest r) {
