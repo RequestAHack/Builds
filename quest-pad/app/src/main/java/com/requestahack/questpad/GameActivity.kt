@@ -1029,7 +1029,7 @@ class GameActivity : Activity(), OnScreenController.ControllerListener {
     super.onDestroy()
   }
 
-  private companion object {
+  companion object {
     const val TAG = "QuestPad"
     const val SITE = "https://web.zquestclassic.com/play/"
     const val CHUNK = 393216
