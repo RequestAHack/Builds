@@ -133,7 +133,7 @@ class GameActivity : Activity(), OnScreenController.ControllerListener {
 
   private fun start(i: Intent) {
     quest = i.getStringExtra("quest")
-    val online = i.getStringExtra("online")?.takeIf { it.matches(Regex("quests/[a-z0-9]+/[0-9]+")) }
+    val online = i.getStringExtra("online")?.takeIf { BrowseActivity.QUEST.matcher(it).matches() }
     bar = quest == null && online == null
     session?.let {
       view.releaseSession()
@@ -191,7 +191,7 @@ class GameActivity : Activity(), OnScreenController.ControllerListener {
     s.open(engine)
     view.setSession(s)
     val name = quest
-    val url = SITE + if (name != null) "?open=/questpad/" + Uri.encode(name) else if (online != null) "?open=$online" else ""
+    val url = SITE + if (name != null) "?open=/questpad/" + Uri.encode(name) else if (online != null) "?open=" + Uri.encode(online, "/") else ""
     val anew = when {
       !url.contains("?open=") -> ""
       i.getBooleanExtra("new", false) -> "&new=1"
@@ -612,7 +612,7 @@ class GameActivity : Activity(), OnScreenController.ControllerListener {
     send("t" to "test", "code" to code)
   }
 
-  private fun gameName() = (quest ?: "Quest Pad").removeSuffix(".qst")
+  private fun gameName() = (quest ?: intent.getStringExtra("name") ?: "Quest Pad").removeSuffix(".qst")
 
   /** The recording or the live stream that runs (record/GameRecorder.kt); it is set and cleared on the UI thread. */
   private var recorder: GameRecorder? = null

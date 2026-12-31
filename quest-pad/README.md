@@ -16,6 +16,9 @@ without the pauses. A stream key stays in the app's private storage on the phone
 The pad, its layout editor, the cheat menus and the recorder are from hakuX Cheats, which is
 based on [hakuX](https://github.com/rfandango/hakuX), changed for this app. The
 cheat engine (`app/src/main/assets/ext/engine.js`) follows hakuX Cheats' own.
+The online quest list shows the quests of ZQuest Classic's site. Its heading typeface is
+Pixelify Sans (SIL Open Font License, `app/src/main/assets/browse/pixelify-OFL.txt`).
+
 Licence: GPL-3.0-or-later (`LICENSE`).
 
 `build-key.jks` signs the builds so that a newer one installs over an older one. It
