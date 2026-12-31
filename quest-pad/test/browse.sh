@@ -30,3 +30,4 @@ for i in 1 2 3 4 5 6; do adb shell input tap 311 1000; sleep 3; done; shot offli
 adb logcat -d | grep -E "from the download|only the downloaded|error fetching|questpad: saves of" | cut -c1-200 | head -20
 adb shell input keyevent BACK; sleep 2; find_tap "Quit to quest list"; sleep 2; find_tap "(?i:quit)(?=\"[^>]*Button)"; sleep 4; shot back-again; find_tap "Remove download"; sleep 1; find_tap "Tap again"; sleep 3; shot removed; adb shell ls $DIR/online/quests/purezc
 adb logcat -d | grep -E "FATAL|AndroidRuntime: *at|download:|browse:" | cut -c1-250 | head -30
+
