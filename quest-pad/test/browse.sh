@@ -22,12 +22,11 @@ adb shell wm size 540x1170; adb shell wm density 210; adb install -r "$1"; adb l
 fresh; sleep 65; fresh; sees "warm up" "Rite"; sleep 2
 seek "islands%sof%szelda" "The Islands of Zelda"; adb shell input tap 311 1113; sleep 110; shot playing; adb logcat -d | grep -oE "questpad: ready for offline.*" | tail -1
 adb shell input keyevent BACK; sleep 2; find_tap "Quit to quest list"; sleep 2; find_tap "(?i:quit)(?=\"[^>]*Button)"; sleep 4; shot came-back
-fresh; seek "wizzrobe" "Big Day Out"; tab "Download for offline play"; sleep 2; shot downloading; adb shell input keyevent BACK; sleep 2; adb shell input tap 520 80; sleep 2; shot cleared; seek "rite%sof" "Rite of the Storm"; tab "Download for offline play"; sleep 40; shot downloaded; sees "says so" "It plays without internet"
+fresh; seek "wizzrobe" "Big Day Out"; tab "Download for offline play"; sleep 2; shot downloading; sleep 45; shot downloaded; sees "says so" "It plays without internet"
 adb shell find $DIR/online -type f | sed 's/.*files.online.//' | head -60; adb shell du -sh $DIR/online $DIR/online-part
 adb shell cmd connectivity airplane-mode enable; adb shell svc wifi disable; adb shell svc data disable; sleep 4; adb logcat -c
-fresh; shot offline-list; find_tap "(?<=\")Downloaded(?=\")"; sleep 3; shot kept; find_tap "Rite of the Storm"; sleep 4; shot offline-quest; adb shell input tap 311 1113; sleep 70; shot offline-playing
-for i in 1 2 3 4 5 6; do adb shell input tap 311 1000; sleep 3; done; shot offline-further
+fresh; shot offline-list; find_tap "(?<=\")Downloaded(?=\")"; sleep 3; shot kept; find_tap "Big Day Out"; sleep 4; shot offline-quest; adb shell input tap 311 1113; sleep 70; shot offline-playing
+press() { adb shell input swipe $1 $2 $1 $2 150; sleep ${3:-2}; }; press 485 970; press 330 1125 8; shot offline-further; press 330 1125 6; press 485 970 4; press 330 1125 4; press 485 970 6; shot offline-in-the-game
 adb logcat -d | grep -E "from the download|only the downloaded|error fetching|questpad: saves of" | cut -c1-200 | head -20
 adb shell input keyevent BACK; sleep 2; find_tap "Quit to quest list"; sleep 2; find_tap "(?i:quit)(?=\"[^>]*Button)"; sleep 4; shot back-again; find_tap "Remove download"; sleep 1; find_tap "Tap again"; sleep 3; shot removed; adb shell ls $DIR/online/quests/purezc
 adb logcat -d | grep -E "FATAL|AndroidRuntime: *at|download:|browse:" | cut -c1-250 | head -30
-
