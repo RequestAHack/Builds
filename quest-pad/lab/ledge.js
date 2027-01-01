@@ -32,10 +32,13 @@ const { open, play } = require("./lab.js"), online = process.env.ONLINE;
   const T = 22805640, S = 848; await g.p.evaluate(([T, S]) => { const w = new Int32Array(Module.wasmMemory.buffer); for (let i = 20; i < 400; i++) w[(T + i * S - 8) >> 2] |= 128; }, [T, S]);
   const only = list => g.p.evaluate(list => { const b = Module.wasmMemory.buffer, u = new Uint8Array(b), w = new Uint32Array(b), at = w[(w[2760548 >> 2] + 272) >> 2]; for (const i of [19, 56, 89, 91, 121, 130, 132, 133, 134, 153, 210]) u[at + (i >> 3)] &= ~(1 << (i & 7)); for (const i of list) u[at + (i >> 3)] |= 1 << (i & 7); }, list);
   const B = "KeyX", L = "ArrowLeft";
-  await only([89]); await go(11, 0x05, "hook"); await life(); await stand(224, 16); await g.key("ArrowDown", 250); await wait(300);
-  for (const d of [0, 60, 120, 200, 300, 420, 560]) { await life(); g.key(B, 60); await wait(60 + d); await g.shot("t" + d); await wait(1500); console.log("LAB t", d, await where()); }
-  await only([89]); await go(11, 0x37, "pit"); await stand(176, 48); await g.key("ArrowDown", 60); await wait(300); g.key(B, 60); await wait(160); await g.shot("pit-fly"); await wait(1500); console.log("LAB pit", await where());
-  await only([130]); await go(11, 0x05, "switch"); await stand(190, 80);
-  for (const k of ["KeyA", "KeyS", "KeyQ", "KeyW", "KeyD", "KeyC"]) { await life(); await g.key(k, 120); await wait(1800); await g.shot("who-" + k); }
+  await only([89, 240]); await g.p.evaluate(() => { const b = Module.wasmMemory.buffer, u = new Uint8Array(b), w = new Uint32Array(b), at = w[(w[2760548 >> 2] + 272) >> 2]; u[at + 30] |= 1; });
+  await go(11, 0x05, "two"); await life(); await stand(224, 16); await g.key("ArrowDown", 250); await wait(300);
+  for (const d of [0, 120, 300, 600]) { await life(); g.key(B, 60); await wait(60 + d); await g.shot("down" + d); await wait(2500); console.log("LAB down", d, await where()); }
+  await g.key("ArrowUp", 250); await wait(300); for (const d of [0, 120, 300, 600]) { await life(); g.key(B, 60); await wait(60 + d); await g.shot("up" + d); await wait(2500); console.log("LAB up", d, await where()); if (+(await where()).split(" ")[1] > 100) break; } await g.shot("after-up");
+  await g.p.evaluate(() => { const b = Module.wasmMemory.buffer, u = new Uint8Array(b), w = new Uint32Array(b), at = w[(w[2760548 >> 2] + 272) >> 2]; u[at + 30] &= ~1; });
+  await only([130]); await go(11, 0x05, "switch"); await stand(190, 80); await g.key("KeyS", 120); await wait(1500);
+  await g.key("Enter", 120); await wait(2500); await g.shot("inv"); for (let i = 0; i < 2; i++) { await g.key("ArrowRight", 100); await wait(500); } await g.shot("inv2"); await g.key("Enter", 120); await wait(2500); await g.shot("out");
+  for (let i = 0; i < 12; i++) { await life(); await stand(172, 64 + 16 * (i % 3)); await g.key(L, 60); await wait(150); g.key(B, 60); await wait(160); if (i < 4) await g.shot("fired-" + i); await wait(1200); const a = await where(); console.log("LAB shot", i, "to", a); if (+a.split(" ")[0] < 130) break; } await g.shot("swapped");
   await g.b.close();
 })().catch(e => { console.log("LAB failed", e); process.exit(1); });
