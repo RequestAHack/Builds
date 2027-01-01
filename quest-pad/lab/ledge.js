@@ -30,16 +30,14 @@ const { open, play } = require("./lab.js"), online = process.env.ONLINE;
       while (steps[n] && eval(steps[n][0])) { const [, d, k, h] = steps[n++]; log.push("[" + Math.round(now) + " " + k + "]"); setTimeout(() => key(k, true), d); setTimeout(() => key(k, false), d + h); if (d >= 0) break; }
       if (now > ms) { clearInterval(t); done(log.join(" ")); } }, 8); }), [spots[0][0], steps, ms, dn]);
   const T = 22805640, S = 848; await g.p.evaluate(([T, S]) => { const w = new Int32Array(Module.wasmMemory.buffer); for (let i = 20; i < 400; i++) w[(T + i * S - 8) >> 2] |= 128; }, [T, S]);
-  await items([19, 56, 89, 91, 121, 130, 132, 133, 134, 153, 210]); await go(11, 0x05, "goriyas");
-  const spot = [172, 80], B = "KeyX", L = "ArrowLeft";
-  const t = async (name, item, keys) => { await life(); if (item) await onB(item); await stand(...spot); await g.key(L, 40); await wait(200); await stand(148, 80); await run(name, keys, 3); await wait(800); console.log("LAB", name, "ends", await where()); await g.shot(name); await back(); await wait(500); };
-  await t("walk", 0, [[0, L, 1500]]);
-  await t("feather", 91, [[0, L, 1800], [250, B, 150], [900, B, 150]]);
-  await t("spinner", 210, [[0, L, 2500], [150, B, 1500]]);
-  await t("horse", 134, [[0, L, 2500], [100, B, 2300]]);
-  await t("ladder", 153, [[0, L, 2500], [150, B, 150], [1000, B, 150]]);
-  // the far side: the ladder on the wall, along the top, and the hookshot down
-  await life(); await onB(153); await stand(48, 72); await g.key("ArrowUp", 80); await g.key(B, 150); await wait(700); await g.shot("ladder-up"); await g.key("ArrowUp", 1500); console.log("LAB up the ladder", await where()); await g.shot("climbed");
-  await g.key("ArrowRight", 4000); console.log("LAB along", await where()); await g.shot("along"); await onB(89); await wait(200); await g.key("ArrowDown", 60); await g.key(B, 150); await wait(2500); console.log("LAB hooked", await where()); await g.shot("hooked");
+  const only = list => g.p.evaluate(list => { const b = Module.wasmMemory.buffer, u = new Uint8Array(b), w = new Uint32Array(b), at = w[(w[2760548 >> 2] + 272) >> 2]; for (const i of [19, 56, 89, 91, 121, 130, 132, 133, 134, 153, 210]) u[at + (i >> 3)] &= ~(1 << (i & 7)); for (const i of list) u[at + (i >> 3)] |= 1 << (i & 7); }, list);
+  const B = "KeyX", L = "ArrowLeft";
+  await only([130]); await go(11, 0x05, "switch"); await stand(172, 80); await g.key(L, 60);
+  for (let i = 0; i < 9; i++) { await life(); const a = await where(); if (+a.split(" ")[0] < 120) break; await g.key(B, 100); await wait(350); await g.shot("fired-" + i); await wait(1100); console.log("LAB shot", i, "from", a, "to", await where()); if (+(await where()).split(" ")[0] > 120) { await stand(172, 64 + 16 * (i % 3)); await g.key(L, 60); } }
+  await g.shot("swapped");
+  await only([153]); await go(11, 0x05, "ladder"); await life(); await stand(48, 66); await g.key("ArrowUp", 200); await g.key(B, 150); await wait(700); await g.shot("ladder-up"); await life(); await g.key("ArrowUp", 2000); console.log("LAB up the ladder", await where()); await g.shot("climbed");
+  await life(); await g.key("ArrowRight", 4500); console.log("LAB along", await where()); await g.shot("along");
+  await only([89]); await go(11, 0x05, "hook"); await life(); await stand(224, 16); await g.key("ArrowDown", 60); await g.shot("top"); await g.key(B, 150); await wait(2500); console.log("LAB hooked", await where()); await g.shot("hooked");
+  await life(); await g.key("ArrowLeft", 800); await g.key("ArrowDown", 1500); await wait(2500); console.log("LAB down", await where()); await g.shot("down");
   await g.b.close();
 })().catch(e => { console.log("LAB failed", e); process.exit(1); });
