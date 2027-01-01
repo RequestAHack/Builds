@@ -2,16 +2,18 @@
 package com.requestahack.questpad
 
 import android.content.Context
+import android.os.SystemClock
 import com.requestahack.questpad.cheats.MenuPage
 import com.requestahack.questpad.cheats.MenuRow
 import com.requestahack.questpad.cheats.RetroMenu
+import kotlin.math.hypot
 
 /** What a finger beside the controls does to the quest's mouse. */
 enum class MouseWay(val title: String, val what: String) {
   OFF("Off", "Touches beside the buttons do nothing."),
-  FINGER("Follow Finger", "The pointer goes where you touch the game."),
-  DRAG("Drag", "Like a laptop's touchpad: slide anywhere beside the buttons, and the pointer moves as much. Your finger needn't cover it."),
-  CLICK("Touch and Click", "Every touch also clicks, except in the inventory. In most quests a click stops the game and opens the engine's menu."),
+  FINGER("Follow Finger", "The pointer goes where you touch the game. It never clicks."),
+  DRAG("Drag", "Like a laptop's touchpad: slide anywhere beside the buttons, and the pointer moves as much. A quick tap clicks; tap and touch again to hold the button as you slide."),
+  CLICK("Touch and Click", "The pointer goes exactly where you touch, and the mouse button is down while you do. For quests played by clicking."),
 }
 
 /** Where the pointer is to the finger that it follows; in shares of the game's picture, which is 320 by 240. */
@@ -23,7 +25,8 @@ enum class MouseSpot(val title: String, val left: Float, val up: Float) {
 
 /**
  * The mouse for the few quests that use it, such as the Sprite of Panoply of Calatia: moved by a finger, the
- * other fingers staying on the pad, and never clicked. On or off is kept for each quest, the rest for all.
+ * other fingers staying on the pad, and clicked for those played with it, such as A Boy and His Cursor. The
+ * way is kept for each quest, the rest for all.
  */
 class TouchMouse(
   context: Context, private val pad: OnScreenController, private val quest: () -> String,
@@ -73,9 +76,27 @@ class TouchMouse(
   private var toX = 0f
   private var toY = 0f
   private var waiting = false
-  private val tell = Runnable {
+  // the mouse button: a tap of Drag's, and whether it is down
+  private var landedAt = 0L
+  private var landedX = 0f
+  private var landedY = 0f
+  private var tappedAt = 0L
+  private var strayed = false
+  private var down = false
+
+  private fun button(on: Boolean) {
+    if (on == down) return
+    down = on
+    if (waiting) { // first where to
+      pad.removeCallbacks(tell)
+      tell.run()
+    }
+    send("button", mapOf("down" to on))
+  }
+
+  private val tell: Runnable = Runnable {
     waiting = false
-    if (way == MouseWay.FINGER) spot.let { send("mouse", mapOf("x" to toX.toDouble(), "y" to toY.toDouble(), "left" to it.left.toDouble(), "up" to it.up.toDouble())) }
+    if (way == MouseWay.FINGER || way == MouseWay.CLICK) (if (way == MouseWay.CLICK) MouseSpot.EXACT else spot).let { send("mouse", mapOf("x" to toX.toDouble(), "y" to toY.toDouble(), "left" to it.left.toDouble(), "up" to it.up.toDouble())) }
     else send("mouse", mapOf("dx" to toX.toDouble(), "dy" to toY.toDouble()))
     toX = 0f
     toY = 0f
@@ -83,13 +104,34 @@ class TouchMouse(
 
   /** The quest or the setting is another one: the pad hands its free fingers over, or keeps them. */
   fun use() {
-    pad.onFreeFinger = if (way == MouseWay.FINGER || way == MouseWay.DRAG || way == MouseWay.OFF && items) ::finger else null
+    pad.onFreeFinger = if (way != MouseWay.OFF || items) ::finger else null
   }
 
-  private fun finger(landed: Boolean, x: Float, y: Float) {
+  private fun finger(free: OnScreenController.Free, x: Float, y: Float) {
+    val landed = free == OnScreenController.Free.LANDED
+    val now = SystemClock.uptimeMillis()
+    if (free == OnScreenController.Free.LIFTED) {
+      if (way == MouseWay.DRAG && !strayed && now - landedAt < TAP) {
+        tappedAt = now
+        button(true)
+      }
+      button(false)
+      return
+    }
     if (landed && items) send("pick", mapOf("x" to x.toDouble(), "y" to y.toDouble()))
     if (way == MouseWay.OFF) return
-    if (way == MouseWay.FINGER) {
+    if (landed) {
+      landedAt = now
+      landedX = x
+      landedY = y
+      strayed = false
+    } else if (hypot(x - landedX, y - landedY) > SLOP * pad.resources.displayMetrics.density) strayed = true
+    move(landed, x, y)
+    if (landed && (way == MouseWay.CLICK || way == MouseWay.DRAG && now - tappedAt < AGAIN)) button(true)
+  }
+
+  private fun move(landed: Boolean, x: Float, y: Float) {
+    if (way == MouseWay.FINGER || way == MouseWay.CLICK) {
       toX = x
       toY = y
     } else if (!landed) {
@@ -126,11 +168,14 @@ class TouchMouse(
         step = { set { speed += it * 25 } }) {
         menu.choose("Drag Speed", SPEEDS.step(25).map { "$it%" }, (speed - SPEEDS.first) / 25) { set { speed = SPEEDS.first + it * 25 } }
       } else null,
-      MenuRow("For quests that use a mouse.", "Panoply of Calatia's Sprite follows it. This is kept for each quest."),
+      MenuRow("For quests that use a mouse.", "A Boy and His Cursor: Touch and Click. Panoply of Calatia's Sprite: Follow Finger or Drag. This is kept for each quest."),
     )
   }
 
   private companion object {
     val SPEEDS = 50..400
+    const val TAP = 250L // ms: a touch no longer than this is a tap
+    const val AGAIN = 300L // ms from a tap to a touch that holds the button
+    const val SLOP = 8 // dp: further than this and it slides
   }
 }

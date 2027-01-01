@@ -351,8 +351,8 @@ class GameActivity : Activity(), OnScreenController.ControllerListener {
 
   /** The engine's own menu is worked by touch; back on the pad, touches beside it do nothing again. */
   private fun engineMenu(open: Boolean) {
-    pad.passTouches = open || bar || mouse.way == MouseWay.CLICK
-    send("t" to "clicks", "on" to (mouse.way == MouseWay.CLICK && !open), "items" to mouse.items, "instant" to mouse.instant)
+    pad.passTouches = open || bar
+    send("t" to "slides", "instant" to mouse.instant)
   }
 
   private fun showBar() {

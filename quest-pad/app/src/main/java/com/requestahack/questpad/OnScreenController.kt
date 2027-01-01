@@ -158,11 +158,13 @@ class OnScreenController @JvmOverloads constructor(
   /** Touches that land on no control go to what is below. */
   var passTouches = false
 
-  /** Playing: the finger that is on no control, one at a time: true as it lands, then false as it moves. */
-  var onFreeFinger: ((Boolean, Float, Float) -> Unit)? = null
+  enum class Free { LANDED, MOVED, LIFTED }
+
+  /** Playing: the finger that is on no control, one at a time. */
+  var onFreeFinger: ((Free, Float, Float) -> Unit)? = null
     set(value) {
+      freeLifted()
       field = value
-      freePointer = -1
     }
   private var freePointer = -1
   private val freeAt = PointF()
@@ -170,7 +172,13 @@ class OnScreenController @JvmOverloads constructor(
   private fun freeFinger(landed: Boolean, x: Float, y: Float) {
     if (!landed && x == freeAt.x && y == freeAt.y) return // another finger moved
     freeAt.set(x, y)
-    onFreeFinger?.invoke(landed, x, y)
+    onFreeFinger?.invoke(if (landed) Free.LANDED else Free.MOVED, x, y)
+  }
+
+  private fun freeLifted() {
+    if (freePointer == -1) return
+    freePointer = -1
+    onFreeFinger?.invoke(Free.LIFTED, freeAt.x, freeAt.y)
   }
 
   private var listener: ControllerListener? = null
@@ -743,7 +751,7 @@ class OnScreenController @JvmOverloads constructor(
   }
 
   private fun up(pointer: Int) {
-    if (pointer == freePointer) freePointer = -1
+    if (pointer == freePointer) freeLifted()
     if (pointer == menuPointer) {
       if (menuPressed) {
         onMenuButtonTapped?.invoke()
@@ -765,7 +773,7 @@ class OnScreenController @JvmOverloads constructor(
   }
 
   private fun releaseAll() {
-    freePointer = -1
+    freeLifted()
     menuPressed = false
     menuPointer = -1
     for (i in 0..1) {
