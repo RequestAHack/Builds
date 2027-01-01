@@ -32,7 +32,7 @@ sleep 160; shot talked; adb shell input tap $(spot 88 104); sleep 2; shot off-no
 menu "Touch: Inv"; find_tap "(?<=text=\")Off"; sleep 1; shot ways; find_tap "Touch and Click"; sleep 2; shot page; back; sleep 1
 adb shell input tap $(spot 88 104); sleep 2; shot clicked-the-block
 menu "Touch: Inv"; find_tap "(?<=text=\")Touch and Click"; sleep 1; find_tap "(?<=text=\")Drag"; sleep 2; back; sleep 1
-A=$(spot 200 60); set -- $A; adb shell input swipe $1 $2 $1 $(($2-11)) 400; sleep 1; shot dragged-up; adb shell input tap $A; sleep 2; shot tapped
+A=$(spot 200 60); set -- $A; adb shell input swipe $1 $2 $1 $(($2-22)) 400; sleep 1; shot dragged-up; adb shell input tap $A; sleep 2; shot tapped
 for i in 1 2 3 4; do walk 34 0 1500; sleep 2; done; sleep 2; shot walked
 adb logcat -d -s QuestPad:I | grep -iE "button|mouse" | tail -5
 adb logcat -d | grep -E "clicks don't stop|FATAL|AndroidRuntime: *at|JavaScript Error" | cut -c1-250 | head
