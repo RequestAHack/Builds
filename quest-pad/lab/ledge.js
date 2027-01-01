@@ -34,11 +34,12 @@ const { open, play } = require("./lab.js"), online = process.env.ONLINE;
   const B = "KeyX", L = "ArrowLeft";
   const keys = () => g.p.evaluate(() => { const b = Module.wasmMemory.buffer; new Uint16Array(b)[((new Uint32Array(b)[2760548 >> 2] + 518) >> 1) + 5] = 9; });
   await only([89, 130]); await go(11, 0x05, "door"); await life(); await keys(); await stand(200, 80); await g.key("ArrowRight", 600); await wait(800); await g.shot("door"); console.log("LAB at the door", await where());
+  await go(11, 0x05, 'roof');
   await stand(224, 16); for (let i = 0; i < 3; i++) { await life(); await g.key("ArrowDown", 60); await wait(250); const a = await where(); g.key(B, 80); await wait(400); await g.shot("roof-" + i); await wait(2500); console.log("LAB roof", a, "to", await where()); if (+(await where()).split(" ")[1] > 100) break; }
   await g.shot("landed"); await life(); await g.key("ArrowLeft", 1500); await g.shot("left"); console.log("LAB left", await where()); await g.key("ArrowDown", 900); await wait(3000); await g.shot("down"); console.log("LAB down", await where());
   // the arrow maze: left, down, down, right
   for (const [k, ms] of [["ArrowLeft", 1800], ["ArrowDown", 3200], ["ArrowDown", 3200], ["ArrowRight", 3200]]) { await life(); await g.key(k, ms); await wait(2200); console.log("LAB maze", k, await where()); await g.shot("maze-" + k); }
-  await only([89, 130]); await go(11, 0x05, "switch"); await stand(190, 80); await g.key("KeyS", 120); await wait(1500); await g.shot("zelda");
-  for (let i = 0; i < 12; i++) { await life(); await stand(172, 64 + 16 * (i % 3)); await g.key(L, 60); await wait(150); g.key(B, 60); await wait(160); if (i < 4) await g.shot("fired-" + i); await wait(1200); const a = await where(); console.log("LAB shot", i, "to", a); if (+a.split(" ")[0] < 130) break; } await g.shot("swapped");
+  await life(); await stand(40, 80); await g.key("ArrowRight", 60); await wait(250); g.key(B, 80); await wait(400); await g.shot("across"); await wait(2500); console.log("LAB across", await where()); await g.shot("over");
+  await life(); await g.key("ArrowRight", 2500); await wait(2500); await g.shot("next"); console.log("LAB next", await where());
   await g.b.close();
 })().catch(e => { console.log("LAB failed", e); process.exit(1); });
