@@ -1,0 +1,29 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; img-src 'self' data: https://data.zquestclassic.com; connect-src https://data.zquestclassic.com">
+<title>Quests</title>
+<link rel="stylesheet" href="browse.css">
+</head>
+<body>
+<div id="browse">
+  <header>
+    <div class="search">
+      <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M5 1h5v1h2v2h1v5h-1v1h1v1h1v1h1v2h-2v-1h-1v-1h-1v-1h-1v1H5v-1H3V9H2V4h1V2h2zM5 3v1H4v5h1v1h5V9h1V4h-1V3z"/></svg>
+      <input id="search" type="search" placeholder="Search quests or authors" aria-label="Search quests or authors" autocomplete="off" autocapitalize="off" spellcheck="false" enterkeyhint="search">
+    </div>
+    <div id="kinds" class="kinds" role="group" aria-label="Kind of quest"></div>
+  </header>
+  <main>
+    <div class="over"><p id="count" role="status"></p>
+      <label>Sort by <select id="sort"><option value="rating">Top rated</option><option value="votes">Most reviewed</option><option value="new">Newest</option><option value="name">Name</option></select></label></div>
+    <div id="list" class="list"></div>
+    <div id="none" class="none" hidden></div>
+  </main>
+</div>
+<article id="quest" hidden></article>
+<script src="browse.js"></script>
+</body>
+</html>

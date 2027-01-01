@@ -830,10 +830,44 @@ script.textContent = "(" + function () {
     console.log("questpad: diagonal walking " + d);
     if (d !== null) tell({ t: "ways", ways: d ? 8 : 4 });
   }
+  // ---- downloaded quests: the app has their files, and the site's entry for each as it was then.
+  const SITE_FILES = "https://data.zquestclassic.com/", asked = new Map();
+  let asks = 0;
+  /** The bytes, or null: the app hasn't got it. */
+  const appFile = path => quest.then(() => new Promise(done => {
+    const id = ++asks, end = v => { asked.delete(id); done(v); }, one = { parts: [], end };
+    asked.set(id, one);
+    one.late = nativeTimeout(() => { console.warn("questpad: no answer for " + path); end(null); }, 10000);
+    tell({ t: "file", id, path });
+  }));
+  function appGives(m) {
+    const one = asked.get(m.id);
+    if (!one) return;
+    clearTimeout(one.late);
+    if (m.data !== undefined) { one.parts.push(Uint8Array.from(atob(m.data), c => c.charCodeAt(0))); return; }
+    one.end(m.found ? new Blob(one.parts) : null);
+  }
+  async function fromDownload(path, online) {
+    if (path === "manifest.json") {
+      const b = await appFile("kept"), own = b ? JSON.parse(await b.text()) : {};
+      if (!Object.keys(own).length) return null;
+      let all = {};
+      try { const r = await online(); if (r.ok) all = await r.json(); } catch { console.log("questpad: only the downloaded quests"); }
+      return new Response(JSON.stringify({ ...all, ...own }), { headers: { "Content-Type": "application/json" } });
+    }
+    if (!path.startsWith("quests/")) return null;
+    path = path.replace(/\.qst\.gz$/, ".qst");
+    const b = await appFile(path);
+    if (!b) return null;
+    console.log("questpad: from the download, " + path + ", " + b.size);
+    return new Response(b, { headers: { "Content-Type": "application/octet-stream", "Content-Length": b.size } });
+  }
   const plainFetch = window.fetch;
   window.fetch = async function (...a) {
-    const r = await plainFetch.apply(this, a);
-    const u = decodeURI(String(a[0]?.url || a[0]));
+    let u = String(a[0]?.url || a[0]);
+    try { u = decodeURI(u); } catch { /* a % of its own */ }
+    const kept = u.startsWith(SITE_FILES) ? await fromDownload(u.slice(SITE_FILES.length), () => plainFetch.apply(this, a)) : null;
+    const r = kept || await plainFetch.apply(this, a);
     if (/\.qst(\?|$)/i.test(u) && r.ok) r.clone().arrayBuffer().then(b => sayWays(new Uint8Array(b))).catch(() => {});
     return r;
   };
@@ -877,6 +911,7 @@ script.textContent = "(" + function () {
       try { await (await fetch(u)).arrayBuffer(); got++; } catch (e) { console.log("questpad: not kept " + u); }
     }
     console.log("questpad: ready for offline, had " + had + ", got " + got);
+    tell({ t: "offline" });
   }
   /** The cheat engine beside the game, over its memory. */
   async function startWorker() {
@@ -924,7 +959,20 @@ script.textContent = "(" + function () {
     if (v === SHUT) wasShut = true;
     return wasShut ? (v > SHUT && v <= 0 ? 2 : 0) : guess ? 1 : 0;
   }
+  // Hero.subscr_speed: how many times 3 pixels the inventory slides each frame. Quests may choose 1 to 85; from 59 on it is one frame.
+  const SLIDES = 18143512, AT_ONCE = 60;
+  let slides = 1; // the quest's own
+  function setSlides(instant) {
+    if (!window.Module?.wasmMemory) return;
+    inventory();
+    const w = new Int32Array(Module.wasmMemory.buffer), v = w[SLIDES >> 2];
+    if (!wasShut || !(v >= 1 && v <= 85)) return; // another build of the engine, or no game yet
+    if (v !== AT_ONCE) slides = v;
+    w[SLIDES >> 2] = instant ? AT_ONCE : slides;
+  }
   function playerKey(code, down) {
+    if (down) setSlides(clicks.instant);
+    if (down) tapped = onB = -1;
     if (down) held2.add(code); else held2.delete(code);
     if (!down && quiet.delete(code) || down && (quiet.has(code) || ending)) return;
     const open = inventory();
@@ -970,6 +1018,11 @@ script.textContent = "(" + function () {
   }
   // The inventory by touch: the cursor goes to the item under the finger; what a button then does with it is the
   // quest's own affair. The engine's records (ZCSubscreen, SubscrPage, SubscrWidget) are the same in every quest.
+  // Touched once more, the item goes on B, as if that had been pressed.
+  let tapped = -1; // the item the last touch chose, till a button is pressed
+  let onB = -1; // the one a touch put on B
+  // game->bwpn: the item on B, as its place and the page. Pressing B on that one again could take it off.
+  const isOnB = (pos, page) => new Uint16Array(Module.wasmMemory.buffer)[new Uint32Array(Module.wasmMemory.buffer)[2760548 >> 2] + 6906 >> 1] === (pos << 8 | page);
   let shown = 0; // where it keeps which inventory is the one in use
   function pageOf(p) {
     const b = Module.wasmMemory.buffer, u = new Uint8Array(b), w = new Uint32Array(b), ok = q => q > 4096 && q % 4 === 0 && q < b.byteLength - 256;
@@ -998,7 +1051,7 @@ script.textContent = "(" + function () {
     if (!page) return;
     // the inventory is 256 wide and stands in the middle of the picture's 320 by 240
     const x = (m.x / dpr - r.left) / r.width * 320 - 32, y = (m.y / dpr - r.top) / r.height * 240 - 8;
-    const b = Module.wasmMemory.buffer, u = new Uint8Array(b), i16 = new Int16Array(b), i32 = new Int32Array(b), seen = new Set(), at = u[page.cursor];
+    const b = Module.wasmMemory.buffer, u = new Uint8Array(b), i16 = new Int16Array(b), i32 = new Int32Array(b), w = new Uint32Array(b), seen = new Set(), at = u[page.cursor];
     let near = [], best = 13;
     for (const q of page.items) {
       const pos = i32[q + 152 >> 2];
@@ -1010,14 +1063,39 @@ script.textContent = "(" + function () {
       if (far === best && far < 13) near.push(pos);
     }
     if (!near.length) return;
-    const to = near[(near.indexOf(at) + 1) % near.length]; // two in one place: the next touch gets the other
-    u[page.cursor] = to;
+    if (at === tapped && near.includes(at) && at !== onB) {
+      onB = at;
+      if (!isOnB(at, u[w[shown >> 2] + 12])) {
+        press("KeyX", true);
+        nativeTimeout(() => press("KeyX", false), 90);
+      }
+      console.log("questpad: item " + at + " on B");
+      return;
+    }
+    const to = near[(near.indexOf(at) + 1) % near.length]; // two in one place: once the one is on B, the next touch gets the other
+    if (to !== at) onB = -1;
+    u[page.cursor] = tapped = to;
     console.log("questpad: item " + at + " to " + to + " of " + seen.size);
+  }
+  // Touch and Click: the page gets the player's touches themselves. In the inventory a click would stop the game, so there they only pick.
+  let clicks = { on: false, items: true, instant: true }, eaten = false;
+  for (const n of ["pointerdown", "pointermove", "pointerup", "pointercancel", "touchstart", "touchmove", "touchend", "touchcancel", "mousedown", "mousemove", "mouseup", "click", "contextmenu"]) {
+    window.addEventListener(n, e => {
+      if (!e.isTrusted || !clicks.on || e.target !== window.Module?.canvas) return;
+      if (n === "pointerdown") eaten = !!Module.wasmMemory && inventory() === 2; // a touch belongs to where it began
+      if (!eaten) return;
+      e.stopImmediatePropagation();
+      if (e.cancelable) e.preventDefault();
+      if (n === "pointerdown" && clicks.items) pick({ x: e.clientX * devicePixelRatio, y: e.clientY * devicePixelRatio });
+    }, { capture: true, passive: false });
   }
   document.addEventListener("questpad", e => {
     const m = JSON.parse(e.detail);
     if (m.t === "touch") {
       ownTouch();
+    } else if (m.t === "clicks") {
+      clicks = m;
+      setSlides(m.instant);
     } else if (m.t === "pick") {
       pick(m);
     } else if (m.t === "mouse") {
@@ -1041,6 +1119,8 @@ script.textContent = "(" + function () {
       lines.clear();
     } else if (m.t === "test") {
       new Function("page", m.code)({ gameTime, sound: f => { testSound = f; } });
+    } else if (m.t === "file") {
+      appGives(m);
     } else if (m.t === "worker") {
       workerCode(m.code);
     } else if (m.t === "chunk") {
