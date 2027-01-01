@@ -32,12 +32,15 @@ const { open, play } = require("./lab.js"), online = process.env.ONLINE;
   const T = 22805640, S = 848; await g.p.evaluate(([T, S]) => { const w = new Int32Array(Module.wasmMemory.buffer); for (let i = 20; i < 400; i++) w[(T + i * S - 8) >> 2] |= 128; }, [T, S]);
   const only = list => g.p.evaluate(list => { const b = Module.wasmMemory.buffer, u = new Uint8Array(b), w = new Uint32Array(b), at = w[(w[2760548 >> 2] + 272) >> 2]; for (const i of [19, 56, 89, 91, 121, 130, 132, 133, 134, 153, 210]) u[at + (i >> 3)] &= ~(1 << (i & 7)); for (const i of list) u[at + (i >> 3)] |= 1 << (i & 7); }, list);
   const B = "KeyX", L = "ArrowLeft";
-  await only([130]); await go(11, 0x05, "switch"); await stand(172, 80); await g.key(L, 60);
-  for (let i = 0; i < 9; i++) { await life(); const a = await where(); if (+a.split(" ")[0] < 120) break; await g.key(B, 100); await wait(350); await g.shot("fired-" + i); await wait(1100); console.log("LAB shot", i, "from", a, "to", await where()); if (+(await where()).split(" ")[0] > 120) { await stand(172, 64 + 16 * (i % 3)); await g.key(L, 60); } }
+  const fly = async n => { await g.key(B, 100); for (let i = 0; i < 5; i++) { await g.shot(n + "-" + i); await wait(60); } await wait(1500); await g.shot(n + "-end"); console.log("LAB", n, await where()); };
+  await only([130]); await go(11, 0x05, "switch"); await g.key("KeyW", 120); await wait(1500); await g.shot("zelda");
+  for (let i = 0; i < 12; i++) { await life(); await stand(172, 64 + 16 * (i % 3)); await g.key(L, 60); await wait(150); await g.key(B, 100); await wait(300); if (i < 3) await g.shot("fired-" + i); await wait(1100); const a = await where(); console.log("LAB shot", i, "to", a); if (+a.split(" ")[0] < 130) break; }
   await g.shot("swapped");
-  await only([153]); await go(11, 0x05, "ladder"); await life(); await stand(48, 66); await g.key("ArrowUp", 200); await g.key(B, 150); await wait(700); await g.shot("ladder-up"); await life(); await g.key("ArrowUp", 2000); console.log("LAB up the ladder", await where()); await g.shot("climbed");
+  await only([153]); await go(11, 0x05, "ladder");
+  for (let i = 0; i < 5; i++) { await life(); await stand(48, 64); await g.key("ArrowUp", 500); const a = await where(); await g.key(B, 120); await wait(300); await g.shot("ladder-" + i); await life(); await g.key("ArrowUp", 1500); const b = await where(); console.log("LAB ladder", i, a, "then", b); await g.shot("climb-" + i); if (+b.split(" ")[1] < 40) break; }
   await life(); await g.key("ArrowRight", 4500); console.log("LAB along", await where()); await g.shot("along");
-  await only([89]); await go(11, 0x05, "hook"); await life(); await stand(224, 16); await g.key("ArrowDown", 60); await g.shot("top"); await g.key(B, 150); await wait(2500); console.log("LAB hooked", await where()); await g.shot("hooked");
-  await life(); await g.key("ArrowLeft", 800); await g.key("ArrowDown", 1500); await wait(2500); console.log("LAB down", await where()); await g.shot("down");
+  await only([89]); await go(11, 0x05, "hook"); await life(); await stand(224, 16); await g.key("ArrowDown", 250); await wait(300); console.log("LAB top", await where()); await fly("down");
+  await life(); await stand(216, 16); await g.key("ArrowRight", 900); console.log("LAB edge", await where()); await g.key("ArrowDown", 250); await wait(200); await fly("edge");
+  await only([240, 89]); await go(11, 0x05, "hook2"); await life(); await stand(224, 16); await g.key("ArrowDown", 250); await wait(300); await fly("long");
   await g.b.close();
 })().catch(e => { console.log("LAB failed", e); process.exit(1); });
