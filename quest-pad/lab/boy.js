@@ -4,11 +4,11 @@ const { open, play } = require("./lab.js");
   const g = await open("https://web.zquestclassic.com/play/?open=quests/purezc/416", "t.qst"), wait = ms => g.p.waitForTimeout(ms);
   await g.say({ t: "quest", name: "" }); await wait(25000);
   for (const k of ["ArrowRight", "KeyZ", "KeyZ", "Enter"]) await g.key(k); await wait(2500); await g.key("Enter"); await wait(4000);
-  for (let i = 0; i < 4; i++) { await g.key(i % 2 ? "Enter" : "KeyZ"); await wait(1500); }
+  for (let i = 0; i < 8; i++) { await g.key(i % 2 ? "Enter" : "KeyZ"); await wait(1500); } await g.shot("begun");
   const rect = () => g.p.evaluate(() => { const r = document.querySelector("canvas").getBoundingClientRect(); return [r.left, r.top, r.width, r.height]; });
   // a place in the room, 256 by 176
   const touch = async (x, y, ms = 40) => { const r = await rect(); await g.say({ t: "mouse", x: r[0] + (x + 32) / 320 * r[2], y: r[1] + (y + 64) / 240 * r[3] }); await g.say({ t: "button", down: true }); await wait(ms); await g.say({ t: "button", down: false }); await wait(600); };
-  for (let i = 0; i < 9; i++) { await wait(20000); await touch(200, 60); if (i % 2 === 0) await g.shot("talk-" + i); }
+  for (let i = 0; i < 9; i++) { await wait(20000); if (i % 2 === 0) await g.shot("talk-" + i); }
   await touch(88, 104); await g.shot("block-1"); await touch(88, 120); await g.shot("block-2"); await touch(88, 120, 5); await g.shot("block-again");
   await touch(64, 120); await g.shot("boy"); await touch(150, 110); await g.shot("sent");
   await g.key("ArrowRight", 2500); await wait(1500); await g.shot("walked"); await g.key("ArrowRight", 2000); await wait(1500); await g.shot("walked-on");

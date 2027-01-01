@@ -1160,7 +1160,6 @@ script.textContent = "(" + function () {
     drop("-new", 2); // the site passes on what it doesn't know
     drop("-list", 2);
     if (way.has("list")) drop("-web-open", 2);
-    noFreeze();
   };
   /** The engine's own setting "Click to Freeze" is off: a click is the quest's, and doesn't stop the game for the engine's menu. */
   function noFreeze() {
@@ -1264,6 +1263,7 @@ script.textContent = "(" + function () {
       const mount = v.configureMount;
       v.configureMount = async function (...a) {
         const r = await mount.apply(this, a);
+        noFreeze();
         const q = await quest;
         if (q) {
           FS.mkdirTree("/questpad");
