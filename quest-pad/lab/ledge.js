@@ -32,10 +32,13 @@ const { open, play } = require("./lab.js"), online = process.env.ONLINE;
   const T = 22805640, S = 848; await g.p.evaluate(([T, S]) => { const w = new Int32Array(Module.wasmMemory.buffer); for (let i = 20; i < 400; i++) w[(T + i * S - 8) >> 2] |= 128; }, [T, S]);
   const only = list => g.p.evaluate(list => { const b = Module.wasmMemory.buffer, u = new Uint8Array(b), w = new Uint32Array(b), at = w[(w[2760548 >> 2] + 272) >> 2]; for (const i of [19, 56, 89, 91, 121, 130, 132, 133, 134, 153, 210]) u[at + (i >> 3)] &= ~(1 << (i & 7)); for (const i of list) u[at + (i >> 3)] |= 1 << (i & 7); }, list);
   const B = "KeyX", L = "ArrowLeft";
-  const two = on => g.p.evaluate(on => { const b = Module.wasmMemory.buffer, u = new Uint8Array(b), w = new Uint32Array(b), at = w[(w[2760548 >> 2] + 272) >> 2]; if (on) u[at + 30] |= 1; else u[at + 30] &= ~1; }, on);
-  const shoot = async (n, x, y, dir) => { for (const [h, d] of [[60, 120], [60, 200], [1500, 200], [1500, 500]]) { await life(); await stand(x, y); await g.key(dir, 60); await wait(250); const a = await where(); g.key(B, h); await wait(d); if (h > 100) await g.shot(n + "-" + h + "-" + d); await wait(2600 - d); console.log("LAB", n, "held", h, "from", a, "to", await where()); if (h === 1500 && d === 500) await g.shot(n + "-end"); } };
-  for (const w of [0, 1]) { await only([89]); await two(w); const t = w ? "L2" : "L1";
-    await go(11, 0x57, "r57"); await stand(8, 80); await g.key("ArrowRight", 300); await shoot(t + "mesh", 48, 80, "ArrowRight");
-    await go(11, 0x05, "r05"); await shoot(t + "roof", 224, 16, "ArrowDown"); }
+  const keys = () => g.p.evaluate(() => { const b = Module.wasmMemory.buffer; new Uint16Array(b)[((new Uint32Array(b)[2760548 >> 2] + 518) >> 1) + 5] = 9; });
+  await only([89, 130]); await go(11, 0x05, "door"); await life(); await keys(); await stand(200, 80); await g.key("ArrowRight", 600); await wait(800); await g.shot("door"); console.log("LAB at the door", await where());
+  await stand(224, 16); for (let i = 0; i < 3; i++) { await life(); await g.key("ArrowDown", 60); await wait(250); const a = await where(); g.key(B, 80); await wait(400); await g.shot("roof-" + i); await wait(2500); console.log("LAB roof", a, "to", await where()); if (+(await where()).split(" ")[1] > 100) break; }
+  await g.shot("landed"); await life(); await g.key("ArrowLeft", 1500); await g.shot("left"); console.log("LAB left", await where()); await g.key("ArrowDown", 900); await wait(3000); await g.shot("down"); console.log("LAB down", await where());
+  // the arrow maze: left, down, down, right
+  for (const [k, ms] of [["ArrowLeft", 1800], ["ArrowDown", 3200], ["ArrowDown", 3200], ["ArrowRight", 3200]]) { await life(); await g.key(k, ms); await wait(2200); console.log("LAB maze", k, await where()); await g.shot("maze-" + k); }
+  await only([89, 130]); await go(11, 0x05, "switch"); await stand(190, 80); await g.key("KeyS", 120); await wait(1500); await g.shot("zelda");
+  for (let i = 0; i < 12; i++) { await life(); await stand(172, 64 + 16 * (i % 3)); await g.key(L, 60); await wait(150); g.key(B, 60); await wait(160); if (i < 4) await g.shot("fired-" + i); await wait(1200); const a = await where(); console.log("LAB shot", i, "to", a); if (+a.split(" ")[0] < 130) break; } await g.shot("swapped");
   await g.b.close();
 })().catch(e => { console.log("LAB failed", e); process.exit(1); });
