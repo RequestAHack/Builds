@@ -962,6 +962,7 @@ script.textContent = "(" + function () {
   // Hero.subscr_speed: how many times 3 pixels the inventory slides each frame. Quests may choose 1 to 85; from 59 on it is one frame.
   const SLIDES = 18143512, AT_ONCE = 60;
   let slides = 1; // the quest's own
+  let instant = true; // what the player wants
   function setSlides(instant) {
     if (!window.Module?.wasmMemory) return;
     inventory();
@@ -971,7 +972,7 @@ script.textContent = "(" + function () {
     w[SLIDES >> 2] = instant ? AT_ONCE : slides;
   }
   function playerKey(code, down) {
-    if (down) setSlides(clicks.instant);
+    if (down) setSlides(instant);
     if (down) tapped = onB = -1;
     if (down) held2.add(code); else held2.delete(code);
     if (!down && quiet.delete(code) || down && (quiet.has(code) || ending)) return;
@@ -991,8 +992,7 @@ script.textContent = "(" + function () {
     step();
     console.log("questpad: Select and Up in the inventory");
   }
-  // The mouse, for the quests that use it: a finger moves it (x, y: to there, or that share of the picture to the left and up of it; dx, dy: that much further). It
-  // never clicks: the engine takes a click as a wish for its menu.
+  // The mouse, for the quests that use it: a finger moves it (x, y: to there, or that share of the picture to the left and up of it; dx, dy: that much further).
   const mouse = { x: 0.5, y: 0.5 }; // where on the game's picture, 0 to 1
   function moveMouse(m) {
     const c = window.Module?.canvas || document.querySelector("canvas");
@@ -1009,12 +1009,35 @@ script.textContent = "(" + function () {
       mouse.y = Math.min(216 / 240, Math.max(64 / 240, mouse.y + m.dy / dpr / r.height));
     }
     const to = {
-      bubbles: true, cancelable: true, composed: true, view: window, button: 0, buttons: 0,
-      clientX: r.left + mouse.x * r.width, clientY: r.top + mouse.y * r.height,
+      bubbles: true, cancelable: true, composed: true, view: window, button: 0,
+      ...mouseAt(r), buttons: button ? 1 : 0,
       movementX: (mouse.x - was.x) * r.width, movementY: (mouse.y - was.y) * r.height,
     };
     c.dispatchEvent(new PointerEvent("pointermove", { ...to, button: -1, pointerId: 1, pointerType: "mouse", isPrimary: true }));
     c.dispatchEvent(new MouseEvent("mousemove", to));
+  }
+  const mouseAt = r => ({ clientX: r.left + mouse.x * r.width, clientY: r.top + mouse.y * r.height });
+  // The left button. The engine looks once for each picture of the game's: a tap is held long enough to be seen,
+  // and two are far enough apart.
+  let button = false, buttonAt = 0;
+  const wanted = [];
+  function mouseButton(down) {
+    if (down && window.Module?.wasmMemory && inventory() === 2) return; // there a touch picks an item
+    if ((wanted.length ? wanted[wanted.length - 1] : button) === down) return;
+    wanted.push(down);
+    if (wanted.length === 1) nextButton();
+  }
+  function nextButton() {
+    const c = window.Module?.canvas || document.querySelector("canvas"), early = buttonAt + 60 - performance.now();
+    if (!c) return void (wanted.length = 0);
+    if (early > 0) return void nativeTimeout(nextButton, early);
+    button = wanted[0];
+    buttonAt = performance.now();
+    const to = { bubbles: true, cancelable: true, composed: true, view: window, button: 0, buttons: button ? 1 : 0, detail: 1, ...mouseAt(c.getBoundingClientRect()) };
+    c.dispatchEvent(new PointerEvent(button ? "pointerdown" : "pointerup", { ...to, pointerId: 1, pointerType: "mouse", isPrimary: true }));
+    c.dispatchEvent(new MouseEvent(button ? "mousedown" : "mouseup", to));
+    wanted.shift();
+    if (wanted.length) nextButton();
   }
   // The inventory by touch: the cursor goes to the item under the finger; what a button then does with it is the
   // quest's own affair. The engine's records (ZCSubscreen, SubscrPage, SubscrWidget) are the same in every quest.
@@ -1077,29 +1100,18 @@ script.textContent = "(" + function () {
     u[page.cursor] = tapped = to;
     console.log("questpad: item " + at + " to " + to + " of " + seen.size);
   }
-  // Touch and Click: the page gets the player's touches themselves. In the inventory a click would stop the game, so there they only pick.
-  let clicks = { on: false, items: true, instant: true }, eaten = false;
-  for (const n of ["pointerdown", "pointermove", "pointerup", "pointercancel", "touchstart", "touchmove", "touchend", "touchcancel", "mousedown", "mousemove", "mouseup", "click", "contextmenu"]) {
-    window.addEventListener(n, e => {
-      if (!e.isTrusted || !clicks.on || e.target !== window.Module?.canvas) return;
-      if (n === "pointerdown") eaten = !!Module.wasmMemory && inventory() === 2; // a touch belongs to where it began
-      if (!eaten) return;
-      e.stopImmediatePropagation();
-      if (e.cancelable) e.preventDefault();
-      if (n === "pointerdown" && clicks.items) pick({ x: e.clientX * devicePixelRatio, y: e.clientY * devicePixelRatio });
-    }, { capture: true, passive: false });
-  }
   document.addEventListener("questpad", e => {
     const m = JSON.parse(e.detail);
     if (m.t === "touch") {
       ownTouch();
-    } else if (m.t === "clicks") {
-      clicks = m;
-      setSlides(m.instant);
+    } else if (m.t === "slides") {
+      setSlides(instant = m.instant);
     } else if (m.t === "pick") {
       pick(m);
     } else if (m.t === "mouse") {
       if (!window.Module?.wasmMemory || inventory() !== 2) moveMouse(m);
+    } else if (m.t === "button") {
+      mouseButton(m.down);
     } else if (m.t === "pause") {
       pause(m.on);
     } else if (m.t === "key") {
@@ -1148,7 +1160,20 @@ script.textContent = "(" + function () {
     drop("-new", 2); // the site passes on what it doesn't know
     drop("-list", 2);
     if (way.has("list")) drop("-web-open", 2);
+    noFreeze();
   };
+  /** The engine's own setting "Click to Freeze" is off: a click is the quest's, and doesn't stop the game for the engine's menu. */
+  function noFreeze() {
+    try {
+      const f = "/local/zc.cfg", key = /^\s*clicktofreeze\s*=.*$/im;
+      let t = "";
+      try { t = FS.readFile(f, { encoding: "utf8" }); } catch { /* the first start */ }
+      if (/^\s*clicktofreeze\s*=\s*0\s*$/im.test(t)) return;
+      t = key.test(t) ? t.replace(key, "clicktofreeze = 0") : /^\[zeldadx\]\s*$/im.test(t) ? t.replace(/^\[zeldadx\]\s*$/im, "[zeldadx]\nclicktofreeze = 0") : t + "\n[zeldadx]\nclicktofreeze = 0\n";
+      FS.writeFile(f, t);
+      console.log("questpad: clicks don't stop the game");
+    } catch (e) { console.log("questpad: the engine's settings", String(e)); }
+  }
   const SAVES = "/local/saves", WAITING = "/local/questpad-saves";
   const questOf = path => (/\/questpad\/.+\.qst/i.exec(path) || [])[0] // a file of the player's
     || (/(?:^|\/)([a-z][a-z0-9]*\/[0-9]+)(?:\/|$)/.exec(path) || [])[1] // one of the site's: "purezc/618"
