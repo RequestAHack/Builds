@@ -25,11 +25,8 @@ menu() { pad MENU 100; sleep 2; find_tap "$1"; sleep 2; }
 adb shell wm size 540x1170; adb shell wm density 210; adb install -r "$1"; adb logcat -G 16M; adb logcat -c
 adb shell am start -W -n $PKG/.MainActivity; sleep 4; adb shell am force-stop $PKG
 adb shell am start -W -n $PKG/.MainActivity --es online quests/purezc/416; sleep 110; shot online
-# a place in the room, 256 by 176, on the game's picture, 320 by 240
-spot() { set -- $1 $2 $(adb logcat -d | grep -oE "questpad: canvas [0-9.]+ [0-9.]+ [0-9.]+ [0-9.]+" | tail -1 | cut -d' ' -f3-); python3 -c "
-import sys
-x,y,l,t,w,h=map(float,sys.argv[1:]); print(int(l+(x+32)/320*w),int(t+(y+64)/240*h))" $1 $2 $3 $4 $5 $6; }
-adb logcat -d | grep "questpad: canvas" | tail -1 | cut -c1-200
+# a place in the room, 256 by 176, on the game's picture, 320 by 240: here 540 by 405 at the top
+spot() { echo $((($1+32)*540/320)) $((($2+64)*405/240)); }
 walk 34 0 300; sleep 1; pad A 300; sleep 1; pad A 300; sleep 1; pad START; sleep 4; pad START; sleep 8; for i in 1 2 3 4; do pad A 150; sleep 2; pad START 150; sleep 2; done; shot begun
 sleep 160; shot talked; adb shell input tap $(spot 88 104); sleep 2; shot off-nothing
 menu "Touch: Inv"; find_tap "(?<=text=\")Off"; sleep 1; shot ways; find_tap "Touch and Click"; sleep 2; shot page; back; sleep 1
