@@ -1177,22 +1177,43 @@ script.textContent = "(" + function () {
   const questOf = path => (/\/questpad\/.+\.qst/i.exec(path) || [])[0] // a file of the player's
     || (/(?:^|\/)([a-z][a-z0-9]*\/[0-9]+)(?:\/|$)/.exec(path) || [])[1] // one of the site's: "purezc/618"
     || (/[^\0]+\.qst/i.exec(path) || [""])[0];
-  /** The quest a save is of: its path stands near the start of the file, which is packed. */
-  function questOfSave(file) {
-    if (String.fromCharCode(...file.subarray(0, 4)) !== "slh!") return "";
-    const out = new Uint8Array(4078 + 4200);
-    let n = 4078;
-    for (let p = 4; p < file.length - 1 && n < out.length - 160;) {
+  // As in saves.js: a save file, unpacked, and where the quest's path stands in it. Before it is the part that
+  // grows with every room seen, so a long game has it far from the start.
+  function unpack(file) {
+    if (String.fromCharCode(...file.subarray(0, 4)) !== "slh!") return null;
+    let out = new Uint8Array(1 << 20), n = 4078;
+    const room = k => { if (n + k > out.length) { const more = new Uint8Array(out.length * 2); more.set(out); out = more; } };
+    for (let p = 4; p < file.length;) {
       const fl = file[p++];
-      for (let k = 0; k < 8 && p < file.length - 1; k++) {
+      for (let k = 0; k < 8 && p < file.length; k++) {
+        room(18);
         if (fl >> k & 1) { out[n++] = file[p++]; continue; }
+        if (p + 1 >= file.length) { p = file.length; break; }
         const at = file[p] | (file[p + 1] & 0xf0) << 4, len = (file[p + 1] & 15) + 3, back = (n - at & 4095) || 4096;
         p += 2;
         for (let j = 0; j < len; j++, n++) out[n] = out[n - back];
       }
     }
-    const text = String.fromCharCode(...out.subarray(4078, n)), path = /[ -~]*\.qst/i.exec(text);
-    return path ? questOf(path[0]) : "";
+    return out.slice(4078, n);
+  }
+  /** Where the quest's path stands: its length, in two bytes, is before it. */
+  function pathIn(d) {
+    for (let e = 4; e <= d.length; e++) {
+      if (d[e - 4] !== 46 || (d[e - 3] | 32) !== 113 || (d[e - 2] | 32) !== 115 || (d[e - 1] | 32) !== 116) continue;
+      for (let s = e - 5; s >= 2 && e - s < 2048 && d[s] >= 32; s--) if ((d[s - 2] | d[s - 1] << 8) === e - s) return { from: s, to: e, path: new TextDecoder().decode(d.subarray(s, e)) };
+      if ((d[e - 6] | d[e - 5] << 8) === 4) return { from: e - 4, to: e, path: ".qst" };
+    }
+    return null;
+  }
+  const looked = new Map(); // a save looked into already, by its place, until it is written anew
+  /** The quest that a save is of. */
+  function questOfSave(at) {
+    const s = FS.stat(at), when = +s.mtime + " " + s.size, had = looked.get(at);
+    if (had?.when === when) return had.of;
+    const d = unpack(FS.readFile(at)), path = d && pathIn(d), of = path ? questOf(path.path) : "";
+    if (!of) console.warn("questpad: whose save is " + at + "? " + (d ? d.length : "not packed"));
+    looked.set(at, { when, of });
+    return of;
   }
   async function ownSaves(mine) {
     const there = d => { try { return FS.isDir(FS.stat(d).mode); } catch { return false; } };
@@ -1211,7 +1232,7 @@ script.textContent = "(" + function () {
       localStorage.setItem("questpad-saves-kept", "1");
     }
     for (const n of here) {
-      const of = mine ? questOfSave(FS.readFile(SAVES + "/" + n)) : "";
+      const of = mine ? questOfSave(SAVES + "/" + n) : "";
       if (!of || of === mine && !way.has("new")) stay.push(n); // one that can't be told stays in sight, with every quest
       else away.set(of, [...(away.get(of) || []), n]);
     }
@@ -1240,7 +1261,7 @@ script.textContent = "(" + function () {
     if (away.size || back) await new Promise((yes, no) => FS.syncfs(false, e => e ? no(e) : yes()));
     if (mine) {
       const own = () => (way.has("new") && there(WAITING + "/" + encodeURIComponent(mine)) ? names(WAITING + "/" + encodeURIComponent(mine)).length : 0)
-        + names(SAVES).filter(n => questOfSave(FS.readFile(SAVES + "/" + n)) === mine).length;
+        + names(SAVES).filter(n => questOfSave(SAVES + "/" + n) === mine).length;
       let said = -1;
       const say = () => { const n = own(); if (n !== said) tell({ t: "saves", count: said = n }); };
       say();
