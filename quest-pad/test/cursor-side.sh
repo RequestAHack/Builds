@@ -34,7 +34,7 @@ for v in Updated 2Weeks; do
   [ $v = Updated ] || { fresh; seek "cursor" "A Boy and His Cursor"; }
   find_tap "Play A Boy.*$v"; sleep 5; adb shell settings put system accelerometer_rotation 0; adb shell settings put system user_rotation 1; sleep 85; shot $v-sideways
   walk 34 0 300; sleep 1; pad A 300; sleep 1; pad A 300; sleep 1; pad START; sleep 4; pad START; sleep 8; for i in 1 2 3 4; do pad A 150; sleep 2; pad START 150; sleep 2; done; shot $v-begun
-  sleep 30; menu "Touch: Inv"; find_tap "(?<=text=\")Off"; sleep 1; find_tap "Touch and Click"; sleep 2; shot $v-set; back; sleep 2; shot $v-back
+  sleep 15; pad MENU 100; sleep 3; shot $v-menu; find_tap "Touch: Inv"; sleep 2; shot $v-set; back; sleep 2
   sleep 130; shot $v-talked
   adb shell input tap $(spot 88 104); sleep 2; shot $v-clicked; adb shell input tap $(spot 88 94); sleep 2; shot $v-clicked-higher
   for i in 1 2 3; do walk 34 0 1500; sleep 2; done; sleep 2; shot $v-walked

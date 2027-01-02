@@ -35,11 +35,18 @@ class TouchMouse(
   private val prefs = context.getSharedPreferences("mouse", Context.MODE_PRIVATE)
   private val old = context.getSharedPreferences("touch", Context.MODE_PRIVATE) // up to 1.9: only on or off, and it clicked
 
+  /** A Boy and His Cursor, online in either of its versions or the player's own file: nothing in it goes without clicks. */
+  val clicked: Boolean
+    get() = quest().let { it == CURSOR || it.startsWith("$CURSOR/") || "boyandhiscursor" in it.lowercase().filter(Char::isLetter) }
+
+  // Its setting counts from 1.21 on, for all its versions as one: before, only some of the ways could click.
+  private val key get() = if (clicked) "way for clicks $CURSOR" else "way " + quest()
+
   var way: MouseWay
-    get() = MouseWay.entries.firstOrNull { it.name == prefs.getString("way " + quest(), null) }
-      ?: if (old.getBoolean(quest(), false)) MouseWay.CLICK else MouseWay.OFF
+    get() = MouseWay.entries.firstOrNull { it.name == prefs.getString(key, null) }
+      ?: if (clicked || old.getBoolean(quest(), false)) MouseWay.CLICK else MouseWay.OFF
     set(v) {
-      prefs.edit().putString("way " + quest(), v.name).apply()
+      prefs.edit().putString(key, v.name).apply()
       use()
       changed()
     }
@@ -168,11 +175,12 @@ class TouchMouse(
         step = { set { speed += it * 25 } }) {
         menu.choose("Drag Speed", SPEEDS.step(25).map { "$it%" }, (speed - SPEEDS.first) / 25) { set { speed = SPEEDS.first + it * 25 } }
       } else null,
-      MenuRow("For quests that use a mouse.", "A Boy and His Cursor: Touch and Click. Panoply of Calatia's Sprite: Follow Finger or Drag. This is kept for each quest."),
+      MenuRow("For quests that use a mouse.", "A Boy and His Cursor: Touch and Click, on by itself. Panoply of Calatia's Sprite: Follow Finger or Drag. This is kept for each quest."),
     )
   }
 
   private companion object {
+    const val CURSOR = "quests/purezc/416"
     val SPEEDS = 50..400
     const val TAP = 250L // ms: a touch no longer than this is a tap
     const val AGAIN = 300L // ms from a tap to a touch that holds the button
