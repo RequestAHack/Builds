@@ -19,6 +19,8 @@ DIR=/sdcard/Android/data/$PKG/files; tab() { find_tap "(?<=\")$1(?=\")"; }
 at() { adb logcat -d -s QuestPad:I | grep ' pad ' | tail -1 | grep -oE " $1=[0-9]+,[0-9]+" | cut -d= -f2 | tr , ' '; }
 pad() { set -- $(at $1) ${2:-500}; adb shell input swipe $1 $2 $1 $2 $3; }
 walk() { set -- $(at DPAD) $1 $2 $3; adb shell input swipe $(($1+$3)) $(($2+$4)) $(($1+$3)) $(($2+$4)) $5; }
+seek() { adb shell input tap 270 80; sleep 2; adb shell input text "$1"; sleep 2; adb shell input keyevent 66; sleep 1; find_tap "$2"; sleep 4; }
+fresh() { adb shell am force-stop $PKG; adb shell am start -W -n $PKG/.MainActivity >/dev/null; sleep 4; find_tap "Browse quests online"; sleep 12; }
 back() { adb shell uiautomator dump /sdcard/u.xml >/dev/null 2>&1; xy=$(adb shell cat /sdcard/u.xml | python3 -c "
 import re,sys
 m=re.search(r'content-desc=\"Return to game\"[^>]*bounds=\"\[(\d+),(\d+)\]\[(\d+),(\d+)\]',sys.stdin.read())
