@@ -480,6 +480,12 @@ class GameActivity : Activity(), OnScreenController.ControllerListener {
       "Resume" to {},
       "Save State" to { pad.postDelayed({ showStates(true) }, 150) },
       "Load State" to { pad.postDelayed({ showStates(false) }, 150) },
+      "Continue, Save or Retry (F6)" to {
+        pad.postDelayed({
+          key("F6", true)
+          pad.postDelayed({ key("F6", false) }, 120)
+        }, 300)
+      },
       "Touch: Inventory and Mouse" to { pad.postDelayed({ showRetroMenu(mouse::root) }, 150) },
       "Ask Before Saving or Loading States" to { pad.postDelayed(::showAsking, 150) },
       "Saved Games of This Quest" to { pad.postDelayed(::showSaves, 150) },
